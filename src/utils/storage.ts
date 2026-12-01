@@ -1108,6 +1108,66 @@ export async function localGetSettings(): Promise<ShopSettings> {
     STORE_SETTINGS,
     'lastAutoBackupAt'
   );
+  const scannerEnabled = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerEnabled'
+  );
+  const scannerMode = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerMode'
+  );
+  const scannerDeviceName = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerDeviceName'
+  );
+  const scannerSuffixKey = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerSuffixKey'
+  );
+  const scannerAzertyFix = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerAzertyFix'
+  );
+  const scannerInterKeyMs = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerInterKeyMs'
+  );
+  const scannerMinLength = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerMinLength'
+  );
+  const scannerPrefixStrip = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerPrefixStrip'
+  );
+  const scannerSuffixStrip = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerSuffixStrip'
+  );
+  const scannerSoundBeep = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerSoundBeep'
+  );
+  const scannerContinuousScan = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerContinuousScan'
+  );
+  const scannerSerialBaudRate = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'scannerSerialBaudRate'
+  );
   let savedPrinters: SavedPrinterProfile[] = [];
   if (savedPrintersRaw?.value) {
     try {
@@ -1142,6 +1202,28 @@ export async function localGetSettings(): Promise<ShopSettings> {
     autoBackupEnabled: autoBackupEnabled?.value !== '0',
     autoBackupTime: normalizeBackupTime(autoBackupTime?.value),
     lastAutoBackupAt: lastAutoBackupAt?.value ?? '',
+    scannerEnabled: scannerEnabled?.value !== '0',
+    scannerMode: (['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(
+      scannerMode?.value || ''
+    )
+      ? scannerMode?.value
+      : 'hybrid') as ShopSettings['scannerMode'],
+    scannerDeviceName: scannerDeviceName?.value ?? '',
+    scannerSuffixKey: (['enter', 'tab', 'none'].includes(scannerSuffixKey?.value || '')
+      ? scannerSuffixKey?.value
+      : 'enter') as ShopSettings['scannerSuffixKey'],
+    scannerAzertyFix: scannerAzertyFix?.value === '1',
+    scannerInterKeyMs: Math.min(300, Math.max(20, Number(scannerInterKeyMs?.value) || 80)),
+    scannerMinLength: Math.min(32, Math.max(2, Number(scannerMinLength?.value) || 3)),
+    scannerPrefixStrip: scannerPrefixStrip?.value ?? '',
+    scannerSuffixStrip: scannerSuffixStrip?.value ?? '',
+    scannerSoundBeep: scannerSoundBeep?.value !== '0',
+    scannerContinuousScan: scannerContinuousScan?.value !== '0',
+    scannerSerialBaudRate: [4800, 9600, 19200, 38400, 57600, 115200].includes(
+      Number(scannerSerialBaudRate?.value)
+    )
+      ? Number(scannerSerialBaudRate?.value)
+      : 9600,
   };
 }
 
@@ -1279,6 +1361,84 @@ export async function localSaveSettings(settings: ShopSettings): Promise<ShopSet
     await putInStore(db, STORE_SETTINGS, {
       key: 'lastAutoBackupAt',
       value: settings.lastAutoBackupAt.trim().slice(0, 64),
+    });
+  }
+  if (typeof settings.scannerEnabled === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerEnabled',
+      value: settings.scannerEnabled ? '1' : '0',
+    });
+  }
+  if (
+    settings.scannerMode &&
+    ['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(settings.scannerMode)
+  ) {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerMode',
+      value: settings.scannerMode,
+    });
+  }
+  if (typeof settings.scannerDeviceName === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerDeviceName',
+      value: settings.scannerDeviceName.trim().slice(0, 80),
+    });
+  }
+  if (settings.scannerSuffixKey && ['enter', 'tab', 'none'].includes(settings.scannerSuffixKey)) {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerSuffixKey',
+      value: settings.scannerSuffixKey,
+    });
+  }
+  if (typeof settings.scannerAzertyFix === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerAzertyFix',
+      value: settings.scannerAzertyFix ? '1' : '0',
+    });
+  }
+  if (typeof settings.scannerInterKeyMs === 'number' && Number.isFinite(settings.scannerInterKeyMs)) {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerInterKeyMs',
+      value: String(Math.min(300, Math.max(20, Math.round(settings.scannerInterKeyMs)))),
+    });
+  }
+  if (typeof settings.scannerMinLength === 'number' && Number.isFinite(settings.scannerMinLength)) {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerMinLength',
+      value: String(Math.min(32, Math.max(2, Math.round(settings.scannerMinLength)))),
+    });
+  }
+  if (typeof settings.scannerPrefixStrip === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerPrefixStrip',
+      value: settings.scannerPrefixStrip.slice(0, 24),
+    });
+  }
+  if (typeof settings.scannerSuffixStrip === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerSuffixStrip',
+      value: settings.scannerSuffixStrip.slice(0, 24),
+    });
+  }
+  if (typeof settings.scannerSoundBeep === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerSoundBeep',
+      value: settings.scannerSoundBeep ? '1' : '0',
+    });
+  }
+  if (typeof settings.scannerContinuousScan === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerContinuousScan',
+      value: settings.scannerContinuousScan ? '1' : '0',
+    });
+  }
+  if (
+    typeof settings.scannerSerialBaudRate === 'number' &&
+    [4800, 9600, 19200, 38400, 57600, 115200].includes(settings.scannerSerialBaudRate)
+  ) {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'scannerSerialBaudRate',
+      value: String(settings.scannerSerialBaudRate),
     });
   }
   return localGetSettings();
@@ -3228,6 +3388,54 @@ export async function localRestoreFullBackupZip(
       settingsStore.put({
         key: 'lastAutoBackupAt',
         value: s.lastAutoBackupAt ?? '',
+      });
+      settingsStore.put({
+        key: 'scannerEnabled',
+        value: s.scannerEnabled !== false ? '1' : '0',
+      });
+      settingsStore.put({
+        key: 'scannerMode',
+        value: s.scannerMode || 'hybrid',
+      });
+      settingsStore.put({
+        key: 'scannerDeviceName',
+        value: s.scannerDeviceName ?? '',
+      });
+      settingsStore.put({
+        key: 'scannerSuffixKey',
+        value: s.scannerSuffixKey || 'enter',
+      });
+      settingsStore.put({
+        key: 'scannerAzertyFix',
+        value: s.scannerAzertyFix ? '1' : '0',
+      });
+      settingsStore.put({
+        key: 'scannerInterKeyMs',
+        value: String(Math.min(300, Math.max(20, Math.round(Number(s.scannerInterKeyMs) || 80)))),
+      });
+      settingsStore.put({
+        key: 'scannerMinLength',
+        value: String(Math.min(32, Math.max(2, Math.round(Number(s.scannerMinLength) || 3)))),
+      });
+      settingsStore.put({
+        key: 'scannerPrefixStrip',
+        value: s.scannerPrefixStrip ?? '',
+      });
+      settingsStore.put({
+        key: 'scannerSuffixStrip',
+        value: s.scannerSuffixStrip ?? '',
+      });
+      settingsStore.put({
+        key: 'scannerSoundBeep',
+        value: s.scannerSoundBeep !== false ? '1' : '0',
+      });
+      settingsStore.put({
+        key: 'scannerContinuousScan',
+        value: s.scannerContinuousScan !== false ? '1' : '0',
+      });
+      settingsStore.put({
+        key: 'scannerSerialBaudRate',
+        value: String(s.scannerSerialBaudRate || 9600),
       });
     }
     settingsStore.put({ key: 'seeded', value: '1' });

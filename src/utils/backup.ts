@@ -465,6 +465,43 @@ export async function parseBackupZip(
     ),
     lastAutoBackupAt:
       typeof rawSettingsObj.lastAutoBackupAt === 'string' ? rawSettingsObj.lastAutoBackupAt : '',
+    scannerEnabled: rawSettingsObj.scannerEnabled !== false,
+    scannerMode:
+      typeof rawSettingsObj.scannerMode === 'string' &&
+      ['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(rawSettingsObj.scannerMode)
+        ? (rawSettingsObj.scannerMode as ShopSettings['scannerMode'])
+        : 'hybrid',
+    scannerDeviceName:
+      typeof rawSettingsObj.scannerDeviceName === 'string' ? rawSettingsObj.scannerDeviceName : '',
+    scannerSuffixKey:
+      typeof rawSettingsObj.scannerSuffixKey === 'string' &&
+      ['enter', 'tab', 'none'].includes(rawSettingsObj.scannerSuffixKey)
+        ? (rawSettingsObj.scannerSuffixKey as ShopSettings['scannerSuffixKey'])
+        : 'enter',
+    scannerAzertyFix: Boolean(rawSettingsObj.scannerAzertyFix),
+    scannerInterKeyMs: Math.min(
+      300,
+      Math.max(20, Math.round(Number(rawSettingsObj.scannerInterKeyMs) || 80))
+    ),
+    scannerMinLength: Math.min(
+      32,
+      Math.max(2, Math.round(Number(rawSettingsObj.scannerMinLength) || 3))
+    ),
+    scannerPrefixStrip:
+      typeof rawSettingsObj.scannerPrefixStrip === 'string'
+        ? rawSettingsObj.scannerPrefixStrip
+        : '',
+    scannerSuffixStrip:
+      typeof rawSettingsObj.scannerSuffixStrip === 'string'
+        ? rawSettingsObj.scannerSuffixStrip
+        : '',
+    scannerSoundBeep: rawSettingsObj.scannerSoundBeep !== false,
+    scannerContinuousScan: rawSettingsObj.scannerContinuousScan !== false,
+    scannerSerialBaudRate: [4800, 9600, 19200, 38400, 57600, 115200].includes(
+      Number(rawSettingsObj.scannerSerialBaudRate)
+    )
+      ? Number(rawSettingsObj.scannerSerialBaudRate)
+      : 9600,
   };
 
   const rawShopSettings = Array.isArray(rawData.rawShopSettings)

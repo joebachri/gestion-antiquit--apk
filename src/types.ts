@@ -66,6 +66,9 @@ export interface SavedPrinterProfile {
   isBluetooth?: boolean;
 }
 
+export type BarcodeScannerMode = 'hybrid' | 'hid_keyboard' | 'usb_serial' | 'camera_only';
+export type BarcodeScannerSuffix = 'enter' | 'tab' | 'none';
+
 export interface ShopSettings {
   customLogo: string;
   storeName?: string;
@@ -91,6 +94,18 @@ export interface ShopSettings {
   autoBackupEnabled?: boolean;
   autoBackupTime?: string;
   lastAutoBackupAt?: string;
+  scannerEnabled?: boolean;
+  scannerMode?: BarcodeScannerMode;
+  scannerDeviceName?: string;
+  scannerSuffixKey?: BarcodeScannerSuffix;
+  scannerAzertyFix?: boolean;
+  scannerInterKeyMs?: number;
+  scannerMinLength?: number;
+  scannerPrefixStrip?: string;
+  scannerSuffixStrip?: string;
+  scannerSoundBeep?: boolean;
+  scannerContinuousScan?: boolean;
+  scannerSerialBaudRate?: number;
   adminConfigured?: boolean;
   adminRecoveryQuestion?: string;
 }

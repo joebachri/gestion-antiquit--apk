@@ -195,6 +195,11 @@ import { PaymentPortfolioModal } from './components/PaymentPortfolioModal';
 import { ImportProductsExcelModal } from './components/ImportProductsExcelModal';
 import { PurchasesModal } from './components/PurchasesModal';
 import { ExitSlipModal } from './components/ExitSlipModal';
+import {
+  normalizeScannerConfig,
+  playScanTone,
+  useHardwareBarcodeScanner,
+} from './utils/scanner';
 
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
@@ -239,6 +244,18 @@ export default function App() {
     autoBackupEnabled: true,
     autoBackupTime: '23:00',
     lastAutoBackupAt: '',
+    scannerEnabled: true,
+    scannerMode: 'hybrid',
+    scannerDeviceName: '',
+    scannerSuffixKey: 'enter',
+    scannerAzertyFix: false,
+    scannerInterKeyMs: 80,
+    scannerMinLength: 3,
+    scannerPrefixStrip: '',
+    scannerSuffixStrip: '',
+    scannerSoundBeep: true,
+    scannerContinuousScan: true,
+    scannerSerialBaudRate: 9600,
   });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [metaStatus, setMetaStatus] = useState<MetaAuthStatus>({
@@ -1617,6 +1634,58 @@ export default function App() {
     const updated = await saveSettingsApi(nextSettings);
     setSettings(updated);
   };
+
+  const globalScannerConfig = useMemo(
+    () => normalizeScannerConfig(settings),
+    [settings]
+  );
+
+  const isAnyBlockingModalOpenForScanner = Boolean(
+    clientPortalMode ||
+      (authInfo?.multiUserActive && !authInfo.authenticated) ||
+      userSwitcherOpen ||
+      logoModalOpen ||
+      setupOpen ||
+      guideOpen ||
+      calculatorOpen ||
+      formOpen ||
+      detailProduct ||
+      shareProduct ||
+      qrCodeProduct ||
+      qrScannerOpen ||
+      posModalOpen ||
+      importExcelOpen ||
+      digitalFileData ||
+      customerFormOpen ||
+      detailCustomer ||
+      supplierFormOpen ||
+      detailSupplier ||
+      warehousesModalOpen ||
+      adjustmentsModalOpen ||
+      reportsModalOpen ||
+      portfolioModalOpen ||
+      purchasesModalOpen ||
+      exitSlipsModalOpen
+  );
+
+  useHardwareBarcodeScanner({
+    enabled: !isAnyBlockingModalOpenForScanner,
+    config: globalScannerConfig,
+    paused: isAnyBlockingModalOpenForScanner,
+    onScan: (lookupCode) => {
+      void lookupProductByQrApi(lookupCode, true)
+        .then((file) => {
+          playScanTone('ok', globalScannerConfig.soundBeep);
+          setDigitalFileLockedClient(false);
+          setDigitalFileView('management');
+          setDigitalFileData(file);
+        })
+        .catch(() => {
+          playScanTone('err', globalScannerConfig.soundBeep);
+          showToast(t.qrScannerNotFound, 'warning');
+        });
+    },
+  });
 
   const handleDownloadBackupZip = useCallback(
     async (isAuto = false) => {
@@ -3186,6 +3255,18 @@ export default function App() {
         autoBackupEnabled={settings.autoBackupEnabled !== false}
         autoBackupTime={settings.autoBackupTime || '23:00'}
         lastAutoBackupAt={settings.lastAutoBackupAt || ''}
+        scannerEnabled={settings.scannerEnabled !== false}
+        scannerMode={settings.scannerMode || 'hybrid'}
+        scannerDeviceName={settings.scannerDeviceName || ''}
+        scannerSuffixKey={settings.scannerSuffixKey || 'enter'}
+        scannerAzertyFix={Boolean(settings.scannerAzertyFix)}
+        scannerInterKeyMs={settings.scannerInterKeyMs ?? 80}
+        scannerMinLength={settings.scannerMinLength ?? 3}
+        scannerPrefixStrip={settings.scannerPrefixStrip || ''}
+        scannerSuffixStrip={settings.scannerSuffixStrip || ''}
+        scannerSoundBeep={settings.scannerSoundBeep !== false}
+        scannerContinuousScan={settings.scannerContinuousScan !== false}
+        scannerSerialBaudRate={settings.scannerSerialBaudRate ?? 9600}
         metaStatus={metaStatus}
         authInfo={authInfo || undefined}
         warehouses={localizedWarehouses}
@@ -3397,6 +3478,7 @@ export default function App() {
         lang={lang}
         currency={settings.currency}
         storeName={settings.storeName || qrSnapshotExtras.storeName || ''}
+        shopSettings={settings}
         initialMode={qrScannerInitialMode}
         clientOnly={qrScannerClientOnly}
         customers={customers}

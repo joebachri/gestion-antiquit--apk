@@ -42,6 +42,10 @@ import {
   unlockAdminApi,
 } from '../utils/api';
 import { AdminManagementPanel } from './AdminManagementPanel';
+import {
+  BarcodeScannerSettingsCard,
+  type ScannerDraftValues,
+} from './BarcodeScannerSettingsCard';
 import { CameraModal } from './CameraModal';
 import { MetaAccountCard } from './MetaAccountCard';
 import { PrinterSettingsCard } from './PrinterSettingsCard';
@@ -74,6 +78,18 @@ interface LogoModalProps {
   autoBackupEnabled?: boolean;
   autoBackupTime?: string;
   lastAutoBackupAt?: string;
+  scannerEnabled?: boolean;
+  scannerMode?: ShopSettings['scannerMode'];
+  scannerDeviceName?: string;
+  scannerSuffixKey?: ShopSettings['scannerSuffixKey'];
+  scannerAzertyFix?: boolean;
+  scannerInterKeyMs?: number;
+  scannerMinLength?: number;
+  scannerPrefixStrip?: string;
+  scannerSuffixStrip?: string;
+  scannerSoundBeep?: boolean;
+  scannerContinuousScan?: boolean;
+  scannerSerialBaudRate?: number;
   metaStatus: MetaAuthStatus;
   authInfo?: AuthSessionInfo;
   warehouses?: Warehouse[];
@@ -121,6 +137,18 @@ export function LogoModal({
   autoBackupEnabled = true,
   autoBackupTime = '23:00',
   lastAutoBackupAt = '',
+  scannerEnabled = true,
+  scannerMode = 'hybrid',
+  scannerDeviceName = '',
+  scannerSuffixKey = 'enter',
+  scannerAzertyFix = false,
+  scannerInterKeyMs = 80,
+  scannerMinLength = 3,
+  scannerPrefixStrip = '',
+  scannerSuffixStrip = '',
+  scannerSoundBeep = true,
+  scannerContinuousScan = true,
+  scannerSerialBaudRate = 9600,
   metaStatus,
   authInfo,
   warehouses = [],
@@ -182,6 +210,20 @@ export function LogoModal({
   const [draftAutoBackupTime, setDraftAutoBackupTime] = useState(
     normalizeBackupTime(autoBackupTime)
   );
+  const [draftScanner, setDraftScanner] = useState<ScannerDraftValues>({
+    scannerEnabled,
+    scannerMode: scannerMode || 'hybrid',
+    scannerDeviceName,
+    scannerSuffixKey: scannerSuffixKey || 'enter',
+    scannerAzertyFix,
+    scannerInterKeyMs,
+    scannerMinLength,
+    scannerPrefixStrip,
+    scannerSuffixStrip,
+    scannerSoundBeep,
+    scannerContinuousScan,
+    scannerSerialBaudRate,
+  });
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
   const [restoreError, setRestoreError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -225,6 +267,20 @@ export function LogoModal({
       setDraftPublicAppUrl(publicAppUrl);
       setDraftAutoBackupEnabled(autoBackupEnabled !== false);
       setDraftAutoBackupTime(normalizeBackupTime(autoBackupTime));
+      setDraftScanner({
+        scannerEnabled: scannerEnabled !== false,
+        scannerMode: scannerMode || 'hybrid',
+        scannerDeviceName,
+        scannerSuffixKey: scannerSuffixKey || 'enter',
+        scannerAzertyFix: Boolean(scannerAzertyFix),
+        scannerInterKeyMs,
+        scannerMinLength,
+        scannerPrefixStrip,
+        scannerSuffixStrip,
+        scannerSoundBeep: scannerSoundBeep !== false,
+        scannerContinuousScan: scannerContinuousScan !== false,
+        scannerSerialBaudRate,
+      });
       setPendingRestoreFile(null);
       setRestoreError('');
     }
@@ -251,6 +307,18 @@ export function LogoModal({
     publicAppUrl,
     autoBackupEnabled,
     autoBackupTime,
+    scannerEnabled,
+    scannerMode,
+    scannerDeviceName,
+    scannerSuffixKey,
+    scannerAzertyFix,
+    scannerInterKeyMs,
+    scannerMinLength,
+    scannerPrefixStrip,
+    scannerSuffixStrip,
+    scannerSoundBeep,
+    scannerContinuousScan,
+    scannerSerialBaudRate,
   ]);
 
   if (!isOpen) return null;
@@ -291,6 +359,18 @@ export function LogoModal({
     autoBackupEnabled: draftAutoBackupEnabled,
     autoBackupTime: normalizeBackupTime(draftAutoBackupTime),
     lastAutoBackupAt,
+    scannerEnabled: draftScanner.scannerEnabled,
+    scannerMode: draftScanner.scannerMode,
+    scannerDeviceName: draftScanner.scannerDeviceName.trim(),
+    scannerSuffixKey: draftScanner.scannerSuffixKey,
+    scannerAzertyFix: draftScanner.scannerAzertyFix,
+    scannerInterKeyMs: draftScanner.scannerInterKeyMs,
+    scannerMinLength: draftScanner.scannerMinLength,
+    scannerPrefixStrip: draftScanner.scannerPrefixStrip,
+    scannerSuffixStrip: draftScanner.scannerSuffixStrip,
+    scannerSoundBeep: draftScanner.scannerSoundBeep,
+    scannerContinuousScan: draftScanner.scannerContinuousScan,
+    scannerSerialBaudRate: draftScanner.scannerSerialBaudRate,
     ...overrides,
   });
 
@@ -1291,6 +1371,20 @@ export function LogoModal({
                     printerLinked: next.printerLinked,
                   })
                 );
+              }}
+              onNotify={onNotify}
+            />
+          </div>
+
+          {/* 2D Imager & Barcode Reader Configuration */}
+          <div className="mb-5">
+            <BarcodeScannerSettingsCard
+              lang={lang}
+              value={draftScanner}
+              onChange={setDraftScanner}
+              onSaveScanner={async (next) => {
+                setDraftScanner(next);
+                await onSave(buildSettingsPayload({ ...next }));
               }}
               onNotify={onNotify}
             />

@@ -6942,6 +6942,30 @@ async function startServer() {
       autoBackupEnabled: map.get('auto_backup_enabled') !== '0',
       autoBackupTime: normalizeBackupTime(map.get('auto_backup_time')),
       lastAutoBackupAt: map.get('last_auto_backup_at') ?? '',
+      scannerEnabled: map.get('scanner_enabled') !== '0',
+      scannerMode: ['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(
+        String(map.get('scanner_mode') || '')
+      )
+        ? (map.get('scanner_mode') as 'hybrid' | 'hid_keyboard' | 'usb_serial' | 'camera_only')
+        : 'hybrid',
+      scannerDeviceName: map.get('scanner_device_name') ?? '',
+      scannerSuffixKey: ['enter', 'tab', 'none'].includes(
+        String(map.get('scanner_suffix_key') || '')
+      )
+        ? (map.get('scanner_suffix_key') as 'enter' | 'tab' | 'none')
+        : 'enter',
+      scannerAzertyFix: map.get('scanner_azerty_fix') === '1',
+      scannerInterKeyMs: Math.min(300, Math.max(20, Number(map.get('scanner_inter_key_ms')) || 80)),
+      scannerMinLength: Math.min(32, Math.max(2, Number(map.get('scanner_min_length')) || 3)),
+      scannerPrefixStrip: map.get('scanner_prefix_strip') ?? '',
+      scannerSuffixStrip: map.get('scanner_suffix_strip') ?? '',
+      scannerSoundBeep: map.get('scanner_sound_beep') !== '0',
+      scannerContinuousScan: map.get('scanner_continuous_scan') !== '0',
+      scannerSerialBaudRate: [4800, 9600, 19200, 38400, 57600, 115200].includes(
+        Number(map.get('scanner_serial_baud_rate'))
+      )
+        ? Number(map.get('scanner_serial_baud_rate'))
+        : 9600,
       adminConfigured: isAdminConfigured(),
       adminRecoveryQuestion: map.get('admin_recovery_question') ?? '',
     };
@@ -6983,6 +7007,18 @@ async function startServer() {
       autoBackupEnabled?: boolean;
       autoBackupTime?: string;
       lastAutoBackupAt?: string;
+      scannerEnabled?: boolean;
+      scannerMode?: string;
+      scannerDeviceName?: string;
+      scannerSuffixKey?: string;
+      scannerAzertyFix?: boolean;
+      scannerInterKeyMs?: number;
+      scannerMinLength?: number;
+      scannerPrefixStrip?: string;
+      scannerSuffixStrip?: string;
+      scannerSoundBeep?: boolean;
+      scannerContinuousScan?: boolean;
+      scannerSerialBaudRate?: number;
     };
     if (typeof body.customLogo === 'string') {
       db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('custom_logo', ?)").run(body.customLogo);
@@ -7114,6 +7150,77 @@ async function startServer() {
     if (typeof body.lastAutoBackupAt === 'string') {
       db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('last_auto_backup_at', ?)").run(
         body.lastAutoBackupAt.trim().slice(0, 64)
+      );
+    }
+    if (typeof body.scannerEnabled === 'boolean') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_enabled', ?)").run(
+        body.scannerEnabled ? '1' : '0'
+      );
+    }
+    if (
+      typeof body.scannerMode === 'string' &&
+      ['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(body.scannerMode)
+    ) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_mode', ?)").run(
+        body.scannerMode
+      );
+    }
+    if (typeof body.scannerDeviceName === 'string') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_device_name', ?)").run(
+        body.scannerDeviceName.trim().slice(0, 80)
+      );
+    }
+    if (
+      typeof body.scannerSuffixKey === 'string' &&
+      ['enter', 'tab', 'none'].includes(body.scannerSuffixKey)
+    ) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_suffix_key', ?)").run(
+        body.scannerSuffixKey
+      );
+    }
+    if (typeof body.scannerAzertyFix === 'boolean') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_azerty_fix', ?)").run(
+        body.scannerAzertyFix ? '1' : '0'
+      );
+    }
+    if (typeof body.scannerInterKeyMs === 'number' && Number.isFinite(body.scannerInterKeyMs)) {
+      const clamped = Math.min(300, Math.max(20, Math.round(body.scannerInterKeyMs)));
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_inter_key_ms', ?)").run(
+        String(clamped)
+      );
+    }
+    if (typeof body.scannerMinLength === 'number' && Number.isFinite(body.scannerMinLength)) {
+      const clamped = Math.min(32, Math.max(2, Math.round(body.scannerMinLength)));
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_min_length', ?)").run(
+        String(clamped)
+      );
+    }
+    if (typeof body.scannerPrefixStrip === 'string') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_prefix_strip', ?)").run(
+        body.scannerPrefixStrip.slice(0, 24)
+      );
+    }
+    if (typeof body.scannerSuffixStrip === 'string') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_suffix_strip', ?)").run(
+        body.scannerSuffixStrip.slice(0, 24)
+      );
+    }
+    if (typeof body.scannerSoundBeep === 'boolean') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_sound_beep', ?)").run(
+        body.scannerSoundBeep ? '1' : '0'
+      );
+    }
+    if (typeof body.scannerContinuousScan === 'boolean') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_continuous_scan', ?)").run(
+        body.scannerContinuousScan ? '1' : '0'
+      );
+    }
+    if (
+      typeof body.scannerSerialBaudRate === 'number' &&
+      [4800, 9600, 19200, 38400, 57600, 115200].includes(body.scannerSerialBaudRate)
+    ) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('scanner_serial_baud_rate', ?)").run(
+        String(body.scannerSerialBaudRate)
       );
     }
     res.json(buildSettingsPayload());
@@ -7969,6 +8076,41 @@ async function startServer() {
         insertSetting.run('auto_backup_enabled', s.autoBackupEnabled !== false ? '1' : '0');
         insertSetting.run('auto_backup_time', normalizeBackupTime(safeStr(s.autoBackupTime)));
         insertSetting.run('last_auto_backup_at', safeStr(s.lastAutoBackupAt));
+        insertSetting.run('scanner_enabled', s.scannerEnabled !== false ? '1' : '0');
+        insertSetting.run(
+          'scanner_mode',
+          ['hybrid', 'hid_keyboard', 'usb_serial', 'camera_only'].includes(safeStr(s.scannerMode))
+            ? safeStr(s.scannerMode)
+            : 'hybrid'
+        );
+        insertSetting.run('scanner_device_name', safeStr(s.scannerDeviceName));
+        insertSetting.run(
+          'scanner_suffix_key',
+          ['enter', 'tab', 'none'].includes(safeStr(s.scannerSuffixKey))
+            ? safeStr(s.scannerSuffixKey)
+            : 'enter'
+        );
+        insertSetting.run('scanner_azerty_fix', s.scannerAzertyFix ? '1' : '0');
+        insertSetting.run(
+          'scanner_inter_key_ms',
+          String(Math.min(300, Math.max(20, Math.round(Number(s.scannerInterKeyMs) || 80))))
+        );
+        insertSetting.run(
+          'scanner_min_length',
+          String(Math.min(32, Math.max(2, Math.round(Number(s.scannerMinLength) || 3))))
+        );
+        insertSetting.run('scanner_prefix_strip', safeStr(s.scannerPrefixStrip).slice(0, 24));
+        insertSetting.run('scanner_suffix_strip', safeStr(s.scannerSuffixStrip).slice(0, 24));
+        insertSetting.run('scanner_sound_beep', s.scannerSoundBeep !== false ? '1' : '0');
+        insertSetting.run('scanner_continuous_scan', s.scannerContinuousScan !== false ? '1' : '0');
+        insertSetting.run(
+          'scanner_serial_baud_rate',
+          String(
+            [4800, 9600, 19200, 38400, 57600, 115200].includes(Number(s.scannerSerialBaudRate))
+              ? Number(s.scannerSerialBaudRate)
+              : 9600
+          )
+        );
       }
       insertSetting.run('seeded', '1');
 

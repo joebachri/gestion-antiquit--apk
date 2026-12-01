@@ -14,6 +14,7 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  ScanBarcode,
   Search,
   ShoppingBag,
   Trash2,
@@ -28,12 +29,19 @@ import type {
   Product,
   ProductDigitalFile,
   PurchasePaymentMethod,
+  ShopSettings,
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
 import { computeCustomerCreditStats } from '../utils/creditWallet';
 import { buildInvoiceReceiptBlob } from '../utils/qr';
 import { saveOrShareBlob } from '../utils/download';
+import {
+  cleanScannedPayload,
+  normalizeScannerConfig,
+  playScanTone,
+  useHardwareBarcodeScanner,
+} from '../utils/scanner';
 
 export type QrScanMode = 'view' | 'sell' | 'pos_pick';
 
@@ -42,6 +50,7 @@ interface QrScannerModalProps {
   lang: Language;
   currency: string;
   storeName?: string;
+  shopSettings?: Partial<ShopSettings>;
   initialMode?: QrScanMode;
   clientOnly?: boolean;
   customers?: Customer[];
@@ -65,6 +74,47 @@ interface QrCartItem {
 
 interface BarcodeDetectorLike {
   detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
+}
+
+interface BarcodeDetectorCtor {
+  new (opts: { formats: string[] }): BarcodeDetectorLike;
+  getSupportedFormats?: () => Promise<string[]>;
+}
+
+const DESIRED_BARCODE_FORMATS = [
+  'qr_code',
+  'data_matrix',
+  'code_128',
+  'code_39',
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'pdf417',
+  'aztec',
+];
+
+async function createMultiFormatBarcodeDetector(): Promise<BarcodeDetectorLike | null> {
+  const winWithDetector = window as unknown as {
+    BarcodeDetector?: BarcodeDetectorCtor;
+  };
+  const Ctor = winWithDetector.BarcodeDetector;
+  if (typeof Ctor !== 'function') return null;
+  try {
+    let formats = ['qr_code'];
+    if (typeof Ctor.getSupportedFormats === 'function') {
+      const supported = await Ctor.getSupportedFormats();
+      const filtered = DESIRED_BARCODE_FORMATS.filter((f) => supported.includes(f));
+      if (filtered.length > 0) formats = filtered;
+    }
+    return new Ctor({ formats });
+  } catch {
+    try {
+      return new Ctor({ formats: ['qr_code'] });
+    } catch {
+      return null;
+    }
+  }
 }
 
 const PAYMENT_METHODS: PurchasePaymentMethod[] = [
@@ -141,12 +191,9 @@ function decodeCanvasPass(canvas: HTMLCanvasElement): string {
 }
 
 async function decodeQrFromImageElement(img: HTMLImageElement): Promise<string> {
-  const winWithDetector = window as unknown as {
-    BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike;
-  };
-  if (typeof winWithDetector.BarcodeDetector === 'function') {
+  const detector = await createMultiFormatBarcodeDetector();
+  if (detector) {
     try {
-      const detector = new winWithDetector.BarcodeDetector({ formats: ['qr_code'] });
       const codes = await detector.detect(img);
       const hit = codes.find((c) => c.rawValue)?.rawValue || '';
       if (hit) return hit;
@@ -196,6 +243,7 @@ export function QrScannerModal({
   lang,
   currency,
   storeName = '',
+  shopSettings,
   initialMode = 'view',
   clientOnly = false,
   customers = [],
@@ -208,6 +256,7 @@ export function QrScannerModal({
   onOpenDigitalFile,
 }: QrScannerModalProps) {
   const t = translations[lang];
+  const scannerConfig = normalizeScannerConfig(shopSettings);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -278,15 +327,18 @@ export function QrScannerModal({
       try {
         if (clientOnly || scanMode === 'view') {
           const digitalFile = await onLookupQr(clean, true);
+          playScanTone('ok', scannerConfig.soundBeep);
           stopCamera();
           onClose();
           onOpenDigitalFile(digitalFile, clientOnly ? 'client' : 'management');
         } else if (scanMode === 'pos_pick') {
           const digitalFile = await onLookupQr(clean, false);
           if ((Number(digitalFile.product.quantity) || 0) <= 0) {
+            playScanTone('err', scannerConfig.soundBeep);
             setErrorMsg(t.qrScannerOutOfStock);
             return;
           }
+          playScanTone('ok', scannerConfig.soundBeep);
           onPickProductForPos?.(digitalFile);
           setManualInput('');
           setNoticeMsg(
@@ -295,13 +347,16 @@ export function QrScannerModal({
         } else {
           const digitalFile = await onLookupQr(clean, false);
           if ((Number(digitalFile.product.quantity) || 0) <= 0) {
+            playScanTone('err', scannerConfig.soundBeep);
             setErrorMsg(t.qrScannerOutOfStock);
             return;
           }
+          playScanTone('ok', scannerConfig.soundBeep);
           stopCamera();
           populateSaleDraft(digitalFile);
         }
       } catch (err) {
+        playScanTone('err', scannerConfig.soundBeep);
         if (err instanceof Error && err.message === 'OUT_OF_STOCK') {
           setErrorMsg(t.qrScannerOutOfStock);
         } else {
@@ -322,12 +377,22 @@ export function QrScannerModal({
       populateSaleDraft,
       onClose,
       onOpenDigitalFile,
+      scannerConfig.soundBeep,
       stopCamera,
       t.posQrUpdatedQtyToast,
       t.qrScannerNotFound,
       t.qrScannerOutOfStock,
     ]
   );
+
+  useHardwareBarcodeScanner({
+    enabled: isOpen,
+    config: scannerConfig,
+    paused: Boolean(pendingSaleFile || soldReceipt || saleSubmitting),
+    onScan: (lookupCode) => {
+      void handleDecodedCode(lookupCode);
+    },
+  });
 
   const beginLiveCamera = useCallback(
     async (fromUserTap = false) => {
@@ -385,13 +450,7 @@ export function QrScannerModal({
         if (!mountedRef.current) return;
         setCameraState('active');
 
-        const winWithDetector = window as unknown as {
-          BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike;
-        };
-        const detector =
-          typeof winWithDetector.BarcodeDetector === 'function'
-            ? new winWithDetector.BarcodeDetector({ formats: ['qr_code'] })
-            : null;
+        const detector = await createMultiFormatBarcodeDetector();
 
         const scanFrame = async () => {
           if (!mountedRef.current || !videoRef.current || !streamRef.current) return;
@@ -627,8 +686,10 @@ export function QrScannerModal({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualInput.trim()) return;
-    void handleDecodedCode(manualInput.trim());
+    const cleaned = cleanScannedPayload(manualInput, scannerConfig);
+    const codeToLookup = cleaned.lookupCode || manualInput.trim();
+    if (!codeToLookup) return;
+    void handleDecodedCode(codeToLookup);
   };
 
   const maxStockForPending = pendingSaleFile
@@ -726,6 +787,20 @@ export function QrScannerModal({
                     {lockedCustomer.phone ? ` (${lockedCustomer.phone})` : ''}
                   </span>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2D Imager Hardware Scanner Ready Status */}
+          {scannerConfig.enabled && scannerConfig.mode !== 'camera_only' && !pendingSaleFile && !soldReceipt && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] px-3.5 py-2 text-[11px] font-semibold text-[#115E3B] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#34D399]">
+              <div className="flex min-w-0 items-center gap-2">
+                <ScanBarcode className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  {scannerConfig.deviceName
+                    ? `${scannerConfig.deviceName} · ${t.scannerHardwareReadyHint}`
+                    : t.scannerHardwareReadyHint}
+                </span>
               </div>
             </div>
           )}

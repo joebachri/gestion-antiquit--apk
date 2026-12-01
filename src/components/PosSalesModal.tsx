@@ -21,6 +21,7 @@ import {
   QrCode,
   Receipt,
   RotateCcw,
+  ScanBarcode,
   Search,
   ShoppingBag,
   Trash2,
@@ -66,6 +67,13 @@ import { buildInvoiceReceiptBlob } from '../utils/qr';
 import { buildSalesReportExcelBlob } from '../utils/excel';
 import { saveOrShareBlob } from '../utils/download';
 import { openCashDrawer } from '../utils/printer';
+import {
+  cleanScannedPayload,
+  findMatchingProductByScan,
+  normalizeScannerConfig,
+  playScanTone,
+  useHardwareBarcodeScanner,
+} from '../utils/scanner';
 import { buildReportSpec, executeReportOutput } from '../utils/printReports';
 import {
   expenseCategoryLabel,
@@ -281,6 +289,10 @@ export function PosSalesModal({
   const t = translations[lang];
   const isCaisseMode = initialView === 'caisse';
   const perms = permissions || createFullPermissions();
+  const scannerConfig = useMemo(
+    () => normalizeScannerConfig(shopSettings),
+    [shopSettings]
+  );
   const availableProducts = useMemo(
     () => products.filter((p) => (Number(p.quantity) || 0) > 0),
     [products]
@@ -516,6 +528,40 @@ export function PosSalesModal({
     },
     [currency, t.qrScannerOutOfStock]
   );
+
+  const isCaisseScannerPaused = Boolean(
+    !isOpen ||
+      !isCaisseMode ||
+      activeCaisseOp !== 'none' ||
+      paymentModalOpen ||
+      customerModalOpen ||
+      dailySummaryOpen ||
+      blHistoryOpen ||
+      editingBlSeq ||
+      submitting
+  );
+
+  useHardwareBarcodeScanner({
+    enabled: isOpen && isCaisseMode,
+    config: scannerConfig,
+    paused: isCaisseScannerPaused,
+    onScan: (lookupCode) => {
+      const hit = findMatchingProductByScan(products, lookupCode);
+      if (!hit) {
+        playScanTone('err', scannerConfig.soundBeep);
+        setErrorMsg(t.qrScannerNotFound);
+        return;
+      }
+      if ((Number(hit.quantity) || 0) <= 0) {
+        playScanTone('err', scannerConfig.soundBeep);
+        setErrorMsg(t.qrScannerOutOfStock);
+        return;
+      }
+      addOrIncrementProductInBl(hit);
+      playScanTone('ok', scannerConfig.soundBeep);
+      onNotify?.(`${t.scannerPosAddedToast} ${hit.code} — ${hit.name}`);
+    },
+  });
 
   // Daily Summary Report Spec
   const dailyReportSpec = useMemo(() => {
@@ -1019,7 +1065,21 @@ export function PosSalesModal({
   const handleProductSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const q = productSearchInput.trim().toLowerCase();
+    const cleaned = cleanScannedPayload(productSearchInput, scannerConfig);
+    const scannedHit =
+      findMatchingProductByScan(availableProducts, cleaned.lookupCode) ||
+      findMatchingProductByScan(products, cleaned.lookupCode);
+    if (scannedHit) {
+      if ((Number(scannedHit.quantity) || 0) <= 0) {
+        playScanTone('err', scannerConfig.soundBeep);
+        setErrorMsg(t.qrScannerOutOfStock);
+        return;
+      }
+      addOrIncrementProductInBl(scannedHit);
+      playScanTone('ok', scannerConfig.soundBeep);
+      return;
+    }
+    const q = (cleaned.lookupCode || productSearchInput).trim().toLowerCase();
     if (!q) return;
     const exact = availableProducts.find(
       (p) => p.code.toLowerCase() === q || (p.qrToken || '').toLowerCase() === q
@@ -1027,6 +1087,7 @@ export function PosSalesModal({
     const hit = exact || filteredAvailableProducts[0];
     if (hit) {
       addOrIncrementProductInBl(hit);
+      playScanTone('ok', scannerConfig.soundBeep);
     }
   };
 
@@ -1648,8 +1709,21 @@ export function PosSalesModal({
                     </button>
                   </div>
 
-                  {/* Right actions: BL History (Reprint Copy) + Recette journalière du caisse */}
+                  {/* Right actions: 2D Imager Ready Badge + BL History (Reprint Copy) + Recette journalière du caisse */}
                   <div className="flex flex-wrap items-center gap-2">
+                    {scannerConfig.enabled && scannerConfig.mode !== 'camera_only' && (
+                      <span
+                        title={
+                          scannerConfig.deviceName
+                            ? `${scannerConfig.deviceName} · ${t.scannerHardwareReadyHint}`
+                            : t.scannerHardwareReadyHint
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#115E3B]/25 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] dark:border-[#10B981]/30 dark:bg-[#132B20] dark:text-[#34D399]"
+                      >
+                        <ScanBarcode className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t.scannerStatusActiveBadge}</span>
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setBlHistoryOpen(true)}
