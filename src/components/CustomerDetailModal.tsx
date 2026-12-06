@@ -95,6 +95,11 @@ const PAYMENT_METHODS: PurchasePaymentMethod[] = [
   'transfer',
   'check',
   'card',
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
   'credit',
   'other',
 ];
@@ -106,6 +111,11 @@ export function getPaymentMethodLabel(method: PurchasePaymentMethod, lang: Langu
   if (method === 'check') return t.paymentCheck;
   if (method === 'bill_of_exchange') return t.paymentBillOfExchange;
   if (method === 'card') return t.paymentCard;
+  if (method === 'wafacash') return t.paymentWafacash;
+  if (method === 'cashplus') return t.paymentCashplus;
+  if (method === 'chaabicash') return t.paymentChaabicash;
+  if (method === 'baridcash') return t.paymentBaridcash;
+  if (method === 'damancash') return t.paymentDamancash;
   if (method === 'credit') return t.paymentCredit;
   return t.paymentOther;
 }
@@ -1086,13 +1096,22 @@ export function CustomerDetailModal({
                         }
                         className="min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
                       >
-                        {(['cash', 'check', 'transfer', 'card', 'other'] as PurchasePaymentMethod[]).map(
-                          (pm) => (
-                            <option key={pm} value={pm}>
-                              {getPaymentMethodLabel(pm, lang)}
-                            </option>
-                          )
-                        )}
+                        {([
+                          'cash',
+                          'check',
+                          'transfer',
+                          'card',
+                          'wafacash',
+                          'cashplus',
+                          'chaabicash',
+                          'baridcash',
+                          'damancash',
+                          'other',
+                        ] as PurchasePaymentMethod[]).map((pm) => (
+                          <option key={pm} value={pm}>
+                            {getPaymentMethodLabel(pm, lang)}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>

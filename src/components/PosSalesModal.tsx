@@ -23,7 +23,9 @@ import {
   RotateCcw,
   ScanBarcode,
   Search,
+  Send,
   ShoppingBag,
+  Smartphone,
   Trash2,
   UserCheck,
   UserPlus,
@@ -55,6 +57,7 @@ import type {
   SalesQuote,
   SalesQuotePayload,
   ShopSettings,
+  TransferPaymentDetails,
   UserPermissions,
   Warehouse,
 } from '../types';
@@ -81,6 +84,7 @@ import {
   type DailyCashBalanceReportData,
 } from '../utils/businessDocsPrint';
 import { CaisseOperationsModals, type ActiveCaisseOpModal } from './CaisseOperationsModals';
+import { PaymentDetailsModal, type PaymentDetailsMethod } from './PaymentDetailsModal';
 
 interface PosSalesModalProps {
   isOpen: boolean;
@@ -122,6 +126,7 @@ interface PosSalesModalProps {
     category?: string;
   }) => void;
   onOpenPortfolio?: () => void;
+  onOpenShippingFromInvoice?: (invoice: PosInvoice) => void;
   onPortfolioChanged?: () => void;
   onNotify?: (message: string, tone?: 'success' | 'warning') => void;
   cashVouchers?: CashVoucher[];
@@ -155,7 +160,55 @@ interface CartLineItem {
 }
 
 type DailyPreset = 'today' | 'morning' | 'afternoon' | 'week' | 'month' | 'custom';
-type SplitMethod = 'cash' | 'check' | 'bill_of_exchange' | 'card' | 'credit';
+type SplitMethod =
+  | 'cash'
+  | 'card'
+  | 'check'
+  | 'bill_of_exchange'
+  | 'transfer'
+  | 'wafacash'
+  | 'cashplus'
+  | 'chaabicash'
+  | 'baridcash'
+  | 'damancash'
+  | 'credit';
+
+const SPLIT_METHODS: SplitMethod[] = [
+  'cash',
+  'card',
+  'check',
+  'bill_of_exchange',
+  'transfer',
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
+  'credit',
+];
+
+const EMPTY_SPLIT_AMOUNTS: Record<SplitMethod, string> = {
+  cash: '',
+  card: '',
+  check: '',
+  bill_of_exchange: '',
+  transfer: '',
+  wafacash: '',
+  cashplus: '',
+  chaabicash: '',
+  baridcash: '',
+  damancash: '',
+  credit: '',
+};
+
+const DETAILS_REQUIRED_METHODS: PaymentDetailsMethod[] = [
+  'transfer',
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
+];
 
 interface InstrumentDraft {
   bankName: string;
@@ -270,6 +323,7 @@ export function PosSalesModal({
   onPrintAggregateInvoices,
   onPrintSalesReport,
   onOpenPortfolio,
+  onOpenShippingFromInvoice,
   onPortfolioChanged,
   onNotify,
   cashVouchers = [],
@@ -355,12 +409,16 @@ export function PosSalesModal({
   const [singlePaymentMethod, setSinglePaymentMethod] =
     useState<Exclude<PurchasePaymentMethod, 'mixed'>>('cash');
   const [splitAmounts, setSplitAmounts] = useState<Record<SplitMethod, string>>({
-    cash: '',
-    check: '',
-    bill_of_exchange: '',
-    card: '',
-    credit: '',
+    ...EMPTY_SPLIT_AMOUNTS,
   });
+  const [createShippingAfter, setCreateShippingAfter] = useState(false);
+  const [paymentDetailsMap, setPaymentDetailsMap] = useState<
+    Partial<Record<PaymentDetailsMethod, TransferPaymentDetails>>
+  >({});
+  const [paymentDetailsModalTarget, setPaymentDetailsModalTarget] = useState<{
+    method: PaymentDetailsMethod;
+    amountDisplay: number;
+  } | null>(null);
   const [instrumentDrafts, setInstrumentDrafts] = useState<
     Record<PaymentInstrumentType, InstrumentDraft>
   >(() =>
@@ -428,7 +486,10 @@ export function PosSalesModal({
     setPaymentModalOpen(false);
     setPaymentMode('single');
     setSinglePaymentMethod('cash');
-    setSplitAmounts({ cash: '', check: '', bill_of_exchange: '', card: '', credit: '' });
+    setSplitAmounts({ ...EMPTY_SPLIT_AMOUNTS });
+    setCreateShippingAfter(false);
+    setPaymentDetailsMap({});
+    setPaymentDetailsModalTarget(null);
     setInstrumentDrafts(
       createEmptyInstrumentDrafts(todayStr, formatBlCode(summary.nextBlSeq || 1), '', '')
     );
@@ -660,13 +721,18 @@ export function PosSalesModal({
         : allSalesRows.filter((r) => r.key === salesCatFilter);
     const salesTotal = salesRows.reduce((s, r) => s + r.total, 0);
 
-    // Mode de paiement (chèque, carte de crédit, lettre de change, espèces, virement, autre)
+    // Mode de paiement (chèque, carte de crédit, lettre de change, espèces, virement, transferts, autre)
     const payBuckets: Record<string, { qnt: number; total: number }> = {
       check: { qnt: 0, total: 0 },
       card: { qnt: 0, total: 0 },
       bill_of_exchange: { qnt: 0, total: 0 },
       cash: { qnt: 0, total: 0 },
       transfer: { qnt: 0, total: 0 },
+      wafacash: { qnt: 0, total: 0 },
+      cashplus: { qnt: 0, total: 0 },
+      chaabicash: { qnt: 0, total: 0 },
+      baridcash: { qnt: 0, total: 0 },
+      damancash: { qnt: 0, total: 0 },
       other: { qnt: 0, total: 0 },
     };
     for (const inv of dayInvoices) {
@@ -690,6 +756,11 @@ export function PosSalesModal({
       { key: 'bill_of_exchange', designation: 'lettre de change' },
       { key: 'cash', designation: 'espèces' },
       { key: 'transfer', designation: 'virement' },
+      { key: 'wafacash', designation: 'Wafacash' },
+      { key: 'cashplus', designation: 'Cashplus' },
+      { key: 'chaabicash', designation: 'Chaabicash' },
+      { key: 'baridcash', designation: 'Baridcash' },
+      { key: 'damancash', designation: 'Damancash' },
       { key: 'other', designation: 'autre' },
     ];
     const allPaymentRows = payDefs.map((d) => ({
@@ -1039,6 +1110,11 @@ export function PosSalesModal({
     if (method === 'bill_of_exchange') return t.paymentBillOfExchange;
     if (method === 'card') return t.paymentCard;
     if (method === 'credit') return t.paymentCredit;
+    if (method === 'wafacash') return t.paymentWafacash;
+    if (method === 'cashplus') return t.paymentCashplus;
+    if (method === 'chaabicash') return t.paymentChaabicash;
+    if (method === 'baridcash') return t.paymentBaridcash;
+    if (method === 'damancash') return t.paymentDamancash;
     if (method === 'mixed') return t.posPaymentMixed;
     if (method === 'other') return t.paymentOther;
     return t.paymentCash;
@@ -1179,7 +1255,7 @@ export function PosSalesModal({
 
   const splitSumDisplay =
     Math.round(
-      (['cash', 'check', 'bill_of_exchange', 'card', 'credit'] as SplitMethod[]).reduce(
+      SPLIT_METHODS.reduce(
         (s, m) => s + Math.max(0, Number(splitAmounts[m]) || 0),
         0
       ) * 100
@@ -1226,9 +1302,7 @@ export function PosSalesModal({
     let breakdown: PosPaymentSplit[] | undefined;
 
     if (paymentMode === 'mixed') {
-      const entries: PosPaymentSplit[] = (
-        ['cash', 'check', 'bill_of_exchange', 'card', 'credit'] as SplitMethod[]
-      )
+      const entries: PosPaymentSplit[] = SPLIT_METHODS
         .map((m) => ({
           method: m,
           amountDisplay: Math.max(0, Number(splitAmounts[m]) || 0),
@@ -1249,6 +1323,39 @@ export function PosSalesModal({
         finalMethod = 'mixed';
         breakdown = entries;
       }
+    }
+
+    const activeDetailMethods: Array<{ method: PaymentDetailsMethod; amountDisplay: number }> =
+      paymentMode === 'single'
+        ? DETAILS_REQUIRED_METHODS.includes(singlePaymentMethod as PaymentDetailsMethod)
+          ? [
+              {
+                method: singlePaymentMethod as PaymentDetailsMethod,
+                amountDisplay: cartGrandTotalDisplay,
+              },
+            ]
+          : []
+        : DETAILS_REQUIRED_METHODS.map((m) => ({
+            method: m,
+            amountDisplay: Math.max(0, Number(splitAmounts[m]) || 0),
+          })).filter((x) => x.amountDisplay > 0);
+
+    const activeDetailsList: TransferPaymentDetails[] = [];
+    for (const item of activeDetailMethods) {
+      const saved = paymentDetailsMap[item.method];
+      if (!saved || !saved.fullName.trim() || !saved.depositNumber.trim()) {
+        setErrorMsg(`${t.paymentDetailsModalTitle} — ${paymentLabel(item.method)}`);
+        setPaymentDetailsModalTarget({
+          method: item.method,
+          amountDisplay: item.amountDisplay,
+        });
+        return;
+      }
+      activeDetailsList.push({
+        ...saved,
+        method: item.method,
+        amount: Math.round(convertToMad(item.amountDisplay, currency) * 100) / 100,
+      });
     }
 
     const paymentInstrumentsPayload: PosSaleInstrumentInput[] = [];
@@ -1290,6 +1397,7 @@ export function PosSalesModal({
       });
     }
 
+    const shouldOpenShipping = createShippingAfter;
     setSubmitting(true);
     setErrorMsg('');
     try {
@@ -1316,6 +1424,8 @@ export function PosSalesModal({
         customerAddress: customerAddress.trim(),
         paymentMethod: finalMethod,
         paymentBreakdown: breakdown,
+        paymentDetails: activeDetailsList[0],
+        paymentDetailsList: activeDetailsList.length > 0 ? activeDetailsList : undefined,
         paymentInstruments:
           paymentInstrumentsPayload.length > 0 ? paymentInstrumentsPayload : undefined,
         documentType: posDocumentType,
@@ -1333,7 +1443,10 @@ export function PosSalesModal({
         setCustomerPhone('');
         setCustomerAddress('');
         setNotes('');
-        setSplitAmounts({ cash: '', check: '', bill_of_exchange: '', card: '', credit: '' });
+        setSplitAmounts({ ...EMPTY_SPLIT_AMOUNTS });
+        setCreateShippingAfter(false);
+        setPaymentDetailsMap({});
+        setPaymentDetailsModalTarget(null);
         setInstrumentDrafts(
           createEmptyInstrumentDrafts(
             new Date().toISOString().slice(0, 10),
@@ -1363,6 +1476,10 @@ export function PosSalesModal({
           await onPrintPosTicket(created);
         } else if (onPrintInvoice) {
           await onPrintInvoice(created, false);
+        }
+
+        if (shouldOpenShipping && onOpenShippingFromInvoice) {
+          onOpenShippingFromInvoice(created);
         }
       }
     } catch (err) {
@@ -2181,13 +2298,10 @@ export function PosSalesModal({
                       disabled={cartItems.length === 0 || submitting}
                       onClick={() => {
                         setErrorMsg('');
-                        setSplitAmounts({
-                          cash: '',
-                          check: '',
-                          bill_of_exchange: '',
-                          card: '',
-                          credit: '',
-                        });
+                        setSplitAmounts({ ...EMPTY_SPLIT_AMOUNTS });
+                        setCreateShippingAfter(false);
+                        setPaymentDetailsMap({});
+                        setPaymentDetailsModalTarget(null);
                         const baseDate = saleDate || new Date().toISOString().slice(0, 10);
                         setInstrumentDrafts(
                           createEmptyInstrumentDrafts(
@@ -2787,6 +2901,18 @@ export function PosSalesModal({
                               <span>{t.qrDigitalFileButton}</span>
                             </button>
 
+                            {onOpenShippingFromInvoice && perms.canManageShipments && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenShippingFromInvoice(inv)}
+                                title={t.shippingNewButton}
+                                className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#115E3B]/35 bg-white px-2.5 text-xs font-semibold text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#10B981]/35 dark:bg-[#0F2119] dark:text-[#34D399]"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>{t.shippingNewButton}</span>
+                              </button>
+                            )}
+
                             {onPrintInvoice && (
                               <button
                                 type="button"
@@ -3079,6 +3205,11 @@ export function PosSalesModal({
                           <option value="bill_of_exchange">lettre de change</option>
                           <option value="cash">espèces</option>
                           <option value="transfer">virement</option>
+                          <option value="wafacash">Wafacash</option>
+                          <option value="cashplus">Cashplus</option>
+                          <option value="chaabicash">Chaabicash</option>
+                          <option value="baridcash">Baridcash</option>
+                          <option value="damancash">Damancash</option>
                           <option value="other">autre</option>
                         </select>
                       </div>
@@ -3452,35 +3583,83 @@ export function PosSalesModal({
               </div>
 
               {paymentMode === 'single' ? (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {(
-                    [
-                      ['cash', t.paymentCash, Banknote],
-                      ['card', t.paymentCard, CreditCard],
-                      ['check', t.paymentCheck, Receipt],
-                      ['bill_of_exchange', t.paymentBillOfExchange, FileCheck2],
-                      ['credit', t.paymentCredit, FileText],
-                      ['transfer', t.paymentTransfer, Landmark],
-                      ['other', t.paymentOther, FileText],
-                    ] as const
-                  ).map(([pm, label, Icon]) => {
-                    const active = singlePaymentMethod === pm;
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {(
+                      [
+                        ['cash', t.paymentCash, Banknote],
+                        ['card', t.paymentCard, CreditCard],
+                        ['check', t.paymentCheck, Receipt],
+                        ['bill_of_exchange', t.paymentBillOfExchange, FileCheck2],
+                        ['credit', t.paymentCredit, FileText],
+                        ['transfer', t.paymentTransfer, Landmark],
+                        ['wafacash', t.paymentWafacash, Smartphone],
+                        ['cashplus', t.paymentCashplus, Smartphone],
+                        ['chaabicash', t.paymentChaabicash, Smartphone],
+                        ['baridcash', t.paymentBaridcash, Smartphone],
+                        ['damancash', t.paymentDamancash, Smartphone],
+                        ['other', t.paymentOther, FileText],
+                      ] as const
+                    ).map(([pm, label, Icon]) => {
+                      const active = singlePaymentMethod === pm;
+                      const needsDetails = DETAILS_REQUIRED_METHODS.includes(pm as PaymentDetailsMethod);
+                      return (
+                        <button
+                          key={pm}
+                          type="button"
+                          onClick={() => {
+                            setSinglePaymentMethod(pm);
+                            setErrorMsg('');
+                            if (needsDetails) {
+                              setPaymentDetailsModalTarget({
+                                method: pm as PaymentDetailsMethod,
+                                amountDisplay: cartGrandTotalDisplay,
+                              });
+                            }
+                          }}
+                          className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                            active
+                              ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                              : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {DETAILS_REQUIRED_METHODS.includes(singlePaymentMethod as PaymentDetailsMethod) && (() => {
+                    const saved = paymentDetailsMap[singlePaymentMethod as PaymentDetailsMethod];
                     return (
-                      <button
-                        key={pm}
-                        type="button"
-                        onClick={() => setSinglePaymentMethod(pm)}
-                        className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-colors ${
-                          active
-                            ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
-                            : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
-                        }`}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span>{label}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#115E3B]/30 bg-[#ECF7F1] px-3.5 py-2.5 text-xs dark:border-[#10B981]/30 dark:bg-[#132B20]">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="font-bold text-[#115E3B] dark:text-[#34D399]">
+                            {saved ? t.paymentDetailsSavedHint : t.paymentDetailsModalTitle}
+                          </p>
+                          {saved && (
+                            <p className="truncate text-[11px] text-[#0B1F16] dark:text-[#F2F9F5]">
+                              {saved.fullName} · #{saved.depositNumber}
+                              {saved.phone ? ` · ${saved.phone}` : ''}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPaymentDetailsModalTarget({
+                              method: singlePaymentMethod as PaymentDetailsMethod,
+                              amountDisplay: cartGrandTotalDisplay,
+                            })
+                          }
+                          className="min-h-[36px] shrink-0 rounded-lg bg-[#115E3B] px-3 text-[11px] font-bold text-white dark:bg-[#10B981] dark:text-[#052E1C]"
+                        >
+                          {t.paymentDetailsEditBtn}
+                        </button>
+                      </div>
                     );
-                  })}
+                  })()}
                 </div>
               ) : (
                 <div className="space-y-2.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-3.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
@@ -3490,33 +3669,66 @@ export function PosSalesModal({
                       ['card', t.paymentCard],
                       ['check', t.paymentCheck],
                       ['bill_of_exchange', t.paymentBillOfExchange],
+                      ['transfer', t.paymentTransfer],
+                      ['wafacash', t.paymentWafacash],
+                      ['cashplus', t.paymentCashplus],
+                      ['chaabicash', t.paymentChaabicash],
+                      ['baridcash', t.paymentBaridcash],
+                      ['damancash', t.paymentDamancash],
                       ['credit', t.paymentCredit],
                     ] as const
-                  ).map(([method, label]) => (
-                    <div key={method} className="flex items-center gap-2">
-                      <span className="w-32 shrink-0 text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                        {label}
-                      </span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={splitAmounts[method]}
-                        onChange={(e) =>
-                          setSplitAmounts((prev) => ({ ...prev, [method]: e.target.value }))
-                        }
-                        placeholder="0.00"
-                        className={`${inputClass} tabular-nums flex-1 text-end font-bold`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleFillSplitRemaining(method)}
-                        className="min-h-[42px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
-                      >
-                        = Reste
-                      </button>
-                    </div>
-                  ))}
+                  ).map(([method, label]) => {
+                    const needsDetails = DETAILS_REQUIRED_METHODS.includes(method as PaymentDetailsMethod);
+                    const amtNum = Math.max(0, Number(splitAmounts[method]) || 0);
+                    const savedDetail = needsDetails
+                      ? paymentDetailsMap[method as PaymentDetailsMethod]
+                      : undefined;
+                    return (
+                      <div key={method} className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="w-28 shrink-0 text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                            {label}
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={splitAmounts[method]}
+                            onChange={(e) =>
+                              setSplitAmounts((prev) => ({ ...prev, [method]: e.target.value }))
+                            }
+                            placeholder="0.00"
+                            className={`${inputClass} tabular-nums flex-1 text-end font-bold`}
+                          />
+                          {needsDetails && amtNum > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPaymentDetailsModalTarget({
+                                  method: method as PaymentDetailsMethod,
+                                  amountDisplay: amtNum,
+                                })
+                              }
+                              className={`min-h-[42px] shrink-0 rounded-xl border px-2 text-[11px] font-bold ${
+                                savedDetail
+                                  ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                                  : 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200'
+                              }`}
+                            >
+                              {savedDetail ? '✓' : '+ Infos'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleFillSplitRemaining(method)}
+                            className="min-h-[42px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
+                          >
+                            = Reste
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                   <div className="flex items-center justify-between border-t border-[#DCE7E0] pt-2 text-xs font-bold dark:border-[#1E3A2D]">
                     <span className="text-[#335947] dark:text-[#9EC0AE]">
                       {t.posSplitRemaining}
@@ -3743,6 +3955,25 @@ export function PosSalesModal({
                   />
                 </div>
               </div>
+
+              {onOpenShippingFromInvoice && perms.canManageShipments && (
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-3 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  <input
+                    type="checkbox"
+                    checked={createShippingAfter}
+                    onChange={(e) => setCreateShippingAfter(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#115E3B] dark:accent-[#10B981]"
+                  />
+                  <div className="min-w-0">
+                    <span className="block text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                      {t.posCreateShippingAfterValidation}
+                    </span>
+                    <span className="block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                      {t.posCreateShippingHint}
+                    </span>
+                  </div>
+                </label>
+              )}
 
               {errorMsg && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
@@ -3998,7 +4229,18 @@ export function PosSalesModal({
                             {formatCurrency(inv.totalPrice, currency, lang)}
                           </span>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {onOpenShippingFromInvoice && perms.canManageShipments && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenShippingFromInvoice(inv)}
+                                title={t.shippingNewButton}
+                                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#115E3B]/35 bg-white px-2.5 text-xs font-bold text-[#115E3B] hover:bg-[#ECF7F1] whitespace-nowrap dark:border-[#10B981]/35 dark:bg-[#0F2119] dark:text-[#34D399]"
+                              >
+                                <Send className="h-3.5 w-3.5 shrink-0" />
+                                <span>{t.shippingNewButton}</span>
+                              </button>
+                            )}
                             {onPrintInvoice && (
                               <button
                                 type="button"
@@ -4086,6 +4328,29 @@ export function PosSalesModal({
         onDeleteReturnSlip={onDeleteReturnSlip || (async () => {})}
         onNotify={onNotify}
       />
+
+      {paymentDetailsModalTarget && (
+        <PaymentDetailsModal
+          open={Boolean(paymentDetailsModalTarget)}
+          method={paymentDetailsModalTarget.method}
+          amount={paymentDetailsModalTarget.amountDisplay}
+          initialDetails={paymentDetailsMap[paymentDetailsModalTarget.method] || null}
+          customerName={customerName}
+          customerPhone={customerPhone}
+          customerAddress={customerAddress}
+          currency={currency}
+          lang={lang}
+          onSave={(details) => {
+            setPaymentDetailsMap((prev) => ({
+              ...prev,
+              [paymentDetailsModalTarget.method]: details,
+            }));
+            setPaymentDetailsModalTarget(null);
+            setErrorMsg('');
+          }}
+          onCancel={() => setPaymentDetailsModalTarget(null)}
+        />
+      )}
     </div>
   );
 }

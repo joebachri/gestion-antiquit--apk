@@ -17,6 +17,7 @@ import type {
   PurchaseOrder,
   ReturnSlip,
   SalesQuote,
+  ShippingSlip,
   ShopSettings,
   Supplier,
   Warehouse,
@@ -87,6 +88,7 @@ export function createBackupManifest(
       creditSlips: (data.creditSlips || []).length,
       salesQuotes: (data.salesQuotes || []).length,
       returnSlips: (data.returnSlips || []).length,
+      shippingSlips: (data.shippingSlips || []).length,
       branches: (data.branches || []).length,
       users: (data.users || []).length,
     },
@@ -137,6 +139,16 @@ export function buildBackupZip(payload: AppFullBackupPayload): JSZip {
         creditSlips: payload.creditSlips || [],
         salesQuotes: payload.salesQuotes || [],
         returnSlips: payload.returnSlips || [],
+      },
+      null,
+      2
+    )
+  );
+  zip.file(
+    'data/expeditions.json',
+    JSON.stringify(
+      {
+        shippingSlips: payload.shippingSlips || [],
       },
       null,
       2
@@ -248,6 +260,7 @@ export function buildBackupZip(payload: AppFullBackupPayload): JSZip {
     `- Bons de crédit (BCRT) : ${payload.manifest.counts.creditSlips ?? 0}`,
     `- Devis (D) : ${payload.manifest.counts.salesQuotes ?? 0}`,
     `- Retours / Avoirs : ${payload.manifest.counts.returnSlips ?? 0}`,
+    `- Expéditions (EXP) : ${payload.manifest.counts.shippingSlips ?? 0}`,
     `- Portefeuille effets : ${payload.manifest.counts.paymentInstruments}`,
     '',
     'Restauration :',
@@ -314,6 +327,7 @@ export async function parseBackupZip(
       const portefeuilleEntry = zip.file('data/portefeuille.json');
       const parametresEntry = zip.file('data/parametres.json');
       const administrationEntry = zip.file('data/administration.json');
+      const expeditionsEntry = zip.file('data/expeditions.json');
       const manifestEntry = zip.file('manifest.json');
       if (!stocksEntry && !clientsEntry && !ventesEntry) {
         throw new Error('INVALID_BACKUP_ARCHIVE');
@@ -334,6 +348,9 @@ export async function parseBackupZip(
         const administration = administrationEntry
           ? JSON.parse(await administrationEntry.async('string'))
           : {};
+        const expeditions = expeditionsEntry
+          ? JSON.parse(await expeditionsEntry.async('string'))
+          : {};
         const manifest = manifestEntry ? JSON.parse(await manifestEntry.async('string')) : undefined;
         rawData = {
           manifest,
@@ -347,6 +364,7 @@ export async function parseBackupZip(
           creditSlips: ventes.creditSlips || [],
           salesQuotes: ventes.salesQuotes || [],
           returnSlips: ventes.returnSlips || [],
+          shippingSlips: expeditions.shippingSlips || [],
           purchaseOrders: achats.purchaseOrders || [],
           cashVouchers: caisse.cashVouchers || [],
           customers: clients.customers || [],
@@ -414,6 +432,9 @@ export async function parseBackupZip(
   const returnSlips = (
     Array.isArray(rawData.returnSlips) ? rawData.returnSlips : []
   ) as ReturnSlip[];
+  const shippingSlips = (
+    Array.isArray(rawData.shippingSlips) ? rawData.shippingSlips : []
+  ) as ShippingSlip[];
   const branches = (Array.isArray(rawData.branches) ? rawData.branches : []) as Branch[];
   const users = (Array.isArray(rawData.users) ? rawData.users : []) as AppUserBackupRecord[];
   const rawSettingsObj = isObjectRecord(rawData.settings) ? rawData.settings : {};
@@ -502,6 +523,20 @@ export async function parseBackupZip(
     )
       ? Number(rawSettingsObj.scannerSerialBaudRate)
       : 9600,
+    syncEnabled: Boolean(rawSettingsObj.syncEnabled),
+    syncServerUrl:
+      typeof rawSettingsObj.syncServerUrl === 'string' ? rawSettingsObj.syncServerUrl : '',
+    syncWorkspaceId:
+      typeof rawSettingsObj.syncWorkspaceId === 'string' ? rawSettingsObj.syncWorkspaceId : '',
+    syncWorkspaceSecret:
+      typeof rawSettingsObj.syncWorkspaceSecret === 'string'
+        ? rawSettingsObj.syncWorkspaceSecret
+        : '',
+    syncDeviceName:
+      typeof rawSettingsObj.syncDeviceName === 'string' ? rawSettingsObj.syncDeviceName : '',
+    lastSyncAt:
+      typeof rawSettingsObj.lastSyncAt === 'string' ? rawSettingsObj.lastSyncAt : '',
+    autoSyncEnabled: Boolean(rawSettingsObj.autoSyncEnabled),
   };
 
   const rawShopSettings = Array.isArray(rawData.rawShopSettings)
@@ -545,6 +580,7 @@ export async function parseBackupZip(
     creditSlips,
     salesQuotes,
     returnSlips,
+    shippingSlips,
     branches,
     users,
     settings,

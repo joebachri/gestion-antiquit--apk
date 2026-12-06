@@ -24,6 +24,7 @@ import type {
   AuthSessionInfo,
   Branch,
   Language,
+  LicenseStatusInfo,
   SecurityOverview,
   SecurityPolicy,
   SecuritySeverity,
@@ -52,15 +53,20 @@ import {
   updateAdminSecurityApi,
   updateSecurityPolicyApi,
 } from '../utils/api';
+import { MasterRecoveryVendorCard } from './MasterRecoveryVendorCard';
+import { LicenseVendorCard } from './LicenseVendorCard';
 
 interface AdminManagementPanelProps {
   lang: Language;
   activeTab: 'branches' | 'users' | 'security';
   authInfo: AuthSessionInfo;
   warehouses: Warehouse[];
+  licenseStatus?: LicenseStatusInfo | null;
   onRefreshAuth: () => Promise<void>;
   onNotify?: (message: string) => void;
   onShowRecoveryKey?: (key: string) => void;
+  onOpenLicenseModal?: () => void;
+  onOpenVendorStudio?: () => void;
 }
 
 const SECTION_LABEL_KEYS: Record<AppSectionKey, keyof (typeof translations)['fr']> = {
@@ -69,6 +75,7 @@ const SECTION_LABEL_KEYS: Record<AppSectionKey, keyof (typeof translations)['fr'
   caisse: 'permSecCaisse',
   invoices: 'permSecInvoices',
   portfolio: 'permSecPortfolio',
+  shipments: 'permSecShipments',
   qrScanner: 'permSecQrScanner',
   customers: 'permSecCustomers',
   suppliers: 'permSecSuppliers',
@@ -91,6 +98,7 @@ const ACTION_RIGHT_ITEMS: Array<{ key: ActionRightKey; labelKey: keyof (typeof t
   { key: 'canManageCashVouchers', labelKey: 'permActCashVouchers' },
   { key: 'canManagePurchases', labelKey: 'permActPurchases' },
   { key: 'canManageExitSlips', labelKey: 'permActExitSlips' },
+  { key: 'canManageShipments', labelKey: 'permActShipments' },
   { key: 'canManageProducts', labelKey: 'permActProducts' },
   { key: 'canDeleteRecords', labelKey: 'permActDelete' },
   { key: 'canViewPurchasePrices', labelKey: 'permActViewCosts' },
@@ -102,9 +110,12 @@ export function AdminManagementPanel({
   activeTab,
   authInfo,
   warehouses,
+  licenseStatus,
   onRefreshAuth,
   onNotify,
   onShowRecoveryKey,
+  onOpenLicenseModal,
+  onOpenVendorStudio,
 }: AdminManagementPanelProps) {
   const t = translations[lang];
 
@@ -1320,6 +1331,15 @@ export function AdminManagementPanel({
           </button>
         </div>
       </div>
+
+      <MasterRecoveryVendorCard lang={lang} onNotify={onNotify} />
+
+      <LicenseVendorCard
+        lang={lang}
+        licenseStatus={licenseStatus}
+        onOpenLicenseModal={onOpenLicenseModal}
+        onOpenVendorStudio={onOpenVendorStudio}
+      />
 
       {/* Anti-Intrusion Shield Dashboard */}
       <div className="space-y-4 rounded-2xl border border-[#115E3B]/25 bg-[#F7FAF8] p-4 dark:border-[#10B981]/30 dark:bg-[#091611]">

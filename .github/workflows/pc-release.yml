@@ -30,6 +30,8 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build web assets
+        env:
+          VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
         run: npm run build
 
       - name: Install PC desktop dependencies

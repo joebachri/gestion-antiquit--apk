@@ -122,6 +122,11 @@ const PAYMENT_METHODS: PurchasePaymentMethod[] = [
   'transfer',
   'check',
   'card',
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
   'credit',
   'other',
 ];
@@ -554,6 +559,11 @@ export function QrScannerModal({
     if (pm === 'check') return t.paymentCheck;
     if (pm === 'bill_of_exchange') return t.paymentBillOfExchange;
     if (pm === 'card') return t.paymentCard;
+    if (pm === 'wafacash') return t.paymentWafacash;
+    if (pm === 'cashplus') return t.paymentCashplus;
+    if (pm === 'chaabicash') return t.paymentChaabicash;
+    if (pm === 'baridcash') return t.paymentBaridcash;
+    if (pm === 'damancash') return t.paymentDamancash;
     if (pm === 'credit') return t.paymentCredit;
     if (pm === 'other') return t.paymentOther;
     return t.paymentCash;

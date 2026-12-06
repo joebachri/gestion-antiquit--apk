@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type {
   AppFullBackupManifest,
+  AppFullBackupPayload,
   AppUser,
   AppUserPayload,
   AuthSessionInfo,
@@ -28,6 +29,7 @@ import type {
   InventoryAdjustmentPayload,
   InventorySummary,
   Language,
+  LicenseStatusInfo,
   MetaAuthStatus,
   PaymentInstrument,
   PaymentInstrumentPayload,
@@ -47,6 +49,8 @@ import type {
   SalesQuotePayload,
   SecurityOverview,
   SecurityPolicy,
+  ShippingSlip,
+  ShippingSlipPayload,
   ShopSettings,
   Supplier,
   SupplierGalleryPayload,
@@ -68,6 +72,7 @@ import {
   localAdminSetup,
   localAdminUnlock,
   localAdminUpdate,
+  localActivateLicense,
   localConvertBlToInvoice,
   localConvertCreditSlipsToInvoice,
   localCreateAdjustment,
@@ -83,6 +88,7 @@ import {
   localCreatePurchaseOrder,
   localCreateReturnSlip,
   localCreateSalesQuote,
+  localCreateShipment,
   localCreateSupplier,
   localCreateUser,
   localCreateWarehouse,
@@ -102,15 +108,19 @@ import {
   localDeletePurchaseOrder,
   localDeleteReturnSlip,
   localDeleteSalesQuote,
+  localDeleteShipment,
   localDeleteSupplier,
   localDeleteSupplierGalleryImage,
   localDeleteSupplierPurchase,
   localDeleteUser,
   localDeleteWarehouse,
+  localExportFullBackupSnapshot,
   localExportFullBackupZip,
   localClearSecurityEvents,
   localClearSecurityLockouts,
+  localGetAdminRecoverChallenge,
   localGetAuthStatus,
+  localGetLicenseStatus,
   localGetProductDigitalFile,
   localGetProductDigitalFileByQr,
   localGetSecurityOverview,
@@ -129,15 +139,18 @@ import {
   localListPurchaseOrders,
   localListReturnSlips,
   localListSalesQuotes,
+  localListShipments,
   localListSuppliers,
   localListUsers,
   localListWarehouses,
   localLoginUser,
   localLogoutUser,
   localMarkInvoicePrinted,
+  localMergeSyncedSnapshot,
   localNextCode,
   localRestoreFullBackupZip,
   localRevokeSecuritySessions,
+  localSaveLicensePublicKey,
   localSaveSettings,
   localSetNextBlSequence,
   localSwitchBranch,
@@ -147,6 +160,7 @@ import {
   localUpdateProduct,
   localUpdatePurchase,
   localUpdateSecurityPolicy,
+  localUpdateShipment,
   localUpdateSupplier,
   localUpdateSupplierPurchase,
   localUpdateUser,
@@ -169,8 +183,16 @@ export function getAuthToken(): string {
   return inMemoryAuthToken;
 }
 
+let licenseExpiredListener: ((lic?: LicenseStatusInfo) => void) | null = null;
+
 export function setUnauthorizedListener(listener: (() => void) | null): void {
   authUnauthorizedListener = listener;
+}
+
+export function setLicenseExpiredListener(
+  listener: ((lic?: LicenseStatusInfo) => void) | null
+): void {
+  licenseExpiredListener = listener;
 }
 
 export async function apiFetch(input: string, init?: RequestInit): Promise<globalThis.Response> {
@@ -192,6 +214,15 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<globa
   ) {
     authUnauthorizedListener?.();
   }
+  if (res.status === 402) {
+    try {
+      const cloned = res.clone();
+      const body = (await cloned.json()) as { license?: LicenseStatusInfo };
+      licenseExpiredListener?.(body?.license);
+    } catch {
+      licenseExpiredListener?.();
+    }
+  }
   return res;
 }
 
@@ -206,7 +237,7 @@ export class ApiError extends Error {
 
 async function throwIfHttpError(res: globalThis.Response, defaultCode: string): Promise<void> {
   if (res.ok) return;
-  let errCode = defaultCode;
+  let errCode = res.status === 402 ? 'LICENSE_EXPIRED_READ_ONLY' : defaultCode;
   let retryAfterSeconds: number | undefined;
   try {
     const body = (await res.json()) as { error?: string; retryAfterSeconds?: number };
@@ -309,10 +340,25 @@ export async function lockAdminApi(): Promise<{ ok: true; token: string; auth: A
   return data;
 }
 
+export async function fetchAdminRecoverChallengeApi(): Promise<{ challenge: string }> {
+  if (isNative()) {
+    return localGetAdminRecoverChallenge();
+  }
+  try {
+    const res = await apiFetch('/api/auth/admin/recover-challenge', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP error');
+    return (await res.json()) as { challenge: string };
+  } catch {
+    return localGetAdminRecoverChallenge();
+  }
+}
+
 export async function recoverAdminPasswordApi(payload: {
-  method: 'security_question' | 'recovery_key';
+  method: 'security_question' | 'recovery_key' | 'master_code';
   answer?: string;
   recoveryKey?: string;
+  masterCode?: string;
+  challenge?: string;
   newPassword: string;
 }): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
   if (isNative()) {
@@ -900,11 +946,12 @@ export async function deleteCustomerGalleryImageApi(
 
 export async function lookupProductByQrApi(
   codeOrUrl: string,
-  logScan = false
+  logScan = false,
+  clientOnly = false
 ): Promise<ProductDigitalFile> {
   if (isNative()) {
     try {
-      return await localGetProductDigitalFileByQr(codeOrUrl, logScan);
+      return await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly);
     } catch {
       const snap = buildDigitalFileFromQrSnapshot(codeOrUrl);
       if (snap) return snap;
@@ -913,7 +960,8 @@ export async function lookupProductByQrApi(
   }
   try {
     const params = new URLSearchParams({ code: codeOrUrl });
-    if (logScan) params.set('logScan', '1');
+    if (logScan && !clientOnly) params.set('logScan', '1');
+    if (clientOnly) params.set('clientOnly', '1');
     const res = await apiFetch(`/api/products/by-qr?${params.toString()}`);
     if (res.ok) {
       return (await res.json()) as ProductDigitalFile;
@@ -922,7 +970,7 @@ export async function lookupProductByQrApi(
     // fallback to local IndexedDB below
   }
   try {
-    return await localGetProductDigitalFileByQr(codeOrUrl, logScan);
+    return await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly);
   } catch {
     const snap = buildDigitalFileFromQrSnapshot(codeOrUrl);
     if (snap) return snap;
@@ -932,13 +980,15 @@ export async function lookupProductByQrApi(
 
 export async function fetchProductDigitalFileApi(
   productId: string,
-  logScan = false
+  logScan = false,
+  clientOnly = false
 ): Promise<ProductDigitalFile> {
   if (isNative()) {
-    return localGetProductDigitalFile(productId, logScan);
+    return localGetProductDigitalFile(productId, logScan, clientOnly);
   }
   const params = new URLSearchParams();
-  if (logScan) params.set('logScan', '1');
+  if (logScan && !clientOnly) params.set('logScan', '1');
+  if (clientOnly) params.set('clientOnly', '1');
   const res = await apiFetch(`/api/products/${productId}/digital-file?${params.toString()}`);
   if (!res.ok) {
     throw new Error('NOT_FOUND');
@@ -1360,6 +1410,9 @@ export async function exportFullBackupZipApi(options?: {
 
 async function uploadBackupZipInChunks(fileBytes: ArrayBuffer): Promise<globalThis.Response> {
   const initRes = await apiFetch('/api/backup/restore-zip-init', { method: 'POST' });
+  if (initRes.status === 402) {
+    throw new ApiError('LICENSE_EXPIRED_READ_ONLY');
+  }
   if (!initRes.ok) {
     throw new Error(initRes.status === 403 ? 'ADMIN_REQUIRED' : 'BACKUP_RESTORE_FAILED');
   }
@@ -1415,13 +1468,18 @@ export async function restoreFullBackupZipApi(fileBytes: ArrayBuffer): Promise<{
   } catch (err) {
     if (
       err instanceof Error &&
-      (err.message === 'BACKUP_RESTORE_FAILED' || err.message === 'ADMIN_REQUIRED')
+      (err.message === 'BACKUP_RESTORE_FAILED' ||
+        err.message === 'ADMIN_REQUIRED' ||
+        err.message === 'LICENSE_EXPIRED_READ_ONLY')
     ) {
       throw err;
     }
     return localRestoreFullBackupZip(fileBytes);
   }
 
+  if (res.status === 402) {
+    throw new ApiError('LICENSE_EXPIRED_READ_ONLY');
+  }
   if (res.status === 400) {
     throw new Error('INVALID_BACKUP_ARCHIVE');
   }
@@ -1790,4 +1848,150 @@ export async function clearSecurityEventsApi(): Promise<{ ok: true }> {
   await throwIfHttpError(res, 'SECURITY_CLEAR_EVENTS_FAILED');
   return (await res.json()) as { ok: true };
 }
+
+// --- Shipments (Expédition) ---
+export async function fetchShipmentsApi(): Promise<{ shipments: ShippingSlip[] }> {
+  if (isNative()) return localListShipments();
+  try {
+    const res = await apiFetch('/api/shipments');
+    if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
+    if (!res.ok) throw new Error('HTTP error');
+    return (await res.json()) as { shipments: ShippingSlip[] };
+  } catch (err) {
+    if (err instanceof Error && err.message === 'AUTH_REQUIRED') throw err;
+    return localListShipments();
+  }
+}
+
+export async function createShipmentApi(
+  payload: ShippingSlipPayload
+): Promise<{ shipment: ShippingSlip }> {
+  if (isNative()) return localCreateShipment(payload);
+  const res = await apiFetch('/api/shipments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  await throwIfHttpError(res, 'SHIPMENT_CREATE_FAILED');
+  return (await res.json()) as { shipment: ShippingSlip };
+}
+
+export async function updateShipmentApi(
+  id: string,
+  payload: Partial<ShippingSlipPayload>
+): Promise<{ shipment: ShippingSlip }> {
+  if (isNative()) return localUpdateShipment(id, payload);
+  const res = await apiFetch(`/api/shipments/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  await throwIfHttpError(res, 'SHIPMENT_UPDATE_FAILED');
+  return (await res.json()) as { shipment: ShippingSlip };
+}
+
+export async function deleteShipmentApi(id: string): Promise<void> {
+  if (isNative()) {
+    await localDeleteShipment(id);
+    return;
+  }
+  const res = await apiFetch(`/api/shipments/${id}`, { method: 'DELETE' });
+  await throwIfHttpError(res, 'SHIPMENT_DELETE_FAILED');
+}
+
+// --- Internet Multi-Device Sync ---
+export async function collectSyncSnapshotApi(): Promise<AppFullBackupPayload> {
+  if (isNative()) {
+    return localExportFullBackupSnapshot();
+  }
+  try {
+    const res = await apiFetch('/api/sync/collect', { cache: 'no-store' });
+    if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
+    if (!res.ok) throw new Error('HTTP error');
+    const data = (await res.json()) as { ok: boolean; snapshot: AppFullBackupPayload };
+    return data.snapshot;
+  } catch (err) {
+    if (err instanceof Error && err.message === 'AUTH_REQUIRED') throw err;
+    return localExportFullBackupSnapshot();
+  }
+}
+
+export async function mergeSyncSnapshotApi(
+  snapshot: AppFullBackupPayload
+): Promise<{ ok: true; snapshot: AppFullBackupPayload; settings?: ShopSettings }> {
+  if (isNative()) {
+    return localMergeSyncedSnapshot(snapshot);
+  }
+  try {
+    const res = await apiFetch('/api/sync/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot }),
+    });
+    if (res.status === 402) throw new ApiError('LICENSE_EXPIRED_READ_ONLY');
+    if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
+    if (!res.ok) throw new Error('HTTP error');
+    return (await res.json()) as {
+      ok: true;
+      snapshot: AppFullBackupPayload;
+      settings?: ShopSettings;
+    };
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message === 'AUTH_REQUIRED' || err.message === 'LICENSE_EXPIRED_READ_ONLY')
+    ) {
+      throw err;
+    }
+    return localMergeSyncedSnapshot(snapshot);
+  }
+}
+
+// --- 7-Day Trial & Asymmetric ECDSA Licensing ---
+
+export async function fetchLicenseStatusApi(): Promise<LicenseStatusInfo> {
+  if (isNative()) {
+    return localGetLicenseStatus();
+  }
+  try {
+    const res = await apiFetch('/api/license/status', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP error');
+    const data = (await res.json()) as { license: LicenseStatusInfo };
+    return data.license;
+  } catch {
+    return localGetLicenseStatus();
+  }
+}
+
+export async function saveLicensePublicKeyApi(
+  publicKeyB64: string
+): Promise<{ ok: true; publicKeyB64: string }> {
+  if (isNative()) {
+    return localSaveLicensePublicKey(publicKeyB64);
+  }
+  const res = await apiFetch('/api/license/public-key', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ publicKeyB64 }),
+  });
+  await throwIfHttpError(res, 'LICENSE_PUBLIC_KEY_SAVE_FAILED');
+  return (await res.json()) as { ok: true; publicKeyB64: string };
+}
+
+export async function activateLicenseApi(
+  token: string,
+  publicKeyB64?: string
+): Promise<{ ok: true; license: LicenseStatusInfo }> {
+  if (isNative()) {
+    return localActivateLicense(token, publicKeyB64);
+  }
+  const res = await apiFetch('/api/license/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, publicKeyB64 }),
+  });
+  await throwIfHttpError(res, 'LICENSE_ACTIVATION_FAILED');
+  return (await res.json()) as { ok: true; license: LicenseStatusInfo };
+}
+
 

@@ -1,3 +1,4 @@
+import { jsPDF } from 'jspdf';
 import { formatCurrency, formatNumber } from '../i18n';
 import type {
   CashVoucher,
@@ -5,9 +6,13 @@ import type {
   EntrySlip,
   ExitSlip,
   Language,
+  Product,
   PurchaseOrder,
   ReturnSlip,
   SalesQuote,
+  ShippingMethod,
+  ShippingSlip,
+  ShippingStatus,
   ShopSettings,
 } from '../types';
 import {
@@ -18,6 +23,7 @@ import {
   type PrintableReportSpec,
 } from './printReports';
 import { saveOrShareBlob } from './download';
+import { buildProductQrUrl, generateQrDataUrl } from './qr';
 
 function escapeHtml(text: unknown): string {
   return String(text ?? '')
@@ -32,7 +38,7 @@ function storeTitle(settings: Partial<ShopSettings> | undefined, lang: Language)
   return (settings?.storeName || '').trim() || (lang === 'ar' ? 'إدارة التحف' : 'Gestion Antiquités');
 }
 
-function paymentMethodLabel(method: string, lang: Language): string {
+export function paymentMethodLabel(method: string, lang: Language): string {
   const isAr = lang === 'ar';
   switch (method) {
     case 'cash':
@@ -47,8 +53,54 @@ function paymentMethodLabel(method: string, lang: Language): string {
       return isAr ? 'تحويل بنكي' : 'Virement';
     case 'credit':
       return isAr ? 'آجل' : 'Crédit';
+    case 'wafacash':
+      return 'Wafacash';
+    case 'cashplus':
+      return 'Cashplus';
+    case 'chaabicash':
+      return 'Chaabicash';
+    case 'baridcash':
+      return 'Baridcash';
+    case 'damancash':
+      return 'Damancash';
     default:
       return isAr ? 'أخرى' : 'Autre';
+  }
+}
+
+export function shippingMethodLabel(method: ShippingMethod | string, lang: Language): string {
+  const isAr = lang === 'ar';
+  switch (method) {
+    case 'ctm':
+      return 'CTM';
+    case 'cashplus':
+      return 'Cashplus';
+    case 'chaabicash':
+      return 'Chaabicash';
+    case 'wafacash':
+      return 'Wafacash';
+    case 'amana':
+      return 'Amana';
+    case 'public_transport':
+      return isAr ? 'النقل العمومي' : 'Transport public';
+    case 'transport_company':
+      return isAr ? 'شركة نقل' : 'Société de transport';
+    default:
+      return String(method || '—');
+  }
+}
+
+export function shippingStatusLabel(status: ShippingStatus | string, lang: Language): string {
+  const isAr = lang === 'ar';
+  switch (status) {
+    case 'shipped':
+      return isAr ? 'تم الشحن' : 'Expédié';
+    case 'delivered':
+      return isAr ? 'تم التسليم' : 'Livré';
+    case 'cancelled':
+      return isAr ? 'ملغى' : 'Annulé';
+    default:
+      return isAr ? 'قيد التحضير' : 'En préparation';
   }
 }
 
@@ -930,4 +982,434 @@ export async function printReturnSlipDocument(
     filename: `${ret.returnNumber}.pdf`,
     lang,
   });
+}
+
+// 9. BORDEREAU D'EXPÉDITION (Points 3, 8, 9, 10, 11)
+export async function printShippingDocument(
+  slip: ShippingSlip,
+  settings: Partial<ShopSettings> | undefined,
+  products: Product[],
+  lang: Language,
+  downloadPdf = false
+): Promise<'printed' | 'pdf_exported' | 'pdf_fallback'> {
+  const isAr = lang === 'ar';
+  const sName = storeTitle(settings, lang);
+  const footerLines = buildCompanyFooterLines(settings, sName, lang);
+  const carrierLabel = shippingMethodLabel(slip.shippingMethod, lang);
+  const statusText = shippingStatusLabel(slip.status, lang);
+
+  const linkedProduct =
+    (slip.productId ? products.find((p) => p.id === slip.productId) : undefined) ||
+    (slip.productCode ? products.find((p) => p.code === slip.productCode) : undefined);
+
+  let qrDataUrl = '';
+  let qrTokenLabel = '';
+  if (slip.includeQrCode) {
+    const qrPayload =
+      (slip.qrTargetUrl || '').trim() ||
+      (linkedProduct
+        ? buildProductQrUrl(linkedProduct, {
+            storeName: sName,
+            whatsappPhone: settings?.whatsappPhone,
+            publicAppUrl: settings?.publicAppUrl,
+          })
+        : slip.productCode
+        ? `GA-QR-${slip.productCode}`
+        : `EXP-${slip.shippingNumber}`);
+    qrTokenLabel = linkedProduct?.qrToken || (slip.productCode ? `GA-QR-${slip.productCode}` : slip.shippingNumber);
+    if (qrPayload) {
+      try {
+        qrDataUrl = await generateQrDataUrl(qrPayload, 280);
+      } catch {
+        qrDataUrl = '';
+      }
+    }
+  }
+
+  const title = isAr
+    ? `وثيقة الشحن ${slip.shippingNumber}`
+    : `BORDEREAU D'EXPÉDITION ${slip.shippingNumber}`;
+
+  const bodyHtml = `
+    <div style="border:2px solid #115E3B;border-radius:10px;overflow:hidden;">
+      <div style="background:#115E3B;color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div>
+          <div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#A7F3D0;">${escapeHtml(sName)}</div>
+          <h1 style="margin:2px 0 0;font-size:20px;font-weight:800;color:#fff;">${escapeHtml(
+            isAr ? 'وثيقة شحن وتتبع البضاعة' : "BORDEREAU D'EXPÉDITION"
+          )}</h1>
+          <div style="font-size:12px;color:#D1FAE5;margin-top:2px;">${escapeHtml(slip.shippingNumber)}</div>
+        </div>
+        <div style="text-align:${isAr ? 'left' : 'right'};">
+          <div style="display:inline-block;padding:4px 10px;border-radius:6px;background:#ECF7F1;color:#115E3B;font-weight:800;font-size:11px;margin-bottom:5px;">
+            ${escapeHtml(statusText)}
+          </div>
+          <div style="font-size:11px;color:#fff;font-weight:600;">
+            ${escapeHtml(isAr ? 'التاريخ' : 'Date')} : ${escapeHtml(slip.shipDate || '—')}
+          </div>
+        </div>
+      </div>
+
+      <div style="padding:14px 16px;">
+        <div class="two-cols" style="margin-bottom:12px;">
+          <div style="border:1px solid #DCE7E0;background:#F7FAF8;border-radius:8px;padding:10px 12px;">
+            <div class="panel-title" style="margin-bottom:8px;">${escapeHtml(
+              isAr ? 'الناقل والتتبع' : 'TRANSPORTEUR & SUIVI'
+            )}</div>
+            <div style="margin-bottom:5px;"><span class="meta-label">${escapeHtml(
+              isAr ? 'وسيلة الشحن' : "Mode d'expédition"
+            )} :</span> <span class="meta-val" style="font-weight:800;color:#115E3B;">${escapeHtml(
+    carrierLabel
+  )}</span></div>
+            ${
+              slip.carrierDetails
+                ? `<div style="margin-bottom:5px;"><span class="meta-label">${escapeHtml(
+                    isAr ? 'شركة النقل' : 'Transporteur'
+                  )} :</span> <span class="meta-val">${escapeHtml(slip.carrierDetails)}</span></div>`
+                : ''
+            }
+            <div style="margin-top:8px;padding:7px 10px;background:#FFFFFF;border:1.5px dashed #115E3B;border-radius:6px;">
+              <div style="font-size:9.5px;font-weight:700;color:#335947;text-transform:uppercase;">${escapeHtml(
+                isAr ? 'رقم التتبع' : 'Numéro de suivi'
+              )}</div>
+              <div style="font-size:15px;font-weight:800;font-family:monospace;color:#0B1F16;margin-top:1px;">${escapeHtml(
+                slip.trackingNumber || '—'
+              )}</div>
+            </div>
+            ${
+              slip.blNumber
+                ? `<div style="margin-top:7px;"><span class="meta-label">${escapeHtml(
+                    isAr ? 'بيان التسليم / الفاتورة' : 'BL / Facture lié(e)'
+                  )} :</span> <span class="meta-val" style="font-weight:700;">${escapeHtml(
+                    slip.blNumber
+                  )}</span></div>`
+                : ''
+            }
+          </div>
+
+          <div style="border:1px solid #DCE7E0;background:#F7FAF8;border-radius:8px;padding:10px 12px;">
+            <div class="panel-title" style="margin-bottom:8px;">${escapeHtml(
+              isAr ? 'المستلم' : 'DESTINATAIRE'
+            )}</div>
+            <div style="margin-bottom:5px;"><span class="meta-label">${escapeHtml(
+              isAr ? 'الاسم الكامل' : 'Nom'
+            )} :</span> <span class="meta-val" style="font-weight:800;font-size:12px;">${escapeHtml(
+    slip.recipientName || '—'
+  )}</span></div>
+            <div style="margin-bottom:5px;"><span class="meta-label">${escapeHtml(
+              isAr ? 'الهاتف' : 'Téléphone'
+            )} :</span> <span class="meta-val" style="font-weight:700;">${escapeHtml(
+    slip.recipientPhone || '—'
+  )}</span></div>
+            <div><span class="meta-label">${escapeHtml(
+              isAr ? 'العنوان' : 'Adresse'
+            )} :</span> <span class="meta-val">${escapeHtml(slip.recipientAddress || '—')}</span></div>
+          </div>
+        </div>
+
+        <div style="border:1px solid #DCE7E0;border-radius:8px;padding:11px 12px;display:flex;justify-content:space-between;align-items:center;gap:14px;background:#FFFFFF;">
+          <div style="flex:1;min-width:0;">
+            <div class="panel-title" style="margin-bottom:7px;">${escapeHtml(
+              isAr ? 'تفاصيل البضاعة / الطرد' : 'CONTENU DE L’EXPÉDITION'
+            )}</div>
+            <table>
+              <thead>
+                <tr>
+                  <th>${escapeHtml(isAr ? 'الرمز' : 'Code')}</th>
+                  <th>${escapeHtml(isAr ? 'المنتج / الوصف' : 'Désignation / Colis')}</th>
+                  <th>${escapeHtml(isAr ? 'مرتبط بـ' : 'Réf. Document')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="font-family:monospace;font-weight:700;">${escapeHtml(
+                    slip.productCode || linkedProduct?.code || '—'
+                  )}</td>
+                  <td style="font-weight:700;">${escapeHtml(
+                    slip.productName || linkedProduct?.name || (isAr ? 'طرد بضاعة' : 'Colis marchandise')
+                  )}</td>
+                  <td>${escapeHtml(slip.blNumber || slip.shippingNumber)}</td>
+                </tr>
+              </tbody>
+            </table>
+            ${
+              slip.notes
+                ? `<div style="padding:7px 9px;background:#F7FAF8;border:1px solid #DCE7E0;border-radius:6px;margin-top:6px;">
+                    <span class="meta-label">${escapeHtml(isAr ? 'ملاحظات' : 'Remarques')} :</span>
+                    <span class="meta-val">${escapeHtml(slip.notes)}</span>
+                  </div>`
+                : ''
+            }
+          </div>
+          ${
+            qrDataUrl
+              ? `<div style="flex-shrink:0;text-align:center;border:1.5px solid #115E3B;border-radius:8px;padding:8px 10px;background:#FFFFFF;">
+                  <img src="${qrDataUrl}" alt="QR" style="width:118px;height:118px;display:block;margin:0 auto;" />
+                  <div style="font-family:monospace;font-size:9px;font-weight:800;color:#115E3B;margin-top:4px;">${escapeHtml(
+                    qrTokenLabel
+                  )}</div>
+                  <div style="font-size:8.5px;color:#335947;">${escapeHtml(
+                    isAr ? 'رمز المنتج الأصلي' : 'Code QR Produit'
+                  )}</div>
+                </div>`
+              : ''
+          }
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px;">
+          <div class="signature-card" style="width:100%;min-height:68px;">
+            ${escapeHtml(isAr ? 'توقيع وختم المرسل' : 'Signature & Cachet Expéditeur')}
+          </div>
+          <div class="signature-card" style="width:100%;min-height:68px;">
+            ${escapeHtml(isAr ? 'توقيع الناقل / المستلم' : 'Visa Transporteur / Réception')}
+          </div>
+        </div>
+      </div>
+    </div>
+    ${renderCompanyFooterHtml(footerLines)}
+  `;
+
+  if (!downloadPdf) {
+    const html = renderCustomHtmlShell({ title, lang, bodyHtml });
+    const printed = await tryPrintHtmlDocument(html);
+    if (printed) return 'printed';
+  }
+
+  // High-DPI A4 PDF Canvas fallback (supports Arabic RTL + French + real QR image)
+  const pageW = 1240;
+  const pageH = 1754;
+  const marginX = 56;
+  const contentW = pageW - marginX * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = pageW;
+  canvas.height = pageH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, pageW, pageH);
+  ctx.direction = isAr ? 'rtl' : 'ltr';
+
+  // Outer card frame
+  ctx.strokeStyle = '#115E3B';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(marginX, 56, contentW, pageH - 180);
+
+  // Header strip
+  ctx.fillStyle = '#115E3B';
+  ctx.fillRect(marginX, 56, contentW, 138);
+
+  ctx.fillStyle = '#A7F3D0';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = isAr ? 'right' : 'left';
+  ctx.fillText(sName, isAr ? pageW - marginX - 28 : marginX + 28, 96);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.fillText(
+    isAr ? 'وثيقة شحن وتتبع البضاعة' : "BORDEREAU D'EXPÉDITION",
+    isAr ? pageW - marginX - 28 : marginX + 28,
+    140
+  );
+
+  ctx.fillStyle = '#D1FAE5';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(slip.shippingNumber, isAr ? pageW - marginX - 28 : marginX + 28, 174);
+
+  // Status badge & date on opposite side
+  ctx.fillStyle = '#ECF7F1';
+  const badgeX = isAr ? marginX + 28 : pageW - marginX - 240;
+  ctx.fillRect(badgeX, 82, 212, 42);
+  ctx.fillStyle = '#115E3B';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(statusText, badgeX + 106, 110);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '19px system-ui, sans-serif';
+  ctx.textAlign = isAr ? 'left' : 'right';
+  ctx.fillText(
+    `${isAr ? 'التاريخ' : 'Date'}: ${slip.shipDate || '—'}`,
+    isAr ? marginX + 28 : pageW - marginX - 28,
+    162
+  );
+
+  let y = 226;
+  const colW = (contentW - 48 - 22) / 2;
+  const leftX = marginX + 24;
+  const rightX = leftX + colW + 22;
+
+  // Box 1: Carrier & Tracking | Box 2: Recipient
+  ctx.fillStyle = '#F7FAF8';
+  ctx.fillRect(leftX, y, colW, 270);
+  ctx.fillRect(rightX, y, colW, 270);
+  ctx.strokeStyle = '#DCE7E0';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(leftX, y, colW, 270);
+  ctx.strokeRect(rightX, y, colW, 270);
+
+  const carrierBoxX = isAr ? rightX : leftX;
+  const recipBoxX = isAr ? leftX : rightX;
+
+  ctx.fillStyle = '#115E3B';
+  ctx.font = 'bold 21px system-ui, sans-serif';
+  ctx.textAlign = isAr ? 'right' : 'left';
+  ctx.fillText(
+    isAr ? 'الناقل والتتبع' : 'TRANSPORTEUR & SUIVI',
+    isAr ? carrierBoxX + colW - 18 : carrierBoxX + 18,
+    y + 38
+  );
+  ctx.fillText(
+    isAr ? 'المستلم' : 'DESTINATAIRE',
+    isAr ? recipBoxX + colW - 18 : recipBoxX + 18,
+    y + 38
+  );
+
+  ctx.fillStyle = '#0B1F16';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.fillText(
+    `${isAr ? 'الوسيلة' : 'Mode'}: ${carrierLabel}`,
+    isAr ? carrierBoxX + colW - 18 : carrierBoxX + 18,
+    y + 84
+  );
+  if (slip.carrierDetails) {
+    ctx.font = '18px system-ui, sans-serif';
+    ctx.fillText(
+      slip.carrierDetails.slice(0, 38),
+      isAr ? carrierBoxX + colW - 18 : carrierBoxX + 18,
+      y + 116
+    );
+  }
+  ctx.fillStyle = '#115E3B';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(
+    `${isAr ? 'التتبع' : 'Suivi'}: ${slip.trackingNumber || '—'}`,
+    isAr ? carrierBoxX + colW - 18 : carrierBoxX + 18,
+    y + 172
+  );
+  if (slip.blNumber) {
+    ctx.fillStyle = '#335947';
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText(
+      `${isAr ? 'المرجع BL' : 'BL / Facture'}: ${slip.blNumber}`,
+      isAr ? carrierBoxX + colW - 18 : carrierBoxX + 18,
+      y + 216
+    );
+  }
+
+  // Recipient info
+  ctx.fillStyle = '#0B1F16';
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.fillText(
+    (slip.recipientName || '—').slice(0, 34),
+    isAr ? recipBoxX + colW - 18 : recipBoxX + 18,
+    y + 88
+  );
+  ctx.font = '19px system-ui, sans-serif';
+  ctx.fillStyle = '#335947';
+  ctx.fillText(
+    `${isAr ? 'الهاتف' : 'Tél'}: ${slip.recipientPhone || '—'}`,
+    isAr ? recipBoxX + colW - 18 : recipBoxX + 18,
+    y + 128
+  );
+  const addrLines = (slip.recipientAddress || '—').match(/.{1,36}(\s|$)/g) || [slip.recipientAddress || '—'];
+  addrLines.slice(0, 3).forEach((ln, idx) => {
+    ctx.fillText(ln.trim(), isAr ? recipBoxX + colW - 18 : recipBoxX + 18, y + 170 + idx * 28);
+  });
+
+  y += 300;
+
+  // Content + Optional QR box
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(leftX, y, contentW - 48, 290);
+  ctx.strokeStyle = '#DCE7E0';
+  ctx.strokeRect(leftX, y, contentW - 48, 290);
+
+  const infoX = isAr ? leftX + contentW - 66 : leftX + 22;
+  ctx.fillStyle = '#115E3B';
+  ctx.font = 'bold 21px system-ui, sans-serif';
+  ctx.textAlign = isAr ? 'right' : 'left';
+  ctx.fillText(isAr ? 'تفاصيل البضاعة' : "CONTENU DE L'EXPÉDITION", infoX, y + 40);
+
+  ctx.fillStyle = '#0B1F16';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(
+    `${isAr ? 'الرمز' : 'Code'}: ${slip.productCode || linkedProduct?.code || '—'}`,
+    infoX,
+    y + 92
+  );
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.fillText(
+    (slip.productName || linkedProduct?.name || (isAr ? 'طرد بضاعة' : 'Colis marchandise')).slice(0, 44),
+    infoX,
+    y + 132
+  );
+  if (slip.notes) {
+    ctx.fillStyle = '#335947';
+    ctx.font = '18px system-ui, sans-serif';
+    ctx.fillText(`${isAr ? 'ملاحظات' : 'Notes'}: ${slip.notes.slice(0, 56)}`, infoX, y + 182);
+  }
+
+  if (qrDataUrl) {
+    const qrImg = new Image();
+    await new Promise<void>((resolve) => {
+      qrImg.onload = () => resolve();
+      qrImg.onerror = () => resolve();
+      qrImg.src = qrDataUrl;
+    });
+    const qrBoxSize = 210;
+    const qrBoxX = isAr ? leftX + 24 : leftX + contentW - 48 - qrBoxSize - 24;
+    const qrBoxY = y + 24;
+    ctx.strokeStyle = '#115E3B';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize + 40);
+    ctx.drawImage(qrImg, qrBoxX + 10, qrBoxY + 8, qrBoxSize - 20, qrBoxSize - 20);
+    ctx.fillStyle = '#115E3B';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(qrTokenLabel.slice(0, 22), qrBoxX + qrBoxSize / 2, qrBoxY + qrBoxSize + 18);
+  }
+
+  // Signature cards
+  y += 340;
+  ctx.strokeStyle = '#6B8A79';
+  ctx.setLineDash([8, 6]);
+  ctx.strokeRect(leftX, y, colW, 130);
+  ctx.strokeRect(rightX, y, colW, 130);
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#335947';
+  ctx.font = 'bold 17px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    isAr ? 'توقيع وختم المرسل' : 'Signature & Cachet Expéditeur',
+    leftX + colW / 2,
+    y + 34
+  );
+  ctx.fillText(
+    isAr ? 'توقيع الناقل / المستلم' : 'Visa Transporteur / Réception',
+    rightX + colW / 2,
+    y + 34
+  );
+
+  if (footerLines.length > 0) {
+    const dividerY = pageH - 108;
+    ctx.strokeStyle = '#DCE7E0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(marginX, dividerY);
+    ctx.lineTo(pageW - marginX, dividerY);
+    ctx.stroke();
+    footerLines.forEach((line, idx) => {
+      ctx.fillStyle = idx === 0 ? '#0B1F16' : '#335947';
+      ctx.font = idx === 0 ? 'bold 16px system-ui, sans-serif' : '14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(line.slice(0, 110), pageW / 2, dividerY + 28 + idx * 24);
+    });
+  }
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297);
+  const blob = doc.output('blob');
+  await saveOrShareBlob(blob, `${slip.shippingNumber}.pdf`, title);
+  return downloadPdf ? 'pdf_exported' : 'pdf_fallback';
 }

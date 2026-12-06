@@ -175,13 +175,29 @@ function getPaymentMethodExportLabel(method: string, lang: Language): string {
     if (method === 'cash') return 'نقداً';
     if (method === 'transfer') return 'تحويل بنكي';
     if (method === 'check') return 'شيك';
+    if (method === 'bill_of_exchange') return 'كمبيالة';
     if (method === 'card') return 'بطاقة بنكية';
+    if (method === 'credit') return 'آجل';
+    if (method === 'wafacash') return 'وفاكاش (Wafacash)';
+    if (method === 'cashplus') return 'كاش بلوس (Cashplus)';
+    if (method === 'chaabicash') return 'الشعبي كاش (Chaabicash)';
+    if (method === 'baridcash') return 'بريد كاش (Baridcash)';
+    if (method === 'damancash') return 'ضمان كاش (Damancash)';
+    if (method === 'mixed') return 'دفع مختلط';
     return 'أخرى';
   }
   if (method === 'cash') return 'Espèces';
   if (method === 'transfer') return 'Virement';
   if (method === 'check') return 'Chèque';
+  if (method === 'bill_of_exchange') return 'Lettre de change';
   if (method === 'card') return 'Carte bancaire';
+  if (method === 'credit') return 'Crédit';
+  if (method === 'wafacash') return 'Wafacash';
+  if (method === 'cashplus') return 'Cashplus';
+  if (method === 'chaabicash') return 'Chaabicash';
+  if (method === 'baridcash') return 'Baridcash';
+  if (method === 'damancash') return 'Damancash';
+  if (method === 'mixed') return 'Paiement mixte';
   return 'Autre';
 }
 

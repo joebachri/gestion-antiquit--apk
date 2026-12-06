@@ -46,6 +46,8 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build web assets
+        env:
+          VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
         run: npm run build
 
       - name: Sync Capacitor Android project
@@ -53,21 +55,54 @@ jobs:
           CI: true
         run: npx cap sync android
 
+      - name: Cache Android debug keystore for consistent updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Restore optional release keystore from secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > "${{ runner.temp }}/release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=${{ runner.temp }}/release.keystore" >> "$GITHUB_ENV"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK with Gradle
+      - name: Build APK with Gradle
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ] && [ -f "${ANDROID_KEYSTORE_PATH}" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
 
       - name: Prepare release APK artifacts
         run: |
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/gestion-antiquites-debug.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/app-debug.apk
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release/gestion-antiquites.apk
+            cp android/app/build/outputs/apk/release/app-release.apk release/gestion-antiquites-debug.apk
+            cp android/app/build/outputs/apk/release/app-release.apk release/app-debug.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release/gestion-antiquites.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk release/gestion-antiquites-debug.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk release/app-debug.apk
+          fi
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -81,10 +116,12 @@ jobs:
           tag_name: latest
           name: Gestion Antiquités — Android APK
           body: |
-            Installation directe sur Android :
-            - Téléchargez `gestion-antiquites-debug.apk` ci-dessous et ouvrez-le sur votre téléphone Android.
+            Installation et mise à jour directe sur Android (Build #${{ github.run_number }}) :
+            - Téléchargez `gestion-antiquites.apk` (ou `gestion-antiquites-debug.apk`) ci-dessous et ouvrez-le sur votre téléphone Android.
+            - Conservez la même signature de compilation (cache keystore ou secret `ANDROID_KEYSTORE_BASE64`) pour permettre la mise à jour par-dessus une version déjà installée sans désinstaller l'application.
           make_latest: true
           files: |
+            release/gestion-antiquites.apk
             release/gestion-antiquites-debug.apk
             release/app-debug.apk
         env:

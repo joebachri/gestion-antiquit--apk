@@ -33,6 +33,7 @@ import type {
   InventoryAdjustmentPayload,
   InventorySummary,
   Language,
+  LicenseStatusInfo,
   PaymentInstrument,
   PaymentInstrumentPayload,
   PaymentInstrumentStatus,
@@ -60,6 +61,8 @@ import type {
   SavedPrinterProfile,
   SecurityOverview,
   SecurityPolicy,
+  ShippingSlip,
+  ShippingSlipPayload,
   ShopSettings,
   Supplier,
   SupplierCategory,
@@ -87,6 +90,19 @@ import {
   getYYMM,
 } from './docNumbers';
 import { extractPrefixLetter } from './image';
+import {
+  buildChallengeCode,
+  mergeRecordsById,
+  verifyMasterRecoveryCode,
+} from './masterRecovery';
+import {
+  DEFAULT_TRIAL_DAYS,
+  computeLicenseStatus,
+  generateLicenseDeviceId,
+  getBakedPublicKey,
+  normalizePublicKeyInput,
+  verifyLicenseToken,
+} from './licensing';
 import { createFullPermissions, normalizeUserPermissions } from './permissions';
 import { populateBilingualProductFields } from './productTranslation';
 import lanternImg from '../assets/images/antique_copper_lantern_1794787509666.jpg';
@@ -95,7 +111,7 @@ import ceramicImg from '../assets/images/antique_fez_ceramic_1794787509914.jpg';
 import teaServiceImg from '../assets/images/antique_silver_tea_service_1794787510384.jpg';
 
 const DB_NAME = 'gestion_antiquites_db';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 const STORE_PRODUCTS = 'products';
 const STORE_SETTINGS = 'settings';
 const STORE_CUSTOMERS = 'customers';
@@ -112,6 +128,7 @@ const STORE_CASH_VOUCHERS = 'cash_vouchers';
 const STORE_CREDIT_SLIPS = 'credit_slips';
 const STORE_SALES_QUOTES = 'sales_quotes';
 const STORE_RETURN_SLIPS = 'return_slips';
+const STORE_SHIPMENTS = 'shipping_slips';
 const STORE_BRANCHES = 'branches';
 const STORE_USERS = 'users';
 
@@ -168,6 +185,9 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_RETURN_SLIPS)) {
         db.createObjectStore(STORE_RETURN_SLIPS, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(STORE_SHIPMENTS)) {
+        db.createObjectStore(STORE_SHIPMENTS, { keyPath: 'id' });
+      }
       if (!db.objectStoreNames.contains(STORE_BRANCHES)) {
         db.createObjectStore(STORE_BRANCHES, { keyPath: 'id' });
       }
@@ -216,6 +236,260 @@ function deleteFromStore(db: IDBDatabase, storeName: string, key: string): Promi
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+const LOCAL_LICENSE_ANCHOR_KEY = 'ga_lic_anchor_v1';
+
+interface LocalLicenseAnchor {
+  deviceId?: string;
+  trialStartedAt?: string;
+  lastSeenAt?: string;
+  trialDays?: number;
+  activationToken?: string;
+  activatedAt?: string;
+  publicKeyB64?: string;
+}
+
+function readLocalLicenseAnchor(): LocalLicenseAnchor {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(LOCAL_LICENSE_ANCHOR_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as LocalLicenseAnchor;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalLicenseAnchor(anchor: LocalLicenseAnchor): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(LOCAL_LICENSE_ANCHOR_KEY, JSON.stringify(anchor));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function pickEarliestIso(a: string, b: string, fallback: string): string {
+  const ma = a ? new Date(a).getTime() : NaN;
+  const mb = b ? new Date(b).getTime() : NaN;
+  if (Number.isFinite(ma) && Number.isFinite(mb)) {
+    return ma <= mb ? new Date(ma).toISOString() : new Date(mb).toISOString();
+  }
+  if (Number.isFinite(ma)) return new Date(ma).toISOString();
+  if (Number.isFinite(mb)) return new Date(mb).toISOString();
+  return fallback;
+}
+
+function pickLatestIso(a: string, b: string, fallback: string): string {
+  const ma = a ? new Date(a).getTime() : NaN;
+  const mb = b ? new Date(b).getTime() : NaN;
+  if (Number.isFinite(ma) && Number.isFinite(mb)) {
+    return ma >= mb ? new Date(ma).toISOString() : new Date(mb).toISOString();
+  }
+  if (Number.isFinite(ma)) return new Date(ma).toISOString();
+  if (Number.isFinite(mb)) return new Date(mb).toISOString();
+  return fallback;
+}
+
+async function getSettingVal(db: IDBDatabase, key: string): Promise<string> {
+  const row = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, key);
+  return String(row?.value ?? '').trim();
+}
+
+async function setSettingVal(db: IDBDatabase, key: string, value: string): Promise<void> {
+  await putInStore(db, STORE_SETTINGS, { key, value });
+}
+
+async function ensureLocalLicenseInitialized(db: IDBDatabase): Promise<{
+  deviceId: string;
+  trialStartedAt: string;
+  trialDays: number;
+  lastSeenAt: string;
+  activationToken: string;
+  activatedAt: string;
+  publicKeyB64: string;
+  publicKeySource: 'env' | 'settings' | 'none';
+}> {
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const anchor = readLocalLicenseAnchor();
+
+  const [
+    idDb,
+    startDb,
+    lastDb,
+    daysDb,
+    tokenDb,
+    activatedDb,
+    pubDb,
+  ] = await Promise.all([
+    getSettingVal(db, 'license_device_id'),
+    getSettingVal(db, 'license_trial_started_at'),
+    getSettingVal(db, 'license_last_seen_at'),
+    getSettingVal(db, 'license_trial_days'),
+    getSettingVal(db, 'license_activation_token'),
+    getSettingVal(db, 'license_activated_at'),
+    getSettingVal(db, 'license_public_key'),
+  ]);
+
+  const deviceId = idDb || String(anchor.deviceId || '').trim() || generateLicenseDeviceId();
+  const trialStartedAt = pickEarliestIso(startDb, String(anchor.trialStartedAt || '').trim(), nowIso);
+  const prevLastSeenAt = pickLatestIso(
+    lastDb,
+    String(anchor.lastSeenAt || '').trim(),
+    trialStartedAt
+  );
+  const prevLastSeenMs = new Date(prevLastSeenAt).getTime();
+  const lastSeenAt =
+    !Number.isFinite(prevLastSeenMs) || nowMs > prevLastSeenMs ? nowIso : prevLastSeenAt;
+
+  const parsedDays = Number(daysDb || anchor.trialDays);
+  const trialDays =
+    Number.isFinite(parsedDays) && parsedDays >= 1 ? parsedDays : DEFAULT_TRIAL_DAYS;
+  const activationToken = tokenDb || String(anchor.activationToken || '').trim();
+  const activatedAt = activatedDb || String(anchor.activatedAt || '').trim();
+  const bakedPub = getBakedPublicKey();
+  const storedPub = normalizePublicKeyInput(pubDb || anchor.publicKeyB64 || '');
+  const publicKeyB64 = bakedPub || storedPub;
+  const publicKeySource: 'env' | 'settings' | 'none' = bakedPub
+    ? 'env'
+    : storedPub
+      ? 'settings'
+      : 'none';
+
+  const writes: Promise<void>[] = [];
+  if (idDb !== deviceId) writes.push(setSettingVal(db, 'license_device_id', deviceId));
+  if (startDb !== trialStartedAt) writes.push(setSettingVal(db, 'license_trial_started_at', trialStartedAt));
+  if (lastDb !== lastSeenAt) writes.push(setSettingVal(db, 'license_last_seen_at', lastSeenAt));
+  if (daysDb !== String(trialDays)) writes.push(setSettingVal(db, 'license_trial_days', String(trialDays)));
+  if (activationToken && tokenDb !== activationToken) {
+    writes.push(setSettingVal(db, 'license_activation_token', activationToken));
+  }
+  if (activatedAt && activatedDb !== activatedAt) {
+    writes.push(setSettingVal(db, 'license_activated_at', activatedAt));
+  }
+  if (storedPub && pubDb !== storedPub) {
+    writes.push(setSettingVal(db, 'license_public_key', storedPub));
+  }
+  if (writes.length > 0) {
+    await Promise.all(writes);
+  }
+
+  writeLocalLicenseAnchor({
+    deviceId,
+    trialStartedAt,
+    lastSeenAt,
+    trialDays,
+    activationToken,
+    activatedAt,
+    publicKeyB64: storedPub || publicKeyB64,
+  });
+
+  return {
+    deviceId,
+    trialStartedAt,
+    trialDays,
+    lastSeenAt,
+    activationToken,
+    activatedAt,
+    publicKeyB64,
+    publicKeySource,
+  };
+}
+
+async function computeLocalLicenseStatusFromDb(db: IDBDatabase): Promise<LicenseStatusInfo> {
+  const state = await ensureLocalLicenseInitialized(db);
+  return computeLicenseStatus({
+    deviceId: state.deviceId,
+    trialStartedAt: state.trialStartedAt,
+    lastSeenAt: state.lastSeenAt,
+    trialDays: state.trialDays,
+    activationToken: state.activationToken,
+    activatedAt: state.activatedAt,
+    publicKeyB64: state.publicKeyB64,
+    publicKeySource: state.publicKeySource,
+  });
+}
+
+async function assertLocalLicenseWritable(db: IDBDatabase): Promise<void> {
+  const status = await computeLocalLicenseStatusFromDb(db);
+  if (status.isReadOnly) {
+    throw new Error('LICENSE_EXPIRED_READ_ONLY');
+  }
+}
+
+async function openWritableDb(): Promise<IDBDatabase> {
+  const db = await openDb();
+  await assertLocalLicenseWritable(db);
+  return db;
+}
+
+export async function localGetLicenseStatus(): Promise<LicenseStatusInfo> {
+  const db = await openDb();
+  return computeLocalLicenseStatusFromDb(db);
+}
+
+export async function localSaveLicensePublicKey(
+  publicKeyB64: string
+): Promise<{ ok: true; publicKeyB64: string }> {
+  const nextKey = normalizePublicKeyInput(publicKeyB64);
+  if (!nextKey) {
+    throw new Error('INVALID_PUBLIC_KEY');
+  }
+  const db = await openDb();
+  const state = await ensureLocalLicenseInitialized(db);
+  if (state.publicKeySource === 'env') {
+    throw new Error('PUBLIC_KEY_LOCKED_BY_ENV');
+  }
+  if (state.publicKeyB64 && state.publicKeyB64 !== nextKey) {
+    throw new Error('PUBLIC_KEY_ALREADY_SET');
+  }
+  await setSettingVal(db, 'license_public_key', nextKey);
+  const anchor = readLocalLicenseAnchor();
+  writeLocalLicenseAnchor({ ...anchor, publicKeyB64: nextKey });
+  return { ok: true, publicKeyB64: nextKey };
+}
+
+export async function localActivateLicense(
+  rawToken: string,
+  optionalPublicKeyB64?: string
+): Promise<{ ok: true; license: LicenseStatusInfo }> {
+  const token = String(rawToken || '').trim().replace(/\s+/g, '');
+  if (!token) {
+    throw new Error('INVALID_LICENSE_FORMAT');
+  }
+  const db = await openDb();
+  const state = await ensureLocalLicenseInitialized(db);
+  const candidatePub = state.publicKeyB64 || normalizePublicKeyInput(optionalPublicKeyB64 || '');
+  if (!candidatePub) {
+    throw new Error('PUBLIC_KEY_NOT_CONFIGURED');
+  }
+  const now = new Date();
+  const lastSeenMs = new Date(state.lastSeenAt).getTime();
+  const effectiveNow =
+    Number.isFinite(lastSeenMs) && lastSeenMs > now.getTime() ? new Date(lastSeenMs) : now;
+  const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow);
+  if (!verification.valid) {
+    throw new Error(verification.reason || 'INVALID_LICENSE_SIGNATURE');
+  }
+  const activatedAt = now.toISOString();
+  await Promise.all([
+    setSettingVal(db, 'license_activation_token', token),
+    setSettingVal(db, 'license_activated_at', activatedAt),
+    ...(!state.publicKeyB64 && candidatePub
+      ? [setSettingVal(db, 'license_public_key', candidatePub)]
+      : []),
+  ]);
+  const anchor = readLocalLicenseAnchor();
+  writeLocalLicenseAnchor({
+    ...anchor,
+    activationToken: token,
+    activatedAt,
+    publicKeyB64: state.publicKeyB64 || candidatePub,
+  });
+  const license = await computeLocalLicenseStatusFromDb(db);
+  return { ok: true, license };
 }
 
 function buildPhotoCode(productCode: string, index: number): string {
@@ -528,7 +802,7 @@ async function ensureSeeded(db: IDBDatabase): Promise<void> {
 export async function localListProducts(
   query: string
 ): Promise<{ products: Product[]; summary: InventorySummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await ensureSeeded(db);
   const all = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -595,7 +869,7 @@ function ensureUniqueCustomCode(
 }
 
 export async function localCreateProduct(payload: ProductPayload): Promise<Product> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await ensureSeeded(db);
   const all = await getAllFromStore<Product>(db, STORE_PRODUCTS);
   const defWh = await ensureDefaultLocalWarehouse(db);
@@ -720,7 +994,7 @@ export async function localCreateProduct(payload: ProductPayload): Promise<Produ
 }
 
 export async function localUpdateProduct(id: string, payload: ProductPayload): Promise<Product> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await ensureSeeded(db);
   const all = await getAllFromStore<Product>(db, STORE_PRODUCTS);
   const existing = all.find((p) => p.id === id);
@@ -825,7 +1099,7 @@ export async function localImportProducts(
   items: ProductPayload[],
   mode: ExcelImportMode = 'skip'
 ): Promise<ExcelImportResult> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await ensureSeeded(db);
   const all = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   const warehouses = await getAllFromStore<Warehouse>(db, STORE_WAREHOUSES);
@@ -985,7 +1259,7 @@ export async function localImportProducts(
 }
 
 export async function localDeleteProduct(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_PRODUCTS, id);
 }
 
@@ -1168,6 +1442,13 @@ export async function localGetSettings(): Promise<ShopSettings> {
     STORE_SETTINGS,
     'scannerSerialBaudRate'
   );
+  const syncEnabled = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'syncEnabled');
+  const syncServerUrl = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'syncServerUrl');
+  const syncWorkspaceId = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'syncWorkspaceId');
+  const syncWorkspaceSecret = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'syncWorkspaceSecret');
+  const syncDeviceName = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'syncDeviceName');
+  const lastSyncAt = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'lastSyncAt');
+  const autoSyncEnabled = await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'autoSyncEnabled');
   let savedPrinters: SavedPrinterProfile[] = [];
   if (savedPrintersRaw?.value) {
     try {
@@ -1224,11 +1505,18 @@ export async function localGetSettings(): Promise<ShopSettings> {
     )
       ? Number(scannerSerialBaudRate?.value)
       : 9600,
+    syncEnabled: syncEnabled?.value === '1',
+    syncServerUrl: syncServerUrl?.value ?? '',
+    syncWorkspaceId: syncWorkspaceId?.value ?? '',
+    syncWorkspaceSecret: syncWorkspaceSecret?.value ?? '',
+    syncDeviceName: syncDeviceName?.value ?? '',
+    lastSyncAt: lastSyncAt?.value ?? '',
+    autoSyncEnabled: autoSyncEnabled?.value === '1',
   };
 }
 
 export async function localSaveSettings(settings: ShopSettings): Promise<ShopSettings> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await putInStore(db, STORE_SETTINGS, { key: 'customLogo', value: settings.customLogo ?? '' });
   if (typeof settings.storeName === 'string') {
     await putInStore(db, STORE_SETTINGS, {
@@ -1441,6 +1729,48 @@ export async function localSaveSettings(settings: ShopSettings): Promise<ShopSet
       value: String(settings.scannerSerialBaudRate),
     });
   }
+  if (typeof settings.syncEnabled === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'syncEnabled',
+      value: settings.syncEnabled ? '1' : '0',
+    });
+  }
+  if (typeof settings.syncServerUrl === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'syncServerUrl',
+      value: settings.syncServerUrl.trim().replace(/\/+$/, '').slice(0, 240),
+    });
+  }
+  if (typeof settings.syncWorkspaceId === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'syncWorkspaceId',
+      value: settings.syncWorkspaceId.trim().slice(0, 80),
+    });
+  }
+  if (typeof settings.syncWorkspaceSecret === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'syncWorkspaceSecret',
+      value: settings.syncWorkspaceSecret.trim().slice(0, 120),
+    });
+  }
+  if (typeof settings.syncDeviceName === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'syncDeviceName',
+      value: settings.syncDeviceName.trim().slice(0, 80),
+    });
+  }
+  if (typeof settings.lastSyncAt === 'string') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'lastSyncAt',
+      value: settings.lastSyncAt.trim().slice(0, 64),
+    });
+  }
+  if (typeof settings.autoSyncEnabled === 'boolean') {
+    await putInStore(db, STORE_SETTINGS, {
+      key: 'autoSyncEnabled',
+      value: settings.autoSyncEnabled ? '1' : '0',
+    });
+  }
   return localGetSettings();
 }
 
@@ -1515,7 +1845,7 @@ export async function localListCustomers(
 }
 
 export async function localCreateCustomer(payload: CustomerPayload): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const all = await getAllFromStore<Customer>(db, STORE_CUSTOMERS);
   const now = new Date().toISOString();
   const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
@@ -1557,7 +1887,7 @@ export async function localCreateCustomer(payload: CustomerPayload): Promise<Cus
 }
 
 export async function localUpdateCustomer(id: string, payload: CustomerPayload): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, id);
   if (!existing) throw new Error('Customer not found');
   const creditLimitMad =
@@ -1626,7 +1956,7 @@ export async function localUpdateCustomer(id: string, payload: CustomerPayload):
 }
 
 export async function localDeleteCustomer(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_CUSTOMERS, id);
 }
 
@@ -1634,7 +1964,7 @@ export async function localAddPurchase(
   customerId: string,
   payload: CustomerPurchasePayload
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const now = new Date().toISOString();
@@ -1675,7 +2005,7 @@ export async function localUpdatePurchase(
   purchaseId: string,
   payload: CustomerPurchasePayload
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const now = new Date().toISOString();
@@ -1717,7 +2047,7 @@ export async function localDeletePurchase(
   customerId: string,
   purchaseId: string
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const updated: Customer = {
@@ -1734,7 +2064,7 @@ export async function localAddCustomerCreditTransaction(
   customerId: string,
   payload: CustomerCreditTransactionPayload
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const now = new Date().toISOString();
@@ -1764,7 +2094,7 @@ export async function localDeleteCustomerCreditTransaction(
   customerId: string,
   txId: string
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const updated: Customer = {
@@ -1780,7 +2110,7 @@ export async function localAddCustomerGalleryImages(
   customerId: string,
   items: CustomerGalleryPayload[]
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const now = new Date().toISOString();
@@ -1814,7 +2144,7 @@ export async function localDeleteCustomerGalleryImage(
   customerId: string,
   imageId: string
 ): Promise<Customer> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, customerId);
   if (!existing) throw new Error('Customer not found');
   const updated: Customer = {
@@ -1861,8 +2191,33 @@ function resolveQrTokenFromInput(rawInput: string): string {
   return token.replace(/\/+$/, '');
 }
 
-async function buildLocalDigitalFile(db: IDBDatabase, rawProduct: Product): Promise<ProductDigitalFile> {
+async function buildLocalDigitalFile(
+  db: IDBDatabase,
+  rawProduct: Product,
+  clientOnly = false
+): Promise<ProductDigitalFile> {
   const product = normalizeProductRecord(rawProduct);
+  if (clientOnly) {
+    return {
+      product: {
+        ...product,
+        referencePrice: 0,
+        expenses: 0,
+        supplier: '',
+        supplierId: '',
+        createdByUserId: '',
+        createdByUserName: '',
+      },
+      invoices: [],
+      history: [],
+      salesStats: {
+        totalUnitsSold: 0,
+        totalRevenueMad: 0,
+        totalInvoices: 0,
+        lastSaleDate: '',
+      },
+    };
+  }
   const allInvoices = await getAllFromStore<PosInvoice>(db, STORE_INVOICES);
   const invoices = allInvoices
     .filter(
@@ -1921,7 +2276,8 @@ async function buildLocalDigitalFile(db: IDBDatabase, rawProduct: Product): Prom
 
 export async function localGetProductDigitalFileByQr(
   qrInput: string,
-  logScan = false
+  logScan = false,
+  clientOnly = false
 ): Promise<ProductDigitalFile> {
   const db = await openDb();
   await ensureSeeded(db);
@@ -1936,7 +2292,7 @@ export async function localGetProductDigitalFileByQr(
       p.photos.some((ph) => ph.photoCode.toLowerCase() === stripped.toLowerCase())
   );
   if (!found) throw new Error('Product not found for QR code');
-  if (logScan) {
+  if (logScan && !clientOnly) {
     await appendHistoryEvent(db, {
       productId: found.id,
       eventType: 'qr_scanned' as ProductHistoryEventType,
@@ -1947,18 +2303,19 @@ export async function localGetProductDigitalFileByQr(
       createdAt: new Date().toISOString(),
     });
   }
-  return buildLocalDigitalFile(db, found);
+  return buildLocalDigitalFile(db, found, clientOnly);
 }
 
 export async function localGetProductDigitalFile(
   productId: string,
-  logScan = false
+  logScan = false,
+  clientOnly = false
 ): Promise<ProductDigitalFile> {
   const db = await openDb();
   await ensureSeeded(db);
   const found = await getFromStore<Product>(db, STORE_PRODUCTS, productId);
   if (!found) throw new Error('Product not found');
-  if (logScan) {
+  if (logScan && !clientOnly) {
     await appendHistoryEvent(db, {
       productId: found.id,
       eventType: 'qr_scanned' as ProductHistoryEventType,
@@ -1969,7 +2326,7 @@ export async function localGetProductDigitalFile(
       createdAt: new Date().toISOString(),
     });
   }
-  return buildLocalDigitalFile(db, found);
+  return buildLocalDigitalFile(db, found, clientOnly);
 }
 
 function formatLocalBlNumber(seq: number, dateStr?: string): string {
@@ -2016,7 +2373,7 @@ async function getLocalNextBlSeq(
 export async function localSetNextBlSequence(
   nextSeqOrLabel: number | string
 ): Promise<{ nextBlSeq: number; blNumber: string }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const parsed = parseLocalBlSeq(nextSeqOrLabel) || 1;
   const nextBlSeq = Math.max(1, parsed);
   await putInStore(db, STORE_SETTINGS, { key: 'next_bl_seq', value: nextBlSeq });
@@ -2342,6 +2699,8 @@ export async function localCreatePosSale(payload: PosSalePayload): Promise<{
     purchasePrice: avgPurchaseCost,
     paymentMethod: payMethod,
     paymentBreakdown: cleanBreakdown,
+    paymentDetails: payload.paymentDetails,
+    paymentDetailsList: Array.isArray(payload.paymentDetailsList) ? payload.paymentDetailsList : [],
     saleDate: payload.saleDate || now.slice(0, 10),
     notes: (payload.notes || '').trim(),
     printCount: 0,
@@ -2413,7 +2772,7 @@ export async function localCreatePosSale(payload: PosSalePayload): Promise<{
 }
 
 export async function localConvertBlToInvoice(invoiceId: string): Promise<PosInvoice> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const inv = await getFromStore<PosInvoice>(db, STORE_INVOICES, invoiceId);
   if (!inv) throw new Error('BL not found');
   if (inv.documentType === 'facture') {
@@ -2460,7 +2819,7 @@ export async function localMarkInvoicePrinted(invoiceId: string): Promise<PosInv
 }
 
 export async function localDeletePosSale(invoiceId: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const inv = await getFromStore<PosInvoice>(db, STORE_INVOICES, invoiceId);
   if (!inv) return;
   await deleteFromStore(db, STORE_INVOICES, invoiceId);
@@ -2573,7 +2932,7 @@ export async function localListPaymentInstruments(): Promise<{
 export async function localCreatePaymentInstrument(
   payload: PaymentInstrumentPayload
 ): Promise<{ instrument: PaymentInstrument; summary: PaymentPortfolioSummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const now = new Date().toISOString();
   const recDate = (payload.receiptDate || '').trim() || now.slice(0, 10);
   const dueDate = (payload.dueDate || '').trim() || recDate;
@@ -2607,7 +2966,7 @@ export async function localUpdatePaymentInstrument(
   id: string,
   payload: Partial<PaymentInstrumentPayload>
 ): Promise<{ instrument: PaymentInstrument; summary: PaymentPortfolioSummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS, id);
   if (!existing) throw new Error('Payment instrument not found');
   const updated: PaymentInstrument = {
@@ -2638,7 +2997,7 @@ export async function localUpdatePaymentInstrument(
 export async function localDeletePaymentInstrument(
   id: string
 ): Promise<{ summary: PaymentPortfolioSummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, id);
   const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
   return { summary: computeLocalPortfolioSummary(all) };
@@ -2666,7 +3025,7 @@ export async function localListWarehouses(): Promise<{ warehouses: Warehouse[] }
 }
 
 export async function localCreateWarehouse(payload: WarehousePayload): Promise<Warehouse> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const all = await getAllFromStore<Warehouse>(db, STORE_WAREHOUSES);
   const now = new Date().toISOString();
   const id = crypto.randomUUID ? crypto.randomUUID() : `wh-${Date.now()}`;
@@ -2694,7 +3053,7 @@ export async function localCreateWarehouse(payload: WarehousePayload): Promise<W
 }
 
 export async function localUpdateWarehouse(id: string, payload: WarehousePayload): Promise<Warehouse> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const all = await getAllFromStore<Warehouse>(db, STORE_WAREHOUSES);
   const existing = all.find((w) => w.id === id);
   if (!existing) throw new Error('Warehouse not found');
@@ -2729,7 +3088,7 @@ export async function localUpdateWarehouse(id: string, payload: WarehousePayload
 }
 
 export async function localDeleteWarehouse(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_WAREHOUSES, id);
   const defWh = await ensureDefaultLocalWarehouse(db);
   const allProducts = await getAllFromStore<Product>(db, STORE_PRODUCTS);
@@ -2807,7 +3166,7 @@ export async function localListSuppliers(
 }
 
 export async function localCreateSupplier(payload: SupplierPayload): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const all = await getAllFromStore<Supplier>(db, STORE_SUPPLIERS);
   const now = new Date().toISOString();
   const id = crypto.randomUUID ? crypto.randomUUID() : `sup-${Date.now()}`;
@@ -2833,7 +3192,7 @@ export async function localCreateSupplier(payload: SupplierPayload): Promise<Sup
 }
 
 export async function localUpdateSupplier(id: string, payload: SupplierPayload): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, id);
   if (!existing) throw new Error('Supplier not found');
   const updated: Supplier = {
@@ -2854,7 +3213,7 @@ export async function localUpdateSupplier(id: string, payload: SupplierPayload):
 }
 
 export async function localDeleteSupplier(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_SUPPLIERS, id);
 }
 
@@ -2862,7 +3221,7 @@ export async function localAddSupplierPurchase(
   supplierId: string,
   payload: SupplierPurchasePayload
 ): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, supplierId);
   if (!existing) throw new Error('Supplier not found');
   const now = new Date().toISOString();
@@ -2899,7 +3258,7 @@ export async function localUpdateSupplierPurchase(
   purchaseId: string,
   payload: SupplierPurchasePayload
 ): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, supplierId);
   if (!existing) throw new Error('Supplier not found');
   const now = new Date().toISOString();
@@ -2937,7 +3296,7 @@ export async function localDeleteSupplierPurchase(
   supplierId: string,
   purchaseId: string
 ): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, supplierId);
   if (!existing) throw new Error('Supplier not found');
   const updated: Supplier = {
@@ -2954,7 +3313,7 @@ export async function localAddSupplierGalleryImages(
   supplierId: string,
   items: SupplierGalleryPayload[]
 ): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, supplierId);
   if (!existing) throw new Error('Supplier not found');
   const now = new Date().toISOString();
@@ -2988,7 +3347,7 @@ export async function localDeleteSupplierGalleryImage(
   supplierId: string,
   imageId: string
 ): Promise<Supplier> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, supplierId);
   if (!existing) throw new Error('Supplier not found');
   const updated: Supplier = {
@@ -3014,7 +3373,7 @@ export async function localListAdjustments(): Promise<{ adjustments: InventoryAd
 export async function localCreateAdjustment(
   payload: InventoryAdjustmentPayload
 ): Promise<{ adjustment: InventoryAdjustment; summary: InventorySummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const allProducts = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   const product = allProducts.find((p) => p.id === payload.productId);
   if (!product) throw new Error('Product not found');
@@ -3132,15 +3491,15 @@ export async function localCreateAdjustment(
 }
 
 export async function localDeleteAdjustment(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_ADJUSTMENTS, id);
 }
 
-export async function localExportFullBackupZip(options?: {
+export async function localExportFullBackupSnapshot(options?: {
   lang?: Language;
   theme?: 'light' | 'dark';
   isAuto?: boolean;
-}): Promise<{ blob: Blob; filename: string; settings: ShopSettings }> {
+}): Promise<AppFullBackupPayload> {
   const db = await openDb();
   await ensureSeeded(db);
 
@@ -3169,7 +3528,8 @@ export async function localExportFullBackupZip(options?: {
     creditSlips,
     salesQuotes,
     returnSlips,
-    rawShopSettings,
+    shippingSlips,
+    rawShopSettingsAll,
     settings,
   ] = await Promise.all([
     getAllFromStore<Product>(db, STORE_PRODUCTS),
@@ -3189,9 +3549,11 @@ export async function localExportFullBackupZip(options?: {
     getAllFromStore<CreditSlip>(db, STORE_CREDIT_SLIPS),
     getAllFromStore<SalesQuote>(db, STORE_SALES_QUOTES),
     getAllFromStore<ReturnSlip>(db, STORE_RETURN_SLIPS),
+    getAllFromStore<ShippingSlip>(db, STORE_SHIPMENTS),
     getAllFromStore<{ key: string; value: string }>(db, STORE_SETTINGS),
     localGetSettings(),
   ]);
+  const rawShopSettings = rawShopSettingsAll.filter((entry) => !entry.key.startsWith('license_'));
 
   const normalizedProducts = products.map(normalizeProductRecord);
   const baseData: Omit<AppFullBackupPayload, 'manifest'> = {
@@ -3212,6 +3574,7 @@ export async function localExportFullBackupZip(options?: {
     creditSlips,
     salesQuotes,
     returnSlips,
+    shippingSlips,
     settings,
     rawShopSettings,
     uiPreferences:
@@ -3220,29 +3583,40 @@ export async function localExportFullBackupZip(options?: {
         : undefined,
   };
 
-  const payload: AppFullBackupPayload = {
+  return {
     manifest: createBackupManifest(baseData),
     ...baseData,
   };
+}
 
+export async function localExportFullBackupZip(options?: {
+  lang?: Language;
+  theme?: 'light' | 'dark';
+  isAuto?: boolean;
+}): Promise<{ blob: Blob; filename: string; settings: ShopSettings }> {
+  const payload = await localExportFullBackupSnapshot(options);
   const blob = await generateBackupZipBlob(payload);
   return {
     blob,
     filename: buildBackupFilename(),
-    settings,
+    settings: payload.settings,
   };
 }
 
-export async function localRestoreFullBackupZip(
-  bytes: ArrayBuffer | Uint8Array
-): Promise<{
+export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload): Promise<{
   ok: true;
   manifest: AppFullBackupManifest;
   settings: ShopSettings;
   uiPreferences?: { lang?: Language; theme?: 'light' | 'dark' };
 }> {
-  const payload = await parseBackupZip(bytes);
-  const db = await openDb();
+  const db = await openWritableDb();
+  const existingSettingsRows = await getAllFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS
+  );
+  const preservedLicenseRows = existingSettingsRows.filter((entry) =>
+    entry.key.startsWith('license_')
+  );
 
   const storeNames = [
     STORE_PRODUCTS,
@@ -3262,6 +3636,7 @@ export async function localRestoreFullBackupZip(
     STORE_CREDIT_SLIPS,
     STORE_SALES_QUOTES,
     STORE_RETURN_SLIPS,
+    STORE_SHIPMENTS,
     STORE_SETTINGS,
   ];
 
@@ -3349,10 +3724,19 @@ export async function localRestoreFullBackupZip(
     for (const ret of payload.returnSlips || []) {
       returnStore.put(ret);
     }
+    const shipStore = tx.objectStore(STORE_SHIPMENTS);
+    for (const sh of payload.shippingSlips || []) {
+      shipStore.put(sh);
+    }
 
     const settingsStore = tx.objectStore(STORE_SETTINGS);
     for (const entry of payload.rawShopSettings || []) {
-      settingsStore.put({ key: entry.key, value: entry.value ?? '' });
+      if (!entry.key.startsWith('license_')) {
+        settingsStore.put({ key: entry.key, value: entry.value ?? '' });
+      }
+    }
+    for (const licEntry of preservedLicenseRows) {
+      settingsStore.put({ key: licEntry.key, value: licEntry.value ?? '' });
     }
     const s = payload.settings;
     if (s) {
@@ -3437,6 +3821,13 @@ export async function localRestoreFullBackupZip(
         key: 'scannerSerialBaudRate',
         value: String(s.scannerSerialBaudRate || 9600),
       });
+      settingsStore.put({ key: 'syncEnabled', value: s.syncEnabled ? '1' : '0' });
+      settingsStore.put({ key: 'syncServerUrl', value: s.syncServerUrl ?? '' });
+      settingsStore.put({ key: 'syncWorkspaceId', value: s.syncWorkspaceId ?? '' });
+      settingsStore.put({ key: 'syncWorkspaceSecret', value: s.syncWorkspaceSecret ?? '' });
+      settingsStore.put({ key: 'syncDeviceName', value: s.syncDeviceName ?? '' });
+      settingsStore.put({ key: 'lastSyncAt', value: s.lastSyncAt ?? '' });
+      settingsStore.put({ key: 'autoSyncEnabled', value: s.autoSyncEnabled ? '1' : '0' });
     }
     settingsStore.put({ key: 'seeded', value: '1' });
 
@@ -3453,6 +3844,69 @@ export async function localRestoreFullBackupZip(
   };
 }
 
+export async function localMergeSyncedSnapshot(remote: AppFullBackupPayload): Promise<{
+  ok: true;
+  snapshot: AppFullBackupPayload;
+  settings: ShopSettings;
+}> {
+  const local = await localExportFullBackupSnapshot();
+  const now = new Date().toISOString();
+  const baseMerged: Omit<AppFullBackupPayload, 'manifest'> = {
+    products: mergeRecordsById(local.products || [], remote.products || []),
+    productHistory: mergeRecordsById(local.productHistory || [], remote.productHistory || []),
+    warehouses: mergeRecordsById(local.warehouses || [], remote.warehouses || []),
+    branches: mergeRecordsById(local.branches || [], remote.branches || []),
+    users: mergeRecordsById(local.users || [], remote.users || []),
+    suppliers: mergeRecordsById(local.suppliers || [], remote.suppliers || []),
+    customers: mergeRecordsById(local.customers || [], remote.customers || []),
+    salesInvoices: mergeRecordsById(local.salesInvoices || [], remote.salesInvoices || []),
+    paymentInstruments: mergeRecordsById(local.paymentInstruments || [], remote.paymentInstruments || []),
+    inventoryAdjustments: mergeRecordsById(local.inventoryAdjustments || [], remote.inventoryAdjustments || []),
+    purchaseOrders: mergeRecordsById(local.purchaseOrders || [], remote.purchaseOrders || []),
+    entrySlips: mergeRecordsById(local.entrySlips || [], remote.entrySlips || []),
+    exitSlips: mergeRecordsById(local.exitSlips || [], remote.exitSlips || []),
+    cashVouchers: mergeRecordsById(local.cashVouchers || [], remote.cashVouchers || []),
+    creditSlips: mergeRecordsById(local.creditSlips || [], remote.creditSlips || []),
+    salesQuotes: mergeRecordsById(local.salesQuotes || [], remote.salesQuotes || []),
+    returnSlips: mergeRecordsById(local.returnSlips || [], remote.returnSlips || []),
+    shippingSlips: mergeRecordsById(local.shippingSlips || [], remote.shippingSlips || []),
+    settings: {
+      ...(remote.settings || local.settings),
+      ...(local.settings || {}),
+      syncEnabled: local.settings.syncEnabled,
+      syncServerUrl: local.settings.syncServerUrl,
+      syncWorkspaceId: local.settings.syncWorkspaceId,
+      syncWorkspaceSecret: local.settings.syncWorkspaceSecret,
+      syncDeviceName: local.settings.syncDeviceName,
+      autoSyncEnabled: local.settings.autoSyncEnabled,
+      lastSyncAt: now,
+    },
+    rawShopSettings:
+      local.rawShopSettings && local.rawShopSettings.length > 0
+        ? local.rawShopSettings
+        : remote.rawShopSettings,
+    uiPreferences: local.uiPreferences || remote.uiPreferences,
+  };
+  const mergedSnapshot: AppFullBackupPayload = {
+    manifest: createBackupManifest(baseMerged),
+    ...baseMerged,
+  };
+  const applied = await localApplyFullBackupSnapshot(mergedSnapshot);
+  return { ok: true, snapshot: mergedSnapshot, settings: applied.settings };
+}
+
+export async function localRestoreFullBackupZip(
+  bytes: ArrayBuffer | Uint8Array
+): Promise<{
+  ok: true;
+  manifest: AppFullBackupManifest;
+  settings: ShopSettings;
+  uiPreferences?: { lang?: Language; theme?: 'light' | 'dark' };
+}> {
+  const payload = await parseBackupZip(bytes);
+  return localApplyFullBackupSnapshot(payload);
+}
+
 // --- Local CRUD for BC, BE, BS, BCSS, BCRT, Devis, Return Slips ---
 
 export async function localListPurchaseOrders(): Promise<{ purchaseOrders: PurchaseOrder[] }> {
@@ -3465,7 +3919,7 @@ export async function localListPurchaseOrders(): Promise<{ purchaseOrders: Purch
 export async function localCreatePurchaseOrder(
   payload: PurchaseOrderPayload
 ): Promise<{ purchaseOrder: PurchaseOrder }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<PurchaseOrder>(db, STORE_PURCHASE_ORDERS);
   const now = new Date().toISOString();
   const orderDate = (payload.orderDate || now.slice(0, 10)).trim();
@@ -3549,7 +4003,7 @@ export async function localCreatePurchaseOrder(
 }
 
 export async function localDeletePurchaseOrder(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_PURCHASE_ORDERS, id);
   const allInst = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
   for (const inst of allInst) {
@@ -3569,7 +4023,7 @@ export async function localListEntrySlips(): Promise<{ entrySlips: EntrySlip[] }
 export async function localCreateEntrySlip(
   payload: EntrySlipPayload
 ): Promise<{ entrySlip: EntrySlip }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<EntrySlip>(db, STORE_ENTRY_SLIPS);
   const now = new Date().toISOString();
   const entryDate = (payload.entryDate || now.slice(0, 10)).trim();
@@ -3623,7 +4077,7 @@ export async function localCreateEntrySlip(
 }
 
 export async function localDeleteEntrySlip(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_ENTRY_SLIPS, id);
 }
 
@@ -3637,7 +4091,7 @@ export async function localListExitSlips(): Promise<{ exitSlips: ExitSlip[] }> {
 export async function localCreateExitSlip(
   payload: ExitSlipPayload
 ): Promise<{ exitSlip: ExitSlip; summary: InventorySummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const allProducts = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   const warehouses = await getAllFromStore<Warehouse>(db, STORE_WAREHOUSES);
   const existing = await getAllFromStore<ExitSlip>(db, STORE_EXIT_SLIPS);
@@ -3693,7 +4147,7 @@ export async function localCreateExitSlip(
 }
 
 export async function localDeleteExitSlip(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_EXIT_SLIPS, id);
 }
 
@@ -3707,7 +4161,7 @@ export async function localListCashVouchers(): Promise<{ cashVouchers: CashVouch
 export async function localCreateCashVoucher(
   payload: CashVoucherPayload
 ): Promise<{ cashVoucher: CashVoucher }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<CashVoucher>(db, STORE_CASH_VOUCHERS);
   const now = new Date().toISOString();
   const voucherDate = (payload.voucherDate || now.slice(0, 10)).trim();
@@ -3743,7 +4197,7 @@ export async function localCreateCashVoucher(
 }
 
 export async function localDeleteCashVoucher(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_CASH_VOUCHERS, id);
 }
 
@@ -3757,7 +4211,7 @@ export async function localListCreditSlips(): Promise<{ creditSlips: CreditSlip[
 export async function localCreateCreditSlip(
   payload: CreditSlipPayload
 ): Promise<{ creditSlip: CreditSlip; summary: InventorySummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const customer = await getFromStore<Customer>(db, STORE_CUSTOMERS, payload.customerId);
   if (!customer) throw new Error('Customer not found');
   if (!customer.creditEnabled && (customer.creditLimitMad || 0) <= 0) {
@@ -3858,7 +4312,7 @@ export async function localConvertCreditSlipsToInvoice(payload: {
   saleDate?: string;
   notes?: string;
 }): Promise<{ invoice: PosInvoice; creditSlips: CreditSlip[] }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const customer = await getFromStore<Customer>(db, STORE_CUSTOMERS, payload.customerId);
   if (!customer) throw new Error('Customer not found');
   const allSlips = await getAllFromStore<CreditSlip>(db, STORE_CREDIT_SLIPS);
@@ -3954,7 +4408,7 @@ export async function localConvertCreditSlipsToInvoice(payload: {
 }
 
 export async function localDeleteCreditSlip(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const slip = await getFromStore<CreditSlip>(db, STORE_CREDIT_SLIPS, id);
   if (!slip) return;
   const now = new Date().toISOString();
@@ -3983,7 +4437,7 @@ export async function localListSalesQuotes(): Promise<{ salesQuotes: SalesQuote[
 export async function localCreateSalesQuote(
   payload: SalesQuotePayload
 ): Promise<{ salesQuote: SalesQuote }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<SalesQuote>(db, STORE_SALES_QUOTES);
   const now = new Date().toISOString();
   const quoteDate = (payload.quoteDate || now.slice(0, 10)).trim();
@@ -4035,7 +4489,7 @@ export async function localCreateSalesQuote(
 }
 
 export async function localDeleteSalesQuote(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_SALES_QUOTES, id);
 }
 
@@ -4049,7 +4503,7 @@ export async function localListReturnSlips(): Promise<{ returnSlips: ReturnSlip[
 export async function localCreateReturnSlip(
   payload: ReturnSlipPayload
 ): Promise<{ returnSlip: ReturnSlip; summary: InventorySummary }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<ReturnSlip>(db, STORE_RETURN_SLIPS);
   const allProducts = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   const returnType: ReturnSlipType = payload.returnType || 'retour';
@@ -4175,8 +4629,101 @@ export async function localCreateReturnSlip(
 }
 
 export async function localDeleteReturnSlip(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_RETURN_SLIPS, id);
+}
+
+// --- Local Shipments (Expédition) ---
+export async function localListShipments(): Promise<{ shipments: ShippingSlip[] }> {
+  const db = await openDb();
+  const rows = await getAllFromStore<ShippingSlip>(db, STORE_SHIPMENTS);
+  rows.sort((a, b) => (b.shipDate || '').localeCompare(a.shipDate || '') || b.createdAt.localeCompare(a.createdAt));
+  return { shipments: rows };
+}
+
+export async function localCreateShipment(payload: ShippingSlipPayload): Promise<{ shipment: ShippingSlip }> {
+  const db = await openWritableDb();
+  const existing = await getAllFromStore<ShippingSlip>(db, STORE_SHIPMENTS);
+  const now = new Date().toISOString();
+  const shipDate = (payload.shipDate || now.slice(0, 10)).trim();
+  const shippingNumber =
+    (payload.shippingNumber || '').trim() ||
+    generateMonthlyDocNumber(
+      'EXP',
+      existing.map((s) => s.shippingNumber),
+      shipDate
+    );
+  const shipment: ShippingSlip = {
+    id: crypto.randomUUID ? crypto.randomUUID() : `exp-${Date.now()}`,
+    shippingNumber,
+    shippingMethod: payload.shippingMethod || 'transport_company',
+    carrierDetails: (payload.carrierDetails || '').trim(),
+    recipientName: payload.recipientName.trim(),
+    recipientAddress: (payload.recipientAddress || '').trim(),
+    recipientPhone: (payload.recipientPhone || '').trim(),
+    trackingNumber: (payload.trackingNumber || '').trim(),
+    productId: (payload.productId || '').trim(),
+    productCode: (payload.productCode || '').trim(),
+    productName: (payload.productName || '').trim(),
+    invoiceId: (payload.invoiceId || '').trim(),
+    blNumber: (payload.blNumber || '').trim(),
+    includeQrCode: payload.includeQrCode !== false,
+    qrTargetUrl: (payload.qrTargetUrl || '').trim(),
+    shipDate,
+    status: payload.status || 'pending',
+    notes: (payload.notes || '').trim(),
+    createdAt: now,
+    updatedAt: now,
+    ...getLocalAuditStamp(),
+  };
+  await putInStore(db, STORE_SHIPMENTS, shipment);
+  return { shipment };
+}
+
+export async function localUpdateShipment(
+  id: string,
+  payload: Partial<ShippingSlipPayload>
+): Promise<{ shipment: ShippingSlip }> {
+  const db = await openWritableDb();
+  const existing = await getFromStore<ShippingSlip>(db, STORE_SHIPMENTS, id);
+  if (!existing) throw new Error('Shipment not found');
+  const updated: ShippingSlip = {
+    ...existing,
+    shippingMethod: payload.shippingMethod ?? existing.shippingMethod,
+    carrierDetails:
+      payload.carrierDetails !== undefined ? payload.carrierDetails.trim() : existing.carrierDetails,
+    recipientName:
+      payload.recipientName !== undefined && payload.recipientName.trim()
+        ? payload.recipientName.trim()
+        : existing.recipientName,
+    recipientAddress:
+      payload.recipientAddress !== undefined
+        ? payload.recipientAddress.trim()
+        : existing.recipientAddress,
+    recipientPhone:
+      payload.recipientPhone !== undefined ? payload.recipientPhone.trim() : existing.recipientPhone,
+    trackingNumber:
+      payload.trackingNumber !== undefined ? payload.trackingNumber.trim() : existing.trackingNumber,
+    productId: payload.productId !== undefined ? payload.productId.trim() : existing.productId,
+    productCode: payload.productCode !== undefined ? payload.productCode.trim() : existing.productCode,
+    productName: payload.productName !== undefined ? payload.productName.trim() : existing.productName,
+    invoiceId: payload.invoiceId !== undefined ? payload.invoiceId.trim() : existing.invoiceId,
+    blNumber: payload.blNumber !== undefined ? payload.blNumber.trim() : existing.blNumber,
+    includeQrCode:
+      payload.includeQrCode !== undefined ? payload.includeQrCode : existing.includeQrCode,
+    qrTargetUrl: payload.qrTargetUrl !== undefined ? payload.qrTargetUrl.trim() : existing.qrTargetUrl,
+    shipDate: payload.shipDate !== undefined && payload.shipDate.trim() ? payload.shipDate.trim() : existing.shipDate,
+    status: payload.status ?? existing.status,
+    notes: payload.notes !== undefined ? payload.notes.trim() : existing.notes,
+    updatedAt: new Date().toISOString(),
+  };
+  await putInStore(db, STORE_SHIPMENTS, updated);
+  return { shipment: updated };
+}
+
+export async function localDeleteShipment(id: string): Promise<void> {
+  const db = await openWritableDb();
+  await deleteFromStore(db, STORE_SHIPMENTS, id);
 }
 
 // --- Local Multi-Branch, Multi-User & Admin Protection (Capacitor / Offline fallback) ---
@@ -4418,25 +4965,60 @@ export async function localAdminLock(): Promise<{ ok: true; token: string; auth:
   return { ok: true, token: 'local-session', auth: await localGetAuthStatus() };
 }
 
+async function getOrCreateLocalMasterSeed(db: IDBDatabase): Promise<string> {
+  const existing = await getFromStore<{ key: string; value: string }>(
+    db,
+    STORE_SETTINGS,
+    'master_recovery_seed'
+  );
+  if (existing?.value && existing.value.trim().length >= 4) {
+    return existing.value.trim().toUpperCase();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  const seed = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+    .join('')
+    .slice(0, 6);
+  await putInStore(db, STORE_SETTINGS, { key: 'master_recovery_seed', value: seed });
+  return seed;
+}
+
+export async function localGetAdminRecoverChallenge(): Promise<{ challenge: string }> {
+  const db = await openDb();
+  const seed = await getOrCreateLocalMasterSeed(db);
+  return { challenge: buildChallengeCode(seed, new Date()) };
+}
+
 export async function localAdminRecover(payload: {
-  method: 'security_question' | 'recovery_key';
+  method: 'security_question' | 'recovery_key' | 'master_code';
   answer?: string;
   recoveryKey?: string;
+  masterCode?: string;
+  challenge?: string;
   newPassword: string;
 }): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
   const db = await openDb();
-  const ok =
-    payload.method === 'recovery_key'
-      ? await verifyLocalSecret(
-          (payload.recoveryKey || '').trim().toUpperCase(),
-          (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_hash'))?.value || '',
-          (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_salt'))?.value || ''
-        )
-      : await verifyLocalSecret(
-          (payload.answer || '').trim().toLowerCase(),
-          (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_hash'))?.value || '',
-          (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_salt'))?.value || ''
-        );
+  let ok = false;
+  if (payload.method === 'master_code' || payload.masterCode) {
+    const seed = await getOrCreateLocalMasterSeed(db);
+    const expectedChallenge = buildChallengeCode(seed, new Date());
+    const provided = (payload.challenge || expectedChallenge).trim().toUpperCase();
+    if (provided === expectedChallenge.toUpperCase()) {
+      ok = await verifyMasterRecoveryCode(expectedChallenge, payload.masterCode || '');
+    }
+  } else if (payload.method === 'recovery_key') {
+    ok = await verifyLocalSecret(
+      (payload.recoveryKey || '').trim().toUpperCase(),
+      (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_hash'))?.value || '',
+      (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_salt'))?.value || ''
+    );
+  } else {
+    ok = await verifyLocalSecret(
+      (payload.answer || '').trim().toLowerCase(),
+      (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_hash'))?.value || '',
+      (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_salt'))?.value || ''
+    );
+  }
   if (!ok) throw new Error('INVALID_RECOVERY_PROOF');
 
   const pwd = await hashLocalSecret(payload.newPassword);
@@ -4467,7 +5049,7 @@ export async function localAdminUpdate(payload: {
   recoveryAnswer?: string;
   regenerateRecoveryKey?: boolean;
 }): Promise<{ ok: true; recoveryKey?: string; auth: AuthSessionInfo }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   if (payload.currentPassword) {
     const hash = (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_password_hash'))?.value || '';
     const salt = (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_password_salt'))?.value || '';
@@ -4578,7 +5160,7 @@ export async function localListBranches(): Promise<{ branches: Branch[] }> {
 }
 
 export async function localCreateBranch(payload: BranchPayload): Promise<Branch> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<Branch>(db, STORE_BRANCHES);
   const warehouses = await getAllFromStore<Warehouse>(db, STORE_WAREHOUSES);
   const wh = payload.warehouseId ? warehouses.find((w) => w.id === payload.warehouseId) : undefined;
@@ -4610,7 +5192,7 @@ export async function localCreateBranch(payload: BranchPayload): Promise<Branch>
 }
 
 export async function localUpdateBranch(id: string, payload: BranchPayload): Promise<Branch> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getAllFromStore<Branch>(db, STORE_BRANCHES);
   const target = existing.find((b) => b.id === id);
   if (!target) throw new Error('Branch not found');
@@ -4646,7 +5228,7 @@ export async function localUpdateBranch(id: string, payload: BranchPayload): Pro
 }
 
 export async function localDeleteBranch(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const all = await getAllFromStore<Branch>(db, STORE_BRANCHES);
   if (all.length <= 1) throw new Error('CANNOT_DELETE_LAST_BRANCH');
   await deleteFromStore(db, STORE_BRANCHES, id);
@@ -4674,7 +5256,7 @@ export async function localListUsers(): Promise<{ users: AppUser[] }> {
 }
 
 export async function localCreateUser(payload: AppUserPayload): Promise<AppUser> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const defBranch = await ensureDefaultLocalBranch(db);
   const pwd = await hashLocalSecret(payload.password || '1234');
   const now = new Date().toISOString();
@@ -4702,7 +5284,7 @@ export async function localCreateUser(payload: AppUserPayload): Promise<AppUser>
 }
 
 export async function localUpdateUser(id: string, payload: AppUserPayload): Promise<AppUser> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const existing = await getFromStore<AppUserBackupRecord>(db, STORE_USERS, id);
   if (!existing) throw new Error('User not found');
   const isAdmin = payload.isAdmin !== undefined ? Boolean(payload.isAdmin) : existing.isAdmin;
@@ -4732,7 +5314,7 @@ export async function localUpdateUser(id: string, payload: AppUserPayload): Prom
 }
 
 export async function localDeleteUser(id: string): Promise<void> {
-  const db = await openDb();
+  const db = await openWritableDb();
   await deleteFromStore(db, STORE_USERS, id);
 }
 
@@ -4797,7 +5379,7 @@ export async function localGetSecurityOverview(): Promise<SecurityOverview> {
 export async function localUpdateSecurityPolicy(
   partial: Partial<SecurityPolicy>
 ): Promise<{ ok: true; policy: SecurityPolicy }> {
-  const db = await openDb();
+  const db = await openWritableDb();
   const current = await readLocalSecurityPolicy(db);
   const next: SecurityPolicy = {
     maxFailedAttempts: Math.max(

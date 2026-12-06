@@ -7,6 +7,7 @@ import {
   Printer,
   QrCode,
   Receipt,
+  Send,
   Settings,
   ShoppingCart,
   Truck,
@@ -25,12 +26,14 @@ interface LauncherHomeProps {
   totalInvoices: number;
   portfolioPendingCount?: number;
   totalPurchaseOrders?: number;
+  totalShipments?: number;
   visibleSections?: Record<AppSectionKey, boolean>;
   onOpenInventory: () => void;
   onOpenAddProduct: () => void;
   onOpenCaisse: () => void;
   onOpenInvoices: () => void;
   onOpenPortfolio: () => void;
+  onOpenShipments?: () => void;
   onOpenQrScanner: () => void;
   onOpenCustomers: () => void;
   onOpenSuppliers: () => void;
@@ -60,12 +63,14 @@ export function LauncherHome({
   totalInvoices,
   portfolioPendingCount = 0,
   totalPurchaseOrders = 0,
+  totalShipments = 0,
   visibleSections,
   onOpenInventory,
   onOpenAddProduct,
   onOpenCaisse,
   onOpenInvoices,
   onOpenPortfolio,
+  onOpenShipments,
   onOpenQrScanner,
   onOpenCustomers,
   onOpenSuppliers,
@@ -130,6 +135,23 @@ export function LauncherHome({
         'border-[#0369A1]/25 bg-[#E0F2FE] text-[#075985] dark:border-[#38BDF8]/30 dark:bg-[#0B2333] dark:text-[#7DD3FC]',
       onClick: onOpenPortfolio,
     },
+    ...(onOpenShipments
+      ? [
+          {
+            id: 'shipments',
+            sectionKey: 'shipments' as AppSectionKey,
+            label: t.shippingNavLabel,
+            subtitle:
+              totalShipments > 0
+                ? `${formatNumber(totalShipments, lang)} · ${t.shippingLauncherSubtitle}`
+                : t.shippingLauncherSubtitle,
+            icon: Send,
+            toneClass:
+              'border-[#0E7490]/25 bg-[#ECFEFF] text-[#155E75] dark:border-[#22D3EE]/30 dark:bg-[#0A252E] dark:text-[#67E8F9]',
+            onClick: onOpenShipments,
+          },
+        ]
+      : []),
     {
       id: 'qr-scanner',
       sectionKey: 'qrScanner',

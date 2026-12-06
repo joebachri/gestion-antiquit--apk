@@ -106,6 +106,11 @@ function paymentLabel(method: string, lang: Language): string {
   if (method === 'bill_of_exchange') return t.paymentBillOfExchange;
   if (method === 'card') return t.paymentCard;
   if (method === 'credit') return t.paymentCredit;
+  if (method === 'wafacash') return t.paymentWafacash;
+  if (method === 'cashplus') return t.paymentCashplus;
+  if (method === 'chaabicash') return t.paymentChaabicash;
+  if (method === 'baridcash') return t.paymentBaridcash;
+  if (method === 'damancash') return t.paymentDamancash;
   if (method === 'mixed') return t.posPaymentMixed;
   return t.paymentOther;
 }
@@ -120,17 +125,49 @@ function formatPaymentSummary(inv: PosInvoice, lang: Language, currency: string)
   return paymentLabel(inv.paymentMethod, lang);
 }
 
+function formatSingleTransferDetail(
+  detail: import('../types').TransferPaymentDetails,
+  lang: Language
+): string {
+  const isAr = lang === 'ar';
+  const parts = [
+    detail.fullName ? `${isAr ? 'الاسم' : 'Nom'}: ${detail.fullName}` : '',
+    detail.bankName ? `${isAr ? 'البنك' : 'Banque'}: ${detail.bankName}` : '',
+    detail.depositNumber ? `${isAr ? 'رقم الإيداع/المرجع' : 'Réf/Dépôt'}: ${detail.depositNumber}` : '',
+    detail.transferDate ? `${isAr ? 'التاريخ' : 'Date'}: ${detail.transferDate}` : '',
+    detail.phone ? `${isAr ? 'الهاتف' : 'Tél'}: ${detail.phone}` : '',
+    detail.address ? `${isAr ? 'العنوان' : 'Adresse'}: ${detail.address}` : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
 function formatPaymentBelowTableLines(inv: PosInvoice, lang: Language, currency: string): string[] {
   const prefix = lang === 'ar' ? 'طريقة الدفع' : 'MODE DE PAIEMENT';
   const splits = (inv.paymentBreakdown || []).filter((p) => (Number(p.amount) || 0) > 0);
+  const lines: string[] = [];
   if (splits.length > 1) {
-    return [
-      `${prefix} :`,
-      ...splits.map((p) => `${paymentLabel(p.method, lang)} ........ ${formatCurrency(p.amount, currency, lang)}`),
-    ];
+    lines.push(`${prefix} :`);
+    splits.forEach((p) => {
+      lines.push(`${paymentLabel(p.method, lang)} ........ ${formatCurrency(p.amount, currency, lang)}`);
+    });
+  } else {
+    const method = splits.length === 1 ? splits[0].method : inv.paymentMethod;
+    lines.push(`${prefix} : ${paymentLabel(method, lang)} ........ ${formatCurrency(inv.totalPrice, currency, lang)}`);
   }
-  const method = splits.length === 1 ? splits[0].method : inv.paymentMethod;
-  return [`${prefix} : ${paymentLabel(method, lang)} ........ ${formatCurrency(inv.totalPrice, currency, lang)}`];
+
+  const detailList =
+    inv.paymentDetailsList && inv.paymentDetailsList.length > 0
+      ? inv.paymentDetailsList
+      : inv.paymentDetails
+      ? [inv.paymentDetails]
+      : [];
+  detailList.forEach((d) => {
+    const formatted = formatSingleTransferDetail(d, lang);
+    if (formatted) {
+      lines.push(`${paymentLabel(d.method, lang)} (${formatted})`);
+    }
+  });
+  return lines;
 }
 
 export function buildCompanyFooterLines(
@@ -367,7 +404,18 @@ export function buildReportSpec(filters: ReportFilters, ctx: ReportContextData):
     const grandTotal = filtered.reduce((s, inv) => s + (Number(inv.totalPrice) || 0), 0);
 
     const paymentTotals: Record<
-      'cash' | 'check' | 'bill_of_exchange' | 'card' | 'credit' | 'transfer' | 'other',
+      | 'cash'
+      | 'check'
+      | 'bill_of_exchange'
+      | 'card'
+      | 'credit'
+      | 'transfer'
+      | 'wafacash'
+      | 'cashplus'
+      | 'chaabicash'
+      | 'baridcash'
+      | 'damancash'
+      | 'other',
       number
     > = {
       cash: 0,
@@ -376,6 +424,11 @@ export function buildReportSpec(filters: ReportFilters, ctx: ReportContextData):
       card: 0,
       credit: 0,
       transfer: 0,
+      wafacash: 0,
+      cashplus: 0,
+      chaabicash: 0,
+      baridcash: 0,
+      damancash: 0,
       other: 0,
     };
 
@@ -409,6 +462,11 @@ export function buildReportSpec(filters: ReportFilters, ctx: ReportContextData):
       [t.paymentCard, formatCurrency(paymentTotals.card, currency, lang)],
       [t.paymentCredit, formatCurrency(paymentTotals.credit, currency, lang)],
       [t.paymentTransfer, formatCurrency(paymentTotals.transfer, currency, lang)],
+      ...(paymentTotals.wafacash > 0 ? [[t.paymentWafacash, formatCurrency(paymentTotals.wafacash, currency, lang)]] : []),
+      ...(paymentTotals.cashplus > 0 ? [[t.paymentCashplus, formatCurrency(paymentTotals.cashplus, currency, lang)]] : []),
+      ...(paymentTotals.chaabicash > 0 ? [[t.paymentChaabicash, formatCurrency(paymentTotals.chaabicash, currency, lang)]] : []),
+      ...(paymentTotals.baridcash > 0 ? [[t.paymentBaridcash, formatCurrency(paymentTotals.baridcash, currency, lang)]] : []),
+      ...(paymentTotals.damancash > 0 ? [[t.paymentDamancash, formatCurrency(paymentTotals.damancash, currency, lang)]] : []),
       [t.paymentOther, formatCurrency(paymentTotals.other, currency, lang)],
     ];
 

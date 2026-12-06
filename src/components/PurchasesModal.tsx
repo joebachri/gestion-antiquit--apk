@@ -620,6 +620,11 @@ export function PurchasesModal({
                     <option value="check">{t.paymentCheck}</option>
                     <option value="bill_of_exchange">{t.paymentBillOfExchange}</option>
                     <option value="card">{t.paymentCard}</option>
+                    <option value="wafacash">{t.paymentWafacash}</option>
+                    <option value="cashplus">{t.paymentCashplus}</option>
+                    <option value="chaabicash">{t.paymentChaabicash}</option>
+                    <option value="baridcash">{t.paymentBaridcash}</option>
+                    <option value="damancash">{t.paymentDamancash}</option>
                     <option value="credit">{t.paymentCredit}</option>
                     <option value="other">{t.paymentOther}</option>
                   </select>

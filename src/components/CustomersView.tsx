@@ -173,6 +173,11 @@ export function CustomersView({
     if (method === 'check') return t.paymentCheck;
     if (method === 'bill_of_exchange') return t.paymentBillOfExchange;
     if (method === 'card') return t.paymentCard;
+    if (method === 'wafacash') return t.paymentWafacash;
+    if (method === 'cashplus') return t.paymentCashplus;
+    if (method === 'chaabicash') return t.paymentChaabicash;
+    if (method === 'baridcash') return t.paymentBaridcash;
+    if (method === 'damancash') return t.paymentDamancash;
     if (method === 'credit') return t.paymentCredit;
     if (method === 'mixed') return t.posPaymentMixed;
     if (method === 'other') return t.paymentOther;

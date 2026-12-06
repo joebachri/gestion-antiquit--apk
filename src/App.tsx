@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit3,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -22,7 +23,6 @@ import {
   Share2,
   Trash2,
   Truck,
-  Upload,
   UserPlus,
   Users,
   Video,
@@ -69,6 +69,8 @@ import type {
   ReturnSlipPayload,
   SalesQuote,
   SalesQuotePayload,
+  ShippingSlip,
+  ShippingSlipPayload,
   ShopSettings,
   Supplier,
   SupplierCategory,
@@ -101,6 +103,7 @@ import {
   createPurchaseOrderApi,
   createReturnSlipApi,
   createSalesQuoteApi,
+  createShipmentApi,
   deleteAdjustmentApi,
   deleteCashVoucherApi,
   deleteCreditSlipApi,
@@ -116,6 +119,7 @@ import {
   deletePurchaseOrderApi,
   deleteReturnSlipApi,
   deleteSalesQuoteApi,
+  deleteShipmentApi,
   deleteSupplierApi,
   deleteSupplierGalleryImageApi,
   deleteSupplierPurchaseApi,
@@ -138,6 +142,7 @@ import {
   fetchReturnSlipsApi,
   fetchSalesQuotesApi,
   fetchSettingsApi,
+  fetchShipmentsApi,
   fetchSuppliersApi,
   fetchWarehousesApi,
   importProductsExcelApi,
@@ -157,6 +162,7 @@ import {
   setNextBlSequenceApi,
   setUnauthorizedListener,
   updatePaymentInstrumentApi,
+  updateShipmentApi,
 } from './utils/api';
 import { computeCustomerCreditStats, formatCreditLimitAlertMessage } from './utils/creditWallet';
 import { downloadZipToDownloads, saveOrShareBlob } from './utils/download';
@@ -195,6 +201,8 @@ import { PaymentPortfolioModal } from './components/PaymentPortfolioModal';
 import { ImportProductsExcelModal } from './components/ImportProductsExcelModal';
 import { PurchasesModal } from './components/PurchasesModal';
 import { ExitSlipModal } from './components/ExitSlipModal';
+import { ShippingModal } from './components/ShippingModal';
+import { performCloudSync } from './utils/sync';
 import {
   normalizeScannerConfig,
   playScanTone,
@@ -256,6 +264,13 @@ export default function App() {
     scannerSoundBeep: true,
     scannerContinuousScan: true,
     scannerSerialBaudRate: 9600,
+    syncEnabled: false,
+    syncServerUrl: '',
+    syncWorkspaceId: '',
+    syncWorkspaceSecret: '',
+    syncDeviceName: '',
+    lastSyncAt: '',
+    autoSyncEnabled: true,
   });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [metaStatus, setMetaStatus] = useState<MetaAuthStatus>({
@@ -396,6 +411,11 @@ export default function App() {
   const [creditSlips, setCreditSlips] = useState<CreditSlip[]>([]);
   const [salesQuotes, setSalesQuotes] = useState<SalesQuote[]>([]);
   const [returnSlips, setReturnSlips] = useState<ReturnSlip[]>([]);
+  const [shipments, setShipments] = useState<ShippingSlip[]>([]);
+  const [shippingModalOpen, setShippingModalOpen] = useState(false);
+  const [shippingInitialDraft, setShippingInitialDraft] =
+    useState<Partial<ShippingSlipPayload> | null>(null);
+  const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((message: string, tone: 'success' | 'warning' = 'success') => {
     if (!message) return;
@@ -563,6 +583,15 @@ export default function App() {
     }
   }, []);
 
+  const fetchShipments = useCallback(async () => {
+    try {
+      const data = await fetchShipmentsApi();
+      setShipments(data.shipments);
+    } catch {
+      // keep existing
+    }
+  }, []);
+
   const qrHandledOnMountRef = useRef(false);
 
   const effectivePermissions = useMemo<UserPermissions>(() => {
@@ -610,6 +639,7 @@ export default function App() {
     void fetchCreditSlips();
     void fetchSalesQuotes();
     void fetchReturnSlips();
+    void fetchShipments();
     void fetchExchangeRatesApi().then(() => setRatesVersion((v) => v + 1));
   }, [
     fetchSettings,
@@ -625,6 +655,7 @@ export default function App() {
     fetchCreditSlips,
     fetchSalesQuotes,
     fetchReturnSlips,
+    fetchShipments,
   ]);
 
   useEffect(() => {
@@ -639,7 +670,7 @@ export default function App() {
     if (snapExtras.storeName || snapExtras.whatsappPhone) {
       setQrSnapshotExtras(snapExtras);
     }
-    void lookupProductByQrApi(fullHref, true)
+    void lookupProductByQrApi(fullHref, true, true)
       .then((file) => {
         setDigitalFileLockedClient(true);
         setDigitalFileView('client');
@@ -724,6 +755,7 @@ export default function App() {
       fetchCreditSlips(),
       fetchSalesQuotes(),
       fetchReturnSlips(),
+      fetchShipments(),
     ]);
   }, [
     customerCategory,
@@ -741,11 +773,48 @@ export default function App() {
     fetchReturnSlips,
     fetchSalesQuotes,
     fetchSettings,
+    fetchShipments,
     fetchSuppliers,
     fetchWarehouses,
     searchQuery,
     supplierCategory,
     supplierSearch,
+  ]);
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!settings.syncEnabled || settings.autoSyncEnabled === false) return;
+    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = setTimeout(() => {
+      void performCloudSync(undefined, 'auto').then(async (res) => {
+        if (res.ok) {
+          await refreshAllBusinessData();
+        }
+      });
+    }, 4000);
+  }, [refreshAllBusinessData, settings.autoSyncEnabled, settings.syncEnabled]);
+
+  useEffect(() => {
+    if (!settingsLoaded || clientPortalMode) return;
+    if (!settings.syncEnabled || settings.autoSyncEnabled === false) return;
+    if (!settings.syncServerUrl || !settings.syncWorkspaceId || !settings.syncWorkspaceSecret) return;
+
+    const timer = setInterval(() => {
+      void performCloudSync(undefined, 'auto').then(async (res) => {
+        if (res.ok) {
+          await refreshAllBusinessData();
+        }
+      });
+    }, 90_000);
+    return () => clearInterval(timer);
+  }, [
+    clientPortalMode,
+    refreshAllBusinessData,
+    settings.autoSyncEnabled,
+    settings.syncEnabled,
+    settings.syncServerUrl,
+    settings.syncWorkspaceId,
+    settings.syncWorkspaceSecret,
+    settingsLoaded,
   ]);
 
   useEffect(() => {
@@ -1258,6 +1327,72 @@ export default function App() {
     [fetchReturnSlips, fetchProducts, fetchCreditSlips, fetchCustomers, searchQuery, customerSearch, customerCategory]
   );
 
+  const handleCreateShipment = useCallback(
+    async (payload: ShippingSlipPayload): Promise<ShippingSlip> => {
+      const res = await createShipmentApi(payload);
+      await fetchShipments();
+      showToast(`${t.shippingSavedToast} ${res.shipment.shippingNumber}`);
+      scheduleAutoSync();
+      return res.shipment;
+    },
+    [fetchShipments, scheduleAutoSync, showToast, t.shippingSavedToast]
+  );
+
+  const handleUpdateShipment = useCallback(
+    async (id: string, payload: Partial<ShippingSlipPayload>): Promise<ShippingSlip> => {
+      const res = await updateShipmentApi(id, payload);
+      await fetchShipments();
+      showToast(`${t.shippingSavedToast} ${res.shipment.shippingNumber}`);
+      scheduleAutoSync();
+      return res.shipment;
+    },
+    [fetchShipments, scheduleAutoSync, showToast, t.shippingSavedToast]
+  );
+
+  const handleDeleteShipment = useCallback(
+    async (id: string) => {
+      await deleteShipmentApi(id);
+      await fetchShipments();
+      showToast(t.shippingDeletedToast);
+      scheduleAutoSync();
+    },
+    [fetchShipments, scheduleAutoSync, showToast, t.shippingDeletedToast]
+  );
+
+  const handleOpenShippingFromInvoice = useCallback(
+    (inv: PosInvoice) => {
+      const firstItem = inv.items?.[0];
+      const prodId = firstItem?.productId || inv.productId || '';
+      const prod = products.find((p) => p.id === prodId);
+      const linkedCust = inv.customerId ? customers.find((c) => c.id === inv.customerId) : undefined;
+      setShippingInitialDraft({
+        invoiceId: inv.id,
+        blNumber: inv.blNumber || (inv.documentType === 'bl' ? inv.invoiceNumber : ''),
+        productId: prodId,
+        productCode: firstItem?.productCode || inv.productCode || prod?.code || '',
+        productName: firstItem?.productName || inv.productName || prod?.name || '',
+        recipientName: inv.customerName || linkedCust?.name || '',
+        recipientPhone: inv.customerPhone || linkedCust?.phone || '',
+        recipientAddress: inv.customerAddress || linkedCust?.address || linkedCust?.city || '',
+        shipDate: inv.saleDate || new Date().toISOString().slice(0, 10),
+      });
+      setShippingModalOpen(true);
+    },
+    [customers, products]
+  );
+
+  const handleOpenShippingFromProduct = useCallback((prod: Product) => {
+    setDigitalFileData(null);
+    setDigitalFileLockedClient(false);
+    setShippingInitialDraft({
+      productId: prod.id,
+      productCode: prod.code,
+      productName: prod.name,
+      shipDate: new Date().toISOString().slice(0, 10),
+    });
+    setShippingModalOpen(true);
+  }, []);
+
   const handlePrintPosTicket = useCallback(
     async (invoice: PosInvoice) => {
       if (settings.printerMode === 'thermal_bt' && isBluetoothPrinterConnected()) {
@@ -1526,6 +1661,7 @@ export default function App() {
       if (!warned) {
         showToast(`${t.qrScannerSoldSuccess} ${result.invoice.invoiceNumber}`);
       }
+      scheduleAutoSync();
       return result.invoice;
     },
     [
@@ -1538,6 +1674,7 @@ export default function App() {
       customerCategory,
       digitalFileData?.product.id,
       notifyCreditLimitOnSale,
+      scheduleAutoSync,
       showToast,
       t.qrScannerSoldSuccess,
     ]
@@ -1665,7 +1802,8 @@ export default function App() {
       reportsModalOpen ||
       portfolioModalOpen ||
       purchasesModalOpen ||
-      exitSlipsModalOpen
+      exitSlipsModalOpen ||
+      shippingModalOpen
   );
 
   useHardwareBarcodeScanner({
@@ -1673,7 +1811,7 @@ export default function App() {
     config: globalScannerConfig,
     paused: isAnyBlockingModalOpenForScanner,
     onScan: (lookupCode) => {
-      void lookupProductByQrApi(lookupCode, true)
+      void lookupProductByQrApi(lookupCode, true, false)
         .then((file) => {
           playScanTone('ok', globalScannerConfig.soundBeep);
           setDigitalFileLockedClient(false);
@@ -1779,6 +1917,7 @@ export default function App() {
           fetchCreditSlips(),
           fetchSalesQuotes(),
           fetchReturnSlips(),
+          fetchShipments(),
         ]);
 
         showToast(t.backupRestoredToast);
@@ -1802,6 +1941,7 @@ export default function App() {
       fetchReturnSlips,
       fetchSalesQuotes,
       fetchSettings,
+      fetchShipments,
       fetchSuppliers,
       fetchWarehouses,
       searchQuery,
@@ -2141,6 +2281,7 @@ export default function App() {
             totalInvoices={posSummary.totalInvoices}
             portfolioPendingCount={portfolioSummary.pendingCount}
             totalPurchaseOrders={purchaseOrders.length}
+            totalShipments={shipments.length}
             visibleSections={effectivePermissions.visibleSections}
             onOpenInventory={() => setActiveTab('inventory')}
             onOpenAddProduct={() => {
@@ -2156,6 +2297,10 @@ export default function App() {
               setPosModalOpen(true);
             }}
             onOpenPortfolio={() => setPortfolioModalOpen(true)}
+            onOpenShipments={() => {
+              setShippingInitialDraft(null);
+              setShippingModalOpen(true);
+            }}
             onOpenQrScanner={() => {
               setQrScannerLockedCustomer(null);
               setQrScannerInitialMode('view');
@@ -2431,7 +2576,7 @@ export default function App() {
                 onClick={() => setImportExcelOpen(true)}
                 className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#DCE7E0] bg-white px-4 text-sm font-semibold text-[#115E3B] transition-colors hover:bg-[#ECF7F1] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399] dark:hover:bg-[#162E23]"
               >
-                <Upload className="h-4 w-4" />
+                <Download className="h-4 w-4" />
                 <span>{t.importExcelButton}</span>
               </button>
             )}
@@ -2554,73 +2699,65 @@ export default function App() {
             </div>
           </div>
 
-          {/* Warehouse / Category / Color Attribute Filters */}
-          {(localizedWarehouses.length > 0 || availableCategories.length > 0 || availableColors.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#DCE7E0] bg-white p-2.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
-              {localizedWarehouses.length > 0 && (
-                <select
-                  value={selectedWarehouseId}
-                  onChange={(e) => setSelectedWarehouseId(e.target.value)}
-                  aria-label={t.productWarehouseLabel}
-                  className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                >
-                  <option value="all">{t.productAllWarehouses}</option>
-                  {localizedWarehouses.map((wh) => (
-                    <option key={wh.id} value={wh.id}>
-                      {wh.code} — {wh.name}
-                    </option>
-                  ))}
-                </select>
-              )}
+          {/* Warehouse / Category / Color Attribute Filters (#16: always show all 3 filters) */}
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#DCE7E0] bg-white p-2.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+            <select
+              value={selectedWarehouseId}
+              onChange={(e) => setSelectedWarehouseId(e.target.value)}
+              aria-label={t.productWarehouseLabel}
+              className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
+            >
+              <option value="all">{t.productAllWarehouses}</option>
+              {localizedWarehouses.map((wh) => (
+                <option key={wh.id} value={wh.id}>
+                  {wh.code} — {wh.name}
+                </option>
+              ))}
+            </select>
 
-              {availableCategories.length > 0 && (
-                <select
-                  value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  aria-label={t.productCategoryLabel}
-                  className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                >
-                  <option value="all">{t.productAllCategories}</option>
-                  {availableCategories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              )}
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              aria-label={t.productCategoryLabel}
+              className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
+            >
+              <option value="all">{t.productAllCategories}</option>
+              {availableCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
 
-              {availableColors.length > 0 && (
-                <select
-                  value={selectedColor}
-                  onChange={(e) => setSelectedColor(e.target.value)}
-                  aria-label={t.productColorLabel}
-                  className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                >
-                  <option value="all">{t.productAllColors}</option>
-                  {availableColors.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              )}
+            <select
+              value={selectedColor}
+              onChange={(e) => setSelectedColor(e.target.value)}
+              aria-label={t.productColorLabel}
+              className="min-h-[38px] rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-medium text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
+            >
+              <option value="all">{t.productAllColors}</option>
+              {availableColors.map((col) => (
+                <option key={col} value={col}>
+                  {col}
+                </option>
+              ))}
+            </select>
 
-              {hasAttributeFilters && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedWarehouseId('all');
-                    setSelectedCategory('all');
-                    setSelectedColor('all');
-                  }}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[#115E3B] hover:bg-[#ECF7F1] dark:text-[#34D399]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t.purchasesFilterReset}</span>
-                </button>
-              )}
-            </div>
-          )}
+            {hasAttributeFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedWarehouseId('all');
+                  setSelectedCategory('all');
+                  setSelectedColor('all');
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-[#115E3B] hover:bg-[#ECF7F1] dark:text-[#34D399]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{t.purchasesFilterReset}</span>
+              </button>
+            )}
+          </div>
         </section>
 
         {/* Detailed Inventory Stock Purchases Balance / Report */}
@@ -3084,7 +3221,7 @@ export default function App() {
                 title={t.importExcelButton}
                 className="flex min-h-[46px] items-center justify-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 text-xs font-semibold text-[#115E3B] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#102119] dark:text-[#34D399]"
               >
-                <Upload className="h-4 w-4" />
+                <Download className="h-4 w-4" />
               </button>
             )}
 
@@ -3267,6 +3404,13 @@ export default function App() {
         scannerSoundBeep={settings.scannerSoundBeep !== false}
         scannerContinuousScan={settings.scannerContinuousScan !== false}
         scannerSerialBaudRate={settings.scannerSerialBaudRate ?? 9600}
+        syncEnabled={Boolean(settings.syncEnabled)}
+        syncServerUrl={settings.syncServerUrl || ''}
+        syncWorkspaceId={settings.syncWorkspaceId || ''}
+        syncWorkspaceSecret={settings.syncWorkspaceSecret || ''}
+        syncDeviceName={settings.syncDeviceName || ''}
+        lastSyncAt={settings.lastSyncAt || ''}
+        autoSyncEnabled={settings.autoSyncEnabled !== false}
         metaStatus={metaStatus}
         authInfo={authInfo || undefined}
         warehouses={localizedWarehouses}
@@ -3275,6 +3419,7 @@ export default function App() {
           await refreshAllBusinessData();
         }}
         onRefreshMetaStatus={refreshMetaStatus}
+        onSyncCompleted={refreshAllBusinessData}
         onNotify={showToast}
         onOpenGuide={() => setGuideOpen(true)}
         onToggleLanguage={() => handleChangeLang(lang === 'fr' ? 'ar' : 'fr')}
@@ -3570,6 +3715,7 @@ export default function App() {
             productId: prod.id,
           })
         }
+        onCreateShipping={handleOpenShippingFromProduct}
         onOpenClientQrScanner={() => {
           setDigitalFileData(null);
           setQrScannerLockedCustomer(null);
@@ -3633,6 +3779,7 @@ export default function App() {
           })
         }
         onOpenPortfolio={() => setPortfolioModalOpen(true)}
+        onOpenShippingFromInvoice={handleOpenShippingFromInvoice}
         onPortfolioChanged={() => void fetchPortfolio()}
         onNotify={showToast}
         cashVouchers={cashVouchers}
@@ -3701,6 +3848,23 @@ export default function App() {
         onCreateExitSlip={handleCreateExitSlip}
         onDeleteExitSlip={handleDeleteExitSlip}
         onNotify={showToast}
+      />
+
+      <ShippingModal
+        open={shippingModalOpen}
+        shipments={shipments}
+        products={localizedProducts}
+        invoices={posInvoices}
+        shopSettings={settings}
+        initialDraft={shippingInitialDraft}
+        lang={lang}
+        onCreate={handleCreateShipment}
+        onUpdate={handleUpdateShipment}
+        onDelete={handleDeleteShipment}
+        onClose={() => {
+          setShippingModalOpen(false);
+          setShippingInitialDraft(null);
+        }}
       />
 
       {/* Global Confirmation & Credit Alert Toast */}

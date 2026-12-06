@@ -134,20 +134,180 @@ export async function saveOrShareBlob(
   triggerBrowserDownload(blob, filename);
 }
 
+const BACKUP_HANDLE_DB = 'ga_backup_handles';
+const BACKUP_HANDLE_STORE = 'handles';
+const BACKUP_DIR_KEY = 'backup_dir';
+const CAPACITOR_BACKUP_FOLDER_LS_KEY = 'ga_capacitor_backup_folder';
+
+interface FsDirHandleLike {
+  name: string;
+  queryPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+  requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+  getFileHandle: (
+    name: string,
+    options?: { create?: boolean }
+  ) => Promise<{
+    createWritable: () => Promise<{
+      write: (data: Blob) => Promise<void>;
+      close: () => Promise<void>;
+    }>;
+  }>;
+}
+
+function openBackupHandleDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(BACKUP_HANDLE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(BACKUP_HANDLE_STORE)) {
+        db.createObjectStore(BACKUP_HANDLE_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Handle DB open failed'));
+  });
+}
+
+async function loadSavedDirectoryHandle(): Promise<FsDirHandleLike | null> {
+  try {
+    const db = await openBackupHandleDb();
+    return await new Promise<FsDirHandleLike | null>((resolve) => {
+      const tx = db.transaction(BACKUP_HANDLE_STORE, 'readonly');
+      const req = tx.objectStore(BACKUP_HANDLE_STORE).get(BACKUP_DIR_KEY);
+      req.onsuccess = () => resolve((req.result as FsDirHandleLike | undefined) || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function saveDirectoryHandle(handle: FsDirHandleLike): Promise<void> {
+  const db = await openBackupHandleDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(BACKUP_HANDLE_STORE, 'readwrite');
+    const req = tx.objectStore(BACKUP_HANDLE_STORE).put(handle, BACKUP_DIR_KEY);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error || new Error('Handle save failed'));
+  });
+}
+
+export async function clearSavedBackupDirectory(): Promise<void> {
+  try {
+    localStorage.removeItem(CAPACITOR_BACKUP_FOLDER_LS_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    const db = await openBackupHandleDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(BACKUP_HANDLE_STORE, 'readwrite');
+      tx.objectStore(BACKUP_HANDLE_STORE).delete(BACKUP_DIR_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function supportsDirectoryPicker(): boolean {
+  if (Capacitor.isNativePlatform()) return true;
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
+  );
+}
+
+export function getCapacitorBackupFolder(): string {
+  try {
+    const raw = (localStorage.getItem(CAPACITOR_BACKUP_FOLDER_LS_KEY) || '').trim();
+    const cleaned = raw.replace(/^[./\\]+|[./\\]+$/g, '').replace(/\.\./g, '');
+    return cleaned || 'GestionAntiquites';
+  } catch {
+    return 'GestionAntiquites';
+  }
+}
+
+export function setCapacitorBackupFolder(folder: string): string {
+  const cleaned =
+    (folder || '').trim().replace(/^[./\\]+|[./\\]+$/g, '').replace(/\.\./g, '') ||
+    'GestionAntiquites';
+  try {
+    localStorage.setItem(CAPACITOR_BACKUP_FOLDER_LS_KEY, cleaned);
+  } catch {
+    // ignore
+  }
+  return cleaned;
+}
+
+export async function getSavedBackupDirectoryInfo(): Promise<{ name: string; nativePath?: string } | null> {
+  if (Capacitor.isNativePlatform()) {
+    const folder = getCapacitorBackupFolder();
+    return { name: `Documents/${folder}`, nativePath: folder };
+  }
+  const handle = await loadSavedDirectoryHandle();
+  if (!handle) return null;
+  return { name: handle.name };
+}
+
+export async function pickBackupDirectory(): Promise<{ name: string } | null> {
+  if (Capacitor.isNativePlatform()) {
+    return { name: `Documents/${getCapacitorBackupFolder()}` };
+  }
+  const win = window as unknown as {
+    showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite'; id?: string }) => Promise<FsDirHandleLike>;
+  };
+  if (typeof win.showDirectoryPicker !== 'function') {
+    throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+  }
+  const handle = await win.showDirectoryPicker({ mode: 'readwrite', id: 'gestion_antiquites_backups' });
+  await saveDirectoryHandle(handle);
+  return { name: handle.name };
+}
+
+async function tryWriteToSavedDirectory(blob: Blob, filename: string): Promise<string | null> {
+  const handle = await loadSavedDirectoryHandle();
+  if (!handle) return null;
+  try {
+    if (typeof handle.queryPermission === 'function') {
+      const current = await handle.queryPermission({ mode: 'readwrite' });
+      if (current !== 'granted' && typeof handle.requestPermission === 'function') {
+        const requested = await handle.requestPermission({ mode: 'readwrite' });
+        if (requested !== 'granted') return null;
+      }
+    }
+    const fileHandle = await handle.getFileHandle(filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return handle.name;
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadZipToDownloads(
   blob: Blob,
   filename: string,
   options?: { shareTitle?: string; silentAuto?: boolean }
-): Promise<'downloaded' | 'shared'> {
+): Promise<'downloaded' | 'shared' | 'saved_to_folder'> {
   if (Capacitor.isNativePlatform()) {
     const base64Data = await blobToBase64(blob);
+    const folder = getCapacitorBackupFolder();
+    let savedToDocs = false;
     try {
       await Filesystem.writeFile({
-        path: `GestionAntiquites/${filename}`,
+        path: `${folder}/${filename}`,
         data: base64Data,
         directory: Directory.Documents,
         recursive: true,
       });
+      savedToDocs = true;
     } catch {
       // Fallback to Cache + Share when Documents permission is restricted
     }
@@ -165,7 +325,12 @@ export async function downloadZipToDownloads(
       });
       return 'shared';
     }
-    return 'downloaded';
+    return savedToDocs ? 'saved_to_folder' : 'downloaded';
+  }
+
+  const writtenFolder = await tryWriteToSavedDirectory(blob, filename);
+  if (writtenFolder) {
+    return 'saved_to_folder';
   }
 
   if (!options?.silentAuto && isIosDevice() && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

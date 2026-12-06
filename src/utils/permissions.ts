@@ -6,6 +6,7 @@ export const ALL_APP_SECTIONS: AppSectionKey[] = [
   'caisse',
   'invoices',
   'portfolio',
+  'shipments',
   'qrScanner',
   'customers',
   'suppliers',
@@ -25,6 +26,7 @@ export function createFullPermissions(): UserPermissions {
       caisse: true,
       invoices: true,
       portfolio: true,
+      shipments: true,
       qrScanner: true,
       customers: true,
       suppliers: true,
@@ -43,6 +45,7 @@ export function createFullPermissions(): UserPermissions {
     canManageCashVouchers: true,
     canManagePurchases: true,
     canManageExitSlips: true,
+    canManageShipments: true,
     canManageProducts: true,
     canDeleteRecords: true,
     canViewPurchasePrices: true,
@@ -64,6 +67,7 @@ export function createPresetPermissions(
         caisse: true,
         invoices: true,
         portfolio: true,
+        shipments: true,
         qrScanner: true,
         customers: true,
         suppliers: false,
@@ -82,6 +86,7 @@ export function createPresetPermissions(
       canManageCashVouchers: false,
       canManagePurchases: false,
       canManageExitSlips: false,
+      canManageShipments: true,
       canManageProducts: false,
       canDeleteRecords: false,
       canViewPurchasePrices: false,
@@ -96,6 +101,7 @@ export function createPresetPermissions(
         caisse: true,
         invoices: true,
         portfolio: true,
+        shipments: true,
         qrScanner: true,
         customers: true,
         suppliers: false,
@@ -114,6 +120,7 @@ export function createPresetPermissions(
       canManageCashVouchers: true,
       canManagePurchases: false,
       canManageExitSlips: false,
+      canManageShipments: true,
       canManageProducts: false,
       canDeleteRecords: false,
       canViewPurchasePrices: false,
@@ -128,6 +135,7 @@ export function createPresetPermissions(
       caisse: false,
       invoices: false,
       portfolio: false,
+      shipments: true,
       qrScanner: true,
       customers: false,
       suppliers: true,
@@ -146,6 +154,7 @@ export function createPresetPermissions(
     canManageCashVouchers: false,
     canManagePurchases: true,
     canManageExitSlips: true,
+    canManageShipments: true,
     canManageProducts: true,
     canDeleteRecords: false,
     canViewPurchasePrices: true,
@@ -181,6 +190,8 @@ export function normalizeUserPermissions(raw: unknown, isAdmin = false): UserPer
     typeof obj.canManagePurchases === 'boolean' ? obj.canManagePurchases : true;
   base.canManageExitSlips =
     typeof obj.canManageExitSlips === 'boolean' ? obj.canManageExitSlips : true;
+  base.canManageShipments =
+    typeof obj.canManageShipments === 'boolean' ? obj.canManageShipments : true;
   base.canManageProducts =
     typeof obj.canManageProducts === 'boolean' ? obj.canManageProducts : true;
   base.canDeleteRecords = typeof obj.canDeleteRecords === 'boolean' ? obj.canDeleteRecords : false;

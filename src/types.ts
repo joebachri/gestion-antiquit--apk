@@ -108,6 +108,13 @@ export interface ShopSettings {
   scannerSerialBaudRate?: number;
   adminConfigured?: boolean;
   adminRecoveryQuestion?: string;
+  syncEnabled?: boolean;
+  syncServerUrl?: string;
+  syncWorkspaceId?: string;
+  syncWorkspaceSecret?: string;
+  syncDeviceName?: string;
+  lastSyncAt?: string;
+  autoSyncEnabled?: boolean;
 }
 
 export interface ProductPayload {
@@ -239,6 +246,8 @@ export interface PosInvoice {
   purchasePrice: number;
   paymentMethod: PurchasePaymentMethod;
   paymentBreakdown?: PosPaymentSplit[];
+  paymentDetails?: TransferPaymentDetails;
+  paymentDetailsList?: TransferPaymentDetails[];
   saleDate: string;
   notes: string;
   printCount?: number;
@@ -269,6 +278,8 @@ export interface PosSalePayload {
   paymentMethod?: PurchasePaymentMethod;
   paymentBreakdown?: PosPaymentSplit[];
   paymentInstruments?: PosSaleInstrumentInput[];
+  paymentDetails?: TransferPaymentDetails;
+  paymentDetailsList?: TransferPaymentDetails[];
   documentType?: PosDocumentType;
   blNumber?: string;
   saleDate?: string;
@@ -331,15 +342,39 @@ export interface InstagramPublishPayload {
 
 export type CustomerCategory = 'seller' | 'hobbyist' | 'regular' | 'other';
 
+export type MoneyTransferProvider =
+  | 'wafacash'
+  | 'cashplus'
+  | 'chaabicash'
+  | 'baridcash'
+  | 'damancash';
+
 export type PurchasePaymentMethod =
   | 'cash'
   | 'transfer'
   | 'check'
   | 'bill_of_exchange'
   | 'card'
+  | 'wafacash'
+  | 'cashplus'
+  | 'chaabicash'
+  | 'baridcash'
+  | 'damancash'
   | 'credit'
   | 'mixed'
   | 'other';
+
+export interface TransferPaymentDetails {
+  method: MoneyTransferProvider | 'transfer';
+  fullName: string;
+  address: string;
+  phone: string;
+  depositNumber: string;
+  bankName?: string;
+  transferDate?: string;
+  amount?: number;
+  notes?: string;
+}
 
 export type PaymentInstrumentType = 'check' | 'bill_of_exchange' | 'card';
 
@@ -1057,6 +1092,64 @@ export interface ReturnSlipPayload {
   notes?: string;
 }
 
+export type ShippingMethod =
+  | 'ctm'
+  | 'cashplus'
+  | 'chaabicash'
+  | 'wafacash'
+  | 'amana'
+  | 'public_transport'
+  | 'transport_company';
+
+export type ShippingStatus = 'pending' | 'shipped' | 'delivered' | 'cancelled';
+
+export interface ShippingSlip {
+  id: string;
+  shippingNumber: string;
+  shippingMethod: ShippingMethod;
+  carrierDetails: string;
+  recipientName: string;
+  recipientAddress: string;
+  recipientPhone: string;
+  trackingNumber: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  invoiceId: string;
+  blNumber: string;
+  includeQrCode: boolean;
+  qrTargetUrl?: string;
+  shipDate: string;
+  status: ShippingStatus;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  createdByUserId?: string;
+  createdByUserName?: string;
+  branchId?: string;
+  branchName?: string;
+}
+
+export interface ShippingSlipPayload {
+  shippingNumber?: string;
+  shippingMethod: ShippingMethod;
+  carrierDetails?: string;
+  recipientName: string;
+  recipientAddress: string;
+  recipientPhone: string;
+  trackingNumber: string;
+  productId?: string;
+  productCode?: string;
+  productName?: string;
+  invoiceId?: string;
+  blNumber?: string;
+  includeQrCode?: boolean;
+  qrTargetUrl?: string;
+  shipDate: string;
+  status?: ShippingStatus;
+  notes?: string;
+}
+
 export interface AppFullBackupManifest {
   format: 'gestion-antiquites-full-backup';
   version: number;
@@ -1081,6 +1174,7 @@ export interface AppFullBackupManifest {
     creditSlips?: number;
     salesQuotes?: number;
     returnSlips?: number;
+    shippingSlips?: number;
     branches?: number;
     users?: number;
   };
@@ -1106,6 +1200,7 @@ export type AppSectionKey =
   | 'caisse'
   | 'invoices'
   | 'portfolio'
+  | 'shipments'
   | 'qrScanner'
   | 'customers'
   | 'suppliers'
@@ -1126,6 +1221,7 @@ export interface UserPermissions {
   canManageCashVouchers: boolean;
   canManagePurchases: boolean;
   canManageExitSlips: boolean;
+  canManageShipments: boolean;
   canManageProducts: boolean;
   canDeleteRecords: boolean;
   canViewPurchasePrices: boolean;
@@ -1228,6 +1324,7 @@ export interface AppFullBackupPayload {
   creditSlips?: CreditSlip[];
   salesQuotes?: SalesQuote[];
   returnSlips?: ReturnSlip[];
+  shippingSlips?: ShippingSlip[];
   branches?: Branch[];
   users?: AppUserBackupRecord[];
   settings: ShopSettings;
@@ -1292,3 +1389,47 @@ export interface SecurityOverview {
   activeSessions: SecurityActiveSession[];
   recentEvents: SecurityEvent[];
 }
+
+export type LicensePlan = 'trial' | 'monthly' | 'yearly' | 'lifetime';
+
+export type LicenseStatusMode = 'trial_active' | 'licensed_active' | 'expired_read_only';
+
+export interface SignedLicensePayload {
+  v: 1;
+  deviceId: string;
+  plan: 'monthly' | 'yearly' | 'lifetime';
+  issuedAt: string;
+  expiresAt: string | null;
+  licenseId: string;
+  licenseeName: string;
+}
+
+export interface VendorKeyBundle {
+  v: 1;
+  publicKeyB64: string;
+  encryptedPrivateKey: string;
+  salt: string;
+  iv: string;
+  createdAt: string;
+}
+
+export interface LicenseStatusInfo {
+  deviceId: string;
+  trialStartedAt: string;
+  trialDays: number;
+  trialExpiresAt: string;
+  lastSeenAt: string;
+  clockTampered: boolean;
+  mode: LicenseStatusMode;
+  plan: LicensePlan;
+  isReadOnly: boolean;
+  daysRemaining: number;
+  licenseExpiresAt: string | null;
+  licenseeName: string;
+  licenseId: string;
+  publicKeyConfigured: boolean;
+  publicKeySource: 'env' | 'settings' | 'none';
+  publicKeyB64: string;
+  activatedAt: string;
+}
+

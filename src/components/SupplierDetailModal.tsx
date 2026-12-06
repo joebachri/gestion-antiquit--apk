@@ -60,7 +60,18 @@ interface SupplierDetailModalProps {
   onDeleteGalleryImage: (supplierId: string, imageId: string) => Promise<void>;
 }
 
-const PAYMENT_METHODS: PurchasePaymentMethod[] = ['cash', 'transfer', 'check', 'card', 'other'];
+const PAYMENT_METHODS: PurchasePaymentMethod[] = [
+  'cash',
+  'transfer',
+  'check',
+  'card',
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
+  'other',
+];
 
 export function SupplierDetailModal({
   supplier,

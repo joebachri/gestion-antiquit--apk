@@ -16,6 +16,7 @@ import {
   QrCode,
   Receipt,
   RotateCcw,
+  Send,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -62,6 +63,7 @@ interface ProductDigitalFileModalProps {
   onCancelInvoice: (invoiceId: string) => Promise<void>;
   onPrintInvoice?: (invoice: PosInvoice, isCopy: boolean) => Promise<void>;
   onPrintProductReport?: (product: Product) => void;
+  onCreateShipping?: (product: Product) => void;
   onOpenClientQrScanner?: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -82,6 +84,7 @@ export function ProductDigitalFileModal({
   onCancelInvoice,
   onPrintInvoice,
   onPrintProductReport,
+  onCreateShipping,
   onOpenClientQrScanner,
   onNotify,
 }: ProductDigitalFileModalProps) {
@@ -208,6 +211,13 @@ export function ProductDigitalFileModal({
     if (method === 'check') return t.paymentCheck;
     if (method === 'bill_of_exchange') return t.paymentBillOfExchange;
     if (method === 'card') return t.paymentCard;
+    if (method === 'wafacash') return t.paymentWafacash;
+    if (method === 'cashplus') return t.paymentCashplus;
+    if (method === 'chaabicash') return t.paymentChaabicash;
+    if (method === 'baridcash') return t.paymentBaridcash;
+    if (method === 'damancash') return t.paymentDamancash;
+    if (method === 'credit') return t.paymentCredit;
+    if (method === 'mixed') return t.posPaymentMixed;
     if (method === 'other') return t.paymentOther;
     return t.paymentCash;
   };
@@ -649,6 +659,17 @@ export function ProductDigitalFileModal({
                       <Copy className="h-3.5 w-3.5" />
                       <span>{t.qrCopyLink}</span>
                     </button>
+
+                    {onCreateShipping && (
+                      <button
+                        type="button"
+                        onClick={() => onCreateShipping(rawProduct)}
+                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#0E7490]/30 bg-[#ECFEFF] px-3 text-xs font-semibold text-[#155E75] hover:bg-[#CFFAFE] dark:border-[#22D3EE]/30 dark:bg-[#0A252E] dark:text-[#67E8F9]"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>{t.shippingNavLabel}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -820,6 +841,11 @@ export function ProductDigitalFileModal({
                             <option value="card">{t.paymentCard}</option>
                             <option value="check">{t.paymentCheck}</option>
                             <option value="bill_of_exchange">{t.paymentBillOfExchange}</option>
+                            <option value="wafacash">{t.paymentWafacash}</option>
+                            <option value="cashplus">{t.paymentCashplus}</option>
+                            <option value="chaabicash">{t.paymentChaabicash}</option>
+                            <option value="baridcash">{t.paymentBaridcash}</option>
+                            <option value="damancash">{t.paymentDamancash}</option>
                             <option value="other">{t.paymentOther}</option>
                           </select>
                         </div>
