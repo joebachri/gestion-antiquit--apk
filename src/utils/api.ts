@@ -169,7 +169,21 @@ import {
 import { getExchangeRates, setExchangeRates } from './currency';
 import { buildDigitalFileFromQrSnapshot } from './qr';
 
-const isNative = () => Capacitor.isNativePlatform();
+const isStaticHostedEnv = () => {
+  if (typeof window !== 'undefined') {
+    if (/\.github\.io$/i.test(window.location.hostname) || window.location.protocol === 'file:') {
+      return true;
+    }
+  }
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+    return metaEnv?.VITE_STATIC_MODE === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const isNative = () => Capacitor.isNativePlatform() || isStaticHostedEnv();
 
 // Session token held strictly in JS memory (never in localStorage or sessionStorage)
 let inMemoryAuthToken = '';

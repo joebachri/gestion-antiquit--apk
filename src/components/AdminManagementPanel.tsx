@@ -84,6 +84,7 @@ const SECTION_LABEL_KEYS: Record<AppSectionKey, keyof (typeof translations)['fr'
   warehouses: 'permSecWarehouses',
   reports: 'permSecReports',
   calculator: 'permSecCalculator',
+  downloads: 'permSecDownloads',
   settings: 'permSecSettings',
 };
 

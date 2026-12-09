@@ -70,7 +70,8 @@ function normalizePublicOrigin(rawUrl?: string): string {
     const publicHost = parsed.host.startsWith('ais-dev-')
       ? parsed.host.replace(/^ais-dev-/, 'ais-pre-')
       : parsed.host;
-    return `${parsed.protocol}//${publicHost}`;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol}//${publicHost}${cleanPath}`;
   } catch {
     return '';
   }
@@ -81,7 +82,10 @@ export function getPublicQrOrigin(customPublicUrl?: string): string {
   if (explicit) return explicit;
 
   if (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
-    const currentPublic = normalizePublicOrigin(window.location.origin);
+    const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+    const baseUrl = typeof metaEnv?.BASE_URL === 'string' ? metaEnv.BASE_URL : '/';
+    const basePath = baseUrl !== '/' ? baseUrl.replace(/\/+$/, '') : '';
+    const currentPublic = normalizePublicOrigin(`${window.location.origin}${basePath}`);
     if (currentPublic) return currentPublic;
   }
 

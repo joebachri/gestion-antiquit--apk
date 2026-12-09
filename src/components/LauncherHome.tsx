@@ -10,6 +10,7 @@ import {
   Send,
   Settings,
   ShoppingCart,
+  Smartphone,
   Truck,
   Users,
   Wallet,
@@ -41,6 +42,7 @@ interface LauncherHomeProps {
   onOpenAdjustments: () => void;
   onOpenReports: () => void;
   onOpenCalculator: () => void;
+  onOpenDownloads?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -78,6 +80,7 @@ export function LauncherHome({
   onOpenAdjustments,
   onOpenReports,
   onOpenCalculator,
+  onOpenDownloads,
   onOpenSettings,
 }: LauncherHomeProps) {
   const t = translations[lang];
@@ -222,6 +225,20 @@ export function LauncherHome({
         'border-[#475569]/20 bg-[#F1F5F9] text-[#334155] dark:border-[#94A3B8]/25 dark:bg-[#18222B] dark:text-[#E2E8F0]',
       onClick: onOpenCalculator,
     },
+    ...(onOpenDownloads
+      ? [
+          {
+            id: 'downloads',
+            sectionKey: 'downloads' as AppSectionKey,
+            label: t.downloadsLauncherLabel,
+            subtitle: t.downloadsLauncherSubtitle,
+            icon: Smartphone,
+            toneClass:
+              'border-[#0F766E]/25 bg-[#F0FDFA] text-[#0F766E] dark:border-[#2DD4BF]/30 dark:bg-[#0D2927] dark:text-[#5EEAD4]',
+            onClick: onOpenDownloads,
+          },
+        ]
+      : []),
     {
       id: 'settings',
       sectionKey: 'settings',

@@ -9,7 +9,11 @@ export default defineConfig(() => {
     ? rawAppUrl.replace(/^(https?:\/\/)ais-dev-/i, '$1ais-pre-')
     : '';
 
+  const rawBasePath = (process.env.VITE_BASE_PATH || '/').trim();
+  const base = rawBasePath.endsWith('/') ? rawBasePath : `${rawBasePath}/`;
+
   return {
+    base,
     plugins: [react(), tailwindcss()],
     define: {
       __DEFAULT_PUBLIC_APP_URL__: JSON.stringify(defaultPublicAppUrl),

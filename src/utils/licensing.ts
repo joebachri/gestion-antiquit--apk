@@ -9,6 +9,18 @@ export const DEFAULT_TRIAL_DAYS = 7;
 export const LICENSE_TOKEN_PREFIX = 'GALIC1.';
 export const VENDOR_BUNDLE_PREFIX = 'GAVPK1.';
 
+let localLicenseExpiredListener: ((status: LicenseStatusInfo) => void) | null = null;
+
+export function setLocalLicenseExpiredListener(
+  listener: ((status: LicenseStatusInfo) => void) | null
+): void {
+  localLicenseExpiredListener = listener;
+}
+
+export function notifyLocalLicenseExpired(status: LicenseStatusInfo): void {
+  localLicenseExpiredListener?.(status);
+}
+
 function getSubtle(): SubtleCrypto {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {

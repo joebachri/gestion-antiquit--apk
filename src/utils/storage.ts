@@ -101,6 +101,7 @@ import {
   generateLicenseDeviceId,
   getBakedPublicKey,
   normalizePublicKeyInput,
+  notifyLocalLicenseExpired,
   verifyLicenseToken,
 } from './licensing';
 import { createFullPermissions, normalizeUserPermissions } from './permissions';
@@ -415,6 +416,7 @@ async function computeLocalLicenseStatusFromDb(db: IDBDatabase): Promise<License
 async function assertLocalLicenseWritable(db: IDBDatabase): Promise<void> {
   const status = await computeLocalLicenseStatusFromDb(db);
   if (status.isReadOnly) {
+    notifyLocalLicenseExpired(status);
     throw new Error('LICENSE_EXPIRED_READ_ONLY');
   }
 }
@@ -802,7 +804,7 @@ async function ensureSeeded(db: IDBDatabase): Promise<void> {
 export async function localListProducts(
   query: string
 ): Promise<{ products: Product[]; summary: InventorySummary }> {
-  const db = await openWritableDb();
+  const db = await openDb();
   await ensureSeeded(db);
   const all = (await getAllFromStore<Product>(db, STORE_PRODUCTS)).map(normalizeProductRecord);
   all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

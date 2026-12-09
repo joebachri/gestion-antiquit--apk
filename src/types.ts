@@ -1209,6 +1209,7 @@ export type AppSectionKey =
   | 'warehouses'
   | 'reports'
   | 'calculator'
+  | 'downloads'
   | 'settings';
 
 export interface UserPermissions {

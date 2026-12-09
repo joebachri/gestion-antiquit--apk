@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   LayoutGrid,
+  Lock,
   Package,
   Play,
   Plus,
@@ -21,6 +22,7 @@ import {
   RotateCcw,
   Search,
   Share2,
+  ShieldCheck,
   Trash2,
   Truck,
   UserPlus,
@@ -51,6 +53,7 @@ import type {
   InventoryAdjustmentPayload,
   InventorySummary,
   Language,
+  LicenseStatusInfo,
   MetaAuthStatus,
   PaymentInstrument,
   PaymentInstrumentPayload,
@@ -133,6 +136,7 @@ import {
   fetchEntrySlipsApi,
   fetchExchangeRatesApi,
   fetchExitSlipsApi,
+  fetchLicenseStatusApi,
   fetchMetaAuthStatusApi,
   fetchPaymentInstrumentsApi,
   fetchPosSalesApi,
@@ -159,6 +163,7 @@ import {
   saveSupplierGalleryImagesApi,
   saveSupplierPurchaseApi,
   saveWarehouseApi,
+  setLicenseExpiredListener,
   setNextBlSequenceApi,
   setUnauthorizedListener,
   updatePaymentInstrumentApi,
@@ -202,6 +207,10 @@ import { ImportProductsExcelModal } from './components/ImportProductsExcelModal'
 import { PurchasesModal } from './components/PurchasesModal';
 import { ExitSlipModal } from './components/ExitSlipModal';
 import { ShippingModal } from './components/ShippingModal';
+import { LicenseActivationModal } from './components/LicenseActivationModal';
+import { VendorLicenseStudioModal } from './components/VendorLicenseStudioModal';
+import { AppDownloadsModal } from './components/AppDownloadsModal';
+import { setLocalLicenseExpiredListener } from './utils/licensing';
 import { performCloudSync } from './utils/sync';
 import {
   normalizeScannerConfig,
@@ -330,6 +339,11 @@ export default function App() {
   const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [authInfo, setAuthInfo] = useState<AuthSessionInfo | null>(null);
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusInfo | null>(null);
+  const [licenseModalOpen, setLicenseModalOpen] = useState(false);
+  const [vendorStudioOpen, setVendorStudioOpen] = useState(false);
+  const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
+  const [logoInitialTab, setLogoInitialTab] = useState<'general' | 'branches' | 'users' | 'security' | 'sync'>('general');
   const [guideOpen, setGuideOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState<boolean>(false);
@@ -615,15 +629,55 @@ export default function App() {
     }
   }, []);
 
+  const refreshLicenseStatus = useCallback(async () => {
+    try {
+      const status = await fetchLicenseStatusApi();
+      setLicenseStatus(status);
+    } catch {
+      // keep existing license state
+    }
+  }, []);
+
+  const handleLicenseReadOnlyBlock = useCallback(
+    (lic?: LicenseStatusInfo) => {
+      if (lic) {
+        setLicenseStatus(lic);
+      } else {
+        void refreshLicenseStatus();
+      }
+      showToast(translations[lang].licenseReadOnlyToast, 'warning');
+      setLicenseModalOpen(true);
+    },
+    [lang, refreshLicenseStatus, showToast]
+  );
+
+  const guardWritable = useCallback(() => {
+    if (licenseStatus?.isReadOnly) {
+      showToast(t.licenseReadOnlyToast, 'warning');
+      setLicenseModalOpen(true);
+      return false;
+    }
+    return true;
+  }, [licenseStatus?.isReadOnly, showToast, t.licenseReadOnlyToast]);
+
   useEffect(() => {
     void refreshAuthStatus();
+    void refreshLicenseStatus();
     setUnauthorizedListener(() => {
       void refreshAuthStatus();
     });
+    setLicenseExpiredListener((lic) => {
+      handleLicenseReadOnlyBlock(lic);
+    });
+    setLocalLicenseExpiredListener((lic) => {
+      handleLicenseReadOnlyBlock(lic);
+    });
     return () => {
       setUnauthorizedListener(null);
+      setLicenseExpiredListener(null);
+      setLocalLicenseExpiredListener(null);
     };
-  }, [refreshAuthStatus]);
+  }, [handleLicenseReadOnlyBlock, refreshAuthStatus, refreshLicenseStatus]);
 
   useEffect(() => {
     void fetchSettings();
@@ -1803,7 +1857,10 @@ export default function App() {
       portfolioModalOpen ||
       purchasesModalOpen ||
       exitSlipsModalOpen ||
-      shippingModalOpen
+      shippingModalOpen ||
+      licenseModalOpen ||
+      vendorStudioOpen ||
+      downloadsModalOpen
   );
 
   useHardwareBarcodeScanner({
@@ -2262,9 +2319,51 @@ export default function App() {
         storeName={settings.storeName}
         authInfo={authInfo}
         onGoHome={() => setActiveTab('home')}
-        onOpenLogoSettings={() => setLogoModalOpen(true)}
+        onOpenLogoSettings={() => {
+          setLogoInitialTab('general');
+          setLogoModalOpen(true);
+        }}
         onOpenUserSwitcher={() => setUserSwitcherOpen(true)}
       />
+
+      {licenseStatus && (licenseStatus.isReadOnly || licenseStatus.mode === 'trial_active') && (
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="mx-auto max-w-7xl px-4 pt-3 sm:px-6"
+        >
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-4 py-2.5 text-xs ${
+              licenseStatus.isReadOnly
+                ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-800/60 dark:bg-red-950/35 dark:text-red-200'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/25 dark:text-amber-200'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2 font-semibold">
+              {licenseStatus.isReadOnly ? (
+                <Lock className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+              ) : (
+                <ShieldCheck className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+              )}
+              <span>
+                {licenseStatus.isReadOnly
+                  ? t.licenseExpiredBanner
+                  : t.licenseTrialBanner.replace('{days}', String(licenseStatus.daysRemaining))}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLicenseModalOpen(true)}
+              className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-bold transition-colors ${
+                licenseStatus.isReadOnly
+                  ? 'bg-red-600 text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600'
+                  : 'bg-[#115E3B] text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]'
+              }`}
+            >
+              {t.licenseActivateBtn}
+            </button>
+          </div>
+        </div>
+      )}
 
       <main
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
@@ -2285,6 +2384,7 @@ export default function App() {
             visibleSections={effectivePermissions.visibleSections}
             onOpenInventory={() => setActiveTab('inventory')}
             onOpenAddProduct={() => {
+              if (!guardWritable()) return;
               setEditingProduct(null);
               setFormOpen(true);
             }}
@@ -2313,7 +2413,11 @@ export default function App() {
             onOpenAdjustments={() => setAdjustmentsModalOpen(true)}
             onOpenReports={() => openReportsHub({ reportType: 'inventory' })}
             onOpenCalculator={() => setCalculatorOpen(true)}
-            onOpenSettings={() => setLogoModalOpen(true)}
+            onOpenDownloads={() => setDownloadsModalOpen(true)}
+            onOpenSettings={() => {
+              setLogoInitialTab('general');
+              setLogoModalOpen(true);
+            }}
           />
         ) : (
           <>
@@ -2440,10 +2544,12 @@ export default function App() {
             onExportAllExcel={() => void handleExportCustomersExcel()}
             onExportSingleExcel={(cust) => void handleExportCustomersExcel(cust)}
             onAddCustomer={() => {
+              if (!guardWritable()) return;
               setEditingCustomer(null);
               setCustomerFormOpen(true);
             }}
             onEditCustomer={(cust) => {
+              if (!guardWritable()) return;
               setEditingCustomer(cust);
               setCustomerFormOpen(true);
             }}
@@ -2482,10 +2588,12 @@ export default function App() {
             onExportAllExcel={() => void handleExportSuppliersExcel()}
             onExportSingleExcel={(sup) => void handleExportSuppliersExcel(sup)}
             onAddSupplier={() => {
+              if (!guardWritable()) return;
               setEditingSupplier(null);
               setSupplierFormOpen(true);
             }}
             onEditSupplier={(sup) => {
+              if (!guardWritable()) return;
               setEditingSupplier(sup);
               setSupplierFormOpen(true);
             }}
@@ -2573,7 +2681,10 @@ export default function App() {
             {effectivePermissions.canManageProducts && (
               <button
                 type="button"
-                onClick={() => setImportExcelOpen(true)}
+                onClick={() => {
+                  if (!guardWritable()) return;
+                  setImportExcelOpen(true);
+                }}
                 className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#DCE7E0] bg-white px-4 text-sm font-semibold text-[#115E3B] transition-colors hover:bg-[#ECF7F1] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399] dark:hover:bg-[#162E23]"
               >
                 <Download className="h-4 w-4" />
@@ -2595,6 +2706,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (!guardWritable()) return;
                   setEditingProduct(null);
                   setFormOpen(true);
                 }}
@@ -2889,6 +3001,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!guardWritable()) return;
                     setEditingProduct(null);
                     setFormOpen(true);
                   }}
@@ -3110,6 +3223,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => {
+                              if (!guardWritable()) return;
                               const raw = products.find((p) => p.id === product.id) || product;
                               setEditingProduct(raw);
                               setFormOpen(true);
@@ -3178,6 +3292,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                if (!guardWritable()) return;
                 setEditingCustomer(null);
                 setCustomerFormOpen(true);
               }}
@@ -3202,6 +3317,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                if (!guardWritable()) return;
                 setEditingSupplier(null);
                 setSupplierFormOpen(true);
               }}
@@ -3216,7 +3332,10 @@ export default function App() {
             {effectivePermissions.canManageProducts && (
               <button
                 type="button"
-                onClick={() => setImportExcelOpen(true)}
+                onClick={() => {
+                  if (!guardWritable()) return;
+                  setImportExcelOpen(true);
+                }}
                 aria-label={t.importExcelButton}
                 title={t.importExcelButton}
                 className="flex min-h-[46px] items-center justify-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 text-xs font-semibold text-[#115E3B] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#102119] dark:text-[#34D399]"
@@ -3254,6 +3373,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  if (!guardWritable()) return;
                   setEditingProduct(null);
                   setFormOpen(true);
                 }}
@@ -3414,6 +3534,7 @@ export default function App() {
         metaStatus={metaStatus}
         authInfo={authInfo || undefined}
         warehouses={localizedWarehouses}
+        licenseStatus={licenseStatus}
         onRefreshAuth={async () => {
           await refreshAuthStatus();
           await refreshAllBusinessData();
@@ -3422,13 +3543,20 @@ export default function App() {
         onSyncCompleted={refreshAllBusinessData}
         onNotify={showToast}
         onOpenGuide={() => setGuideOpen(true)}
+        onOpenLicenseModal={() => setLicenseModalOpen(true)}
+        onOpenVendorStudio={() => setVendorStudioOpen(true)}
+        onOpenDownloadsModal={() => setDownloadsModalOpen(true)}
+        initialTab={logoInitialTab}
         onToggleLanguage={() => handleChangeLang(lang === 'fr' ? 'ar' : 'fr')}
         onToggleTheme={() => setIsDark((d) => !d)}
         exportingBackupZip={exportingBackupZip}
         restoringBackupZip={restoringBackupZip}
         onDownloadBackupZip={() => handleDownloadBackupZip(false)}
         onRestoreBackupZip={handleRestoreBackupZip}
-        onClose={() => setLogoModalOpen(false)}
+        onClose={() => {
+          setLogoModalOpen(false);
+          setLogoInitialTab('general');
+        }}
         onSave={handleSaveSettings}
       />
 
@@ -3865,6 +3993,40 @@ export default function App() {
           setShippingModalOpen(false);
           setShippingInitialDraft(null);
         }}
+      />
+
+      <LicenseActivationModal
+        isOpen={licenseModalOpen}
+        lang={lang}
+        licenseStatus={licenseStatus}
+        onClose={() => setLicenseModalOpen(false)}
+        onActivated={(next) => {
+          setLicenseStatus(next);
+          void refreshLicenseStatus();
+        }}
+        onOpenVendorStudio={() => setVendorStudioOpen(true)}
+        onNotify={(msg) => showToast(msg)}
+      />
+
+      <VendorLicenseStudioModal
+        isOpen={vendorStudioOpen}
+        lang={lang}
+        licenseStatus={licenseStatus}
+        onClose={() => setVendorStudioOpen(false)}
+        onLicenseUpdated={(next) => setLicenseStatus(next)}
+        onRefreshLicenseStatus={refreshLicenseStatus}
+        onNotify={(msg) => showToast(msg)}
+      />
+
+      <AppDownloadsModal
+        isOpen={downloadsModalOpen}
+        lang={lang}
+        onClose={() => setDownloadsModalOpen(false)}
+        onOpenSyncSettings={() => {
+          setLogoInitialTab('sync');
+          setLogoModalOpen(true);
+        }}
+        onNotify={(msg) => showToast(msg)}
       />
 
       {/* Global Confirmation & Credit Alert Toast */}

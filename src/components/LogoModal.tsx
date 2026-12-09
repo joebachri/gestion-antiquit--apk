@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  Smartphone,
   Store,
   Sun,
   Upload,
@@ -126,6 +127,8 @@ interface LogoModalProps {
   onOpenGuide?: () => void;
   onOpenLicenseModal?: () => void;
   onOpenVendorStudio?: () => void;
+  onOpenDownloadsModal?: () => void;
+  initialTab?: 'general' | 'branches' | 'users' | 'security' | 'sync';
   onToggleLanguage?: () => void;
   onToggleTheme?: () => void;
   exportingBackupZip?: boolean;
@@ -196,6 +199,8 @@ export function LogoModal({
   onOpenGuide,
   onOpenLicenseModal,
   onOpenVendorStudio,
+  onOpenDownloadsModal,
+  initialTab = 'general',
   onToggleLanguage,
   onToggleTheme,
   exportingBackupZip = false,
@@ -208,7 +213,7 @@ export function LogoModal({
   const t = translations[lang];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [activeTab, setActiveTab] = useState<'general' | 'branches' | 'users' | 'security' | 'sync'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'branches' | 'users' | 'security' | 'sync'>(initialTab);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [unlockError, setUnlockError] = useState('');
   const [unlockSubmitting, setUnlockSubmitting] = useState(false);
@@ -283,7 +288,7 @@ export function LogoModal({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab('general');
+      setActiveTab(initialTab || 'general');
       setUnlockPassword('');
       setUnlockError('');
       setRecoverOpen(false);
@@ -349,6 +354,7 @@ export function LogoModal({
     }
   }, [
     isOpen,
+    initialTab,
     customLogo,
     storeName,
     currency,
@@ -1553,6 +1559,33 @@ export function LogoModal({
               {t.syncQuickCardOpenBtn}
             </button>
           </div>
+
+          {/* Quick-access card for Cross-Platform App Downloads (Android / iPhone / PC / Mac) */}
+          {onOpenDownloadsModal && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE7E0] bg-white p-4 dark:border-[#1E3A2D] dark:bg-[#0B1C14]">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Smartphone className="h-4 w-4 shrink-0 text-[#115E3B] dark:text-[#34D399]" />
+                  <span className="text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                    {t.downloadQuickCardTitle}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#335947] dark:text-[#9EC0AE]">
+                  {t.downloadQuickCardSubtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenDownloadsModal();
+                }}
+                className="min-h-[40px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-3.5 text-xs font-semibold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
+              >
+                {t.downloadQuickCardOpenBtn}
+              </button>
+            </div>
+          )}
 
           <div className="mb-5 flex flex-col items-center rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-5 dark:border-[#1E3A2D] dark:bg-[#091611]">
             <div className="mb-4 flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[#DCE7E0] bg-white p-2 dark:border-[#1E3A2D] dark:bg-[#102119]">

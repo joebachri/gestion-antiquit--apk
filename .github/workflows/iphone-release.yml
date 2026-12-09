@@ -1,0 +1,193 @@
+name: Build & Publish iPhone (Web App & .mobileconfig)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'iphone-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-iphone:
+    name: Build iPhone PWA & .mobileconfig
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute GitHub Pages URL and base path
+        id: meta
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER}"
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          PAGES_BASE="/${REPO_NAME}/"
+          PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}/"
+          echo "pages_base=${PAGES_BASE}" >> "$GITHUB_OUTPUT"
+          echo "pages_url=${PAGES_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build static web assets for GitHub Pages (iPhone)
+        env:
+          VITE_BASE_PATH: ${{ steps.meta.outputs.pages_base }}
+          VITE_STATIC_MODE: "true"
+          VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
+        run: npm run build
+
+      - name: Prepare GitHub Pages SPA fallback (.nojekyll & 404.html)
+        run: |
+          touch dist/.nojekyll
+          cp dist/index.html dist/404.html
+
+      - name: Generate Gestion-Antiquites-iPhone.mobileconfig
+        env:
+          PAGES_URL: ${{ steps.meta.outputs.pages_url }}
+        run: |
+          mkdir -p release
+          node << 'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const pagesUrl = process.env.PAGES_URL;
+          const iconPath = path.join(process.cwd(), 'public', 'app-icon-192.png');
+          const iconBase64 = fs.existsSync(iconPath)
+            ? fs.readFileSync(iconPath).toString('base64').replace(/(.{76})/g, '$1\n\t\t\t')
+            : '';
+
+          const iconEntry = iconBase64
+            ? `\n\t\t\t<key>Icon</key>\n\t\t\t<data>\n\t\t\t${iconBase64}\n\t\t\t</data>`
+            : '';
+
+          const mobileconfig = `<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          \t<key>PayloadContent</key>
+          \t<array>
+          \t\t<dict>
+          \t\t\t<key>FullScreen</key>
+          \t\t\t<true/>${iconEntry}
+          \t\t\t<key>IgnoreManifestScope</key>
+          \t\t\t<false/>
+          \t\t\t<key>IsRemovable</key>
+          \t\t\t<true/>
+          \t\t\t<key>Label</key>
+          \t\t\t<string>Gestion Antiquités</string>
+          \t\t\t<key>PayloadDescription</key>
+          \t\t\t<string>Raccourci plein écran vers Gestion Antiquités</string>
+          \t\t\t<key>PayloadDisplayName</key>
+          \t\t\t<string>Gestion Antiquités</string>
+          \t\t\t<key>PayloadIdentifier</key>
+          \t\t\t<string>com.gestionantiquites.iphone.webclip</string>
+          \t\t\t<key>PayloadType</key>
+          \t\t\t<string>com.apple.webClip.managed</string>
+          \t\t\t<key>PayloadUUID</key>
+          \t\t\t<string>8C4A5F21-7D3B-4E9A-9B12-100000000002</string>
+          \t\t\t<key>PayloadVersion</key>
+          \t\t\t<integer>1</integer>
+          \t\t\t<key>Precomposed</key>
+          \t\t\t<true/>
+          \t\t\t<key>URL</key>
+          \t\t\t<string>${pagesUrl}</string>
+          \t\t</dict>
+          \t</array>
+          \t<key>PayloadDescription</key>
+          \t<string>Installe l'application web Gestion Antiquités sur l'écran d'accueil de votre iPhone.</string>
+          \t<key>PayloadDisplayName</key>
+          \t<string>Gestion Antiquités (iPhone)</string>
+          \t<key>PayloadIdentifier</key>
+          \t<string>com.gestionantiquites.iphone.profile</string>
+          \t<key>PayloadOrganization</key>
+          \t<string>Gestion Antiquités</string>
+          \t<key>PayloadRemovalDisallowed</key>
+          \t<false/>
+          \t<key>PayloadType</key>
+          \t<string>Configuration</string>
+          \t<key>PayloadUUID</key>
+          \t<string>8C4A5F21-7D3B-4E9A-9B12-100000000001</string>
+          \t<key>PayloadVersion</key>
+          \t<integer>1</integer>
+          </dict>
+          </plist>
+          `.replace(/^          /gm, '');
+
+          fs.writeFileSync(
+            path.join(process.cwd(), 'release', 'Gestion-Antiquites-iPhone.mobileconfig'),
+            mobileconfig,
+            'utf8'
+          );
+          EOF
+
+      - name: Upload built web artifact for GitHub Pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-pages-dist
+          path: dist
+
+      - name: Upload .mobileconfig workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gestion-antiquites-iphone-mobileconfig
+          path: release/Gestion-Antiquites-iPhone.mobileconfig
+
+      - name: Publish iPhone .mobileconfig to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: iphone-latest
+          name: Gestion Antiquités — iPhone (.mobileconfig)
+          make_latest: false
+          body: |
+            Installation sur iPhone (iOS) :
+            - Option 1 (Safari) : Ouvrez ${{ steps.meta.outputs.pages_url }} dans Safari puis touchez **Partager** > **Sur l'écran d'accueil**.
+            - Option 2 (Profil iOS) : Téléchargez `Gestion-Antiquites-iPhone.mobileconfig` dans Safari puis allez dans **Réglages** > **Profil téléchargé** > **Installer**.
+          files: |
+            release/Gestion-Antiquites-iPhone.mobileconfig
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy-pages:
+    name: Deploy iPhone Web App to GitHub Pages
+    needs: build-iphone
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download built web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: iphone-pages-dist
+          path: dist
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

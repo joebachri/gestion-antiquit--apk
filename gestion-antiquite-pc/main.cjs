@@ -9,6 +9,7 @@ const APP_DISPLAY_NAME = 'gestion antiquite PC';
 app.setName(APP_DISPLAY_NAME);
 
 let mainWindow = null;
+let localBaseUrl = '';
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -142,12 +143,18 @@ if (!gotSingleInstanceLock) {
     });
 
     try {
-      const baseUrl = await startLocalBackend();
-      createMainWindow(baseUrl);
+      localBaseUrl = await startLocalBackend();
+      createMainWindow(localBaseUrl);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       dialog.showErrorBox(APP_DISPLAY_NAME, `Impossible de démarrer le serveur local :\n${message}`);
       app.quit();
+    }
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0 && localBaseUrl) {
+      createMainWindow(localBaseUrl);
     }
   });
 
