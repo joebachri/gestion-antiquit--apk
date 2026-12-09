@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
-  Copy,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   LogOut,
   Settings,
@@ -18,15 +16,13 @@ import type { AuthSessionInfo, Language } from '../types';
 import { translations } from '../i18n';
 import {
   ApiError,
-  fetchAdminRecoverChallengeApi,
   lockAdminApi,
   loginAdminApi,
   loginUserApi,
   logoutUserApi,
-  recoverAdminPasswordApi,
   switchBranchApi,
 } from '../utils/api';
-import { copyTextWithFallback } from '../utils/download';
+import { AdminRecoveryForm } from './AdminRecoveryForm';
 import { AppAntiqueLogo } from './AppLogo';
 
 interface AuthGateModalProps {
@@ -69,16 +65,6 @@ export function AuthGateModal({
 
   // Forgot admin password recovery flow
   const [recoverOpen, setRecoverOpen] = useState(false);
-  const [recoverMethod, setRecoverMethod] = useState<
-    'security_question' | 'recovery_key' | 'master_code'
-  >(authInfo.adminRecoveryQuestion ? 'security_question' : 'recovery_key');
-  const [recoverAnswer, setRecoverAnswer] = useState('');
-  const [recoverKey, setRecoverKey] = useState('');
-  const [masterChallenge, setMasterChallenge] = useState('');
-  const [masterCodeInput, setMasterCodeInput] = useState('');
-  const [masterChallengeCopied, setMasterChallengeCopied] = useState(false);
-  const [recoverNewPassword, setRecoverNewPassword] = useState('');
-  const [recoverConfirmPassword, setRecoverConfirmPassword] = useState('');
   const [issuedRecoveryKey, setIssuedRecoveryKey] = useState('');
   const [pendingAuthAfterRecovery, setPendingAuthAfterRecovery] =
     useState<AuthSessionInfo | null>(null);
@@ -88,8 +74,6 @@ export function AuthGateModal({
     setErrorMsg('');
     setPassword('');
     setRecoverOpen(false);
-    setMasterCodeInput('');
-    setMasterChallengeCopied(false);
     setIssuedRecoveryKey('');
     setPendingAuthAfterRecovery(null);
     if (authInfo.usersSummary.length === 0) {
@@ -113,21 +97,6 @@ export function AuthGateModal({
       );
     }
   }, [isOpen, authInfo.activeBranchId, authInfo.branches, authInfo.usersSummary, selectedUserId]);
-
-  useEffect(() => {
-    if (!recoverOpen) return;
-    let active = true;
-    void fetchAdminRecoverChallengeApi()
-      .then((res) => {
-        if (active && res.challenge) setMasterChallenge(res.challenge);
-      })
-      .catch(() => {
-        // ignore
-      });
-    return () => {
-      active = false;
-    };
-  }, [recoverOpen]);
 
   if (!isOpen) return null;
 
@@ -188,40 +157,6 @@ export function AuthGateModal({
     }
   };
 
-  const handleRecoverSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    if (recoverNewPassword.length < 4) {
-      setErrorMsg(t.adminPasswordMinError);
-      return;
-    }
-    if (recoverNewPassword !== recoverConfirmPassword) {
-      setErrorMsg(t.adminPasswordMismatchError);
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await recoverAdminPasswordApi({
-        method: recoverMethod,
-        answer: recoverMethod === 'security_question' ? recoverAnswer : undefined,
-        recoveryKey: recoverMethod === 'recovery_key' ? recoverKey : undefined,
-        masterCode: recoverMethod === 'master_code' ? masterCodeInput : undefined,
-        challenge: recoverMethod === 'master_code' ? masterChallenge : undefined,
-        newPassword: recoverNewPassword,
-      });
-      setIssuedRecoveryKey(res.recoveryKey || '');
-      setPendingAuthAfterRecovery(res.auth);
-      setRecoverAnswer('');
-      setRecoverKey('');
-      setMasterCodeInput('');
-      setRecoverNewPassword('');
-      setRecoverConfirmPassword('');
-    } catch (err) {
-      setErrorMsg(formatAuthError(err, t.adminRecoverError));
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const handleFinishRecovery = async () => {
     if (pendingAuthAfterRecovery) {
@@ -438,177 +373,21 @@ export function AuthGateModal({
             </button>
           </div>
         ) : recoverOpen ? (
-          <form onSubmit={handleRecoverSubmit} className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-xs font-bold text-[#115E3B] dark:text-[#34D399]">
-                <KeyRound className="h-4 w-4" />
-                <span>{t.adminRecoverTitle}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setRecoverOpen(false);
-                  setErrorMsg('');
-                }}
-                className="text-xs font-semibold text-[#335947] underline dark:text-[#9EC0AE]"
-              >
-                {t.cancel}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {authInfo.adminRecoveryQuestion && (
-                <button
-                  type="button"
-                  onClick={() => setRecoverMethod('security_question')}
-                  className={`min-h-[40px] rounded-xl border px-2 text-[11px] font-semibold ${
-                    recoverMethod === 'security_question'
-                      ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
-                      : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
-                  }`}
-                >
-                  {t.adminRecoverMethodQuestion}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setRecoverMethod('recovery_key')}
-                className={`min-h-[40px] rounded-xl border px-2 text-[11px] font-semibold ${
-                  recoverMethod === 'recovery_key'
-                    ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
-                    : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
-                }`}
-              >
-                {t.adminRecoverMethodKey}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRecoverMethod('master_code')}
-                className={`min-h-[40px] rounded-xl border px-2 text-[11px] font-semibold ${
-                  recoverMethod === 'master_code'
-                    ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
-                    : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
-                }`}
-              >
-                {t.adminRecoverMethodMaster}
-              </button>
-            </div>
-
-            {recoverMethod === 'security_question' ? (
-              <div>
-                <p className="mb-1 text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
-                  {authInfo.adminRecoveryQuestion}
-                </p>
-                <input
-                  type="text"
-                  required
-                  value={recoverAnswer}
-                  onChange={(e) => setRecoverAnswer(e.target.value)}
-                  placeholder={t.adminRecoveryAnswerPlaceholder}
-                  className="min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                />
-              </div>
-            ) : recoverMethod === 'master_code' ? (
-              <div className="space-y-2.5">
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-800/50 dark:bg-amber-950/20">
-                  <p className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
-                    {t.adminMasterChallengeLabel}
-                  </p>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <span
-                      dir="ltr"
-                      className="font-mono-code flex-1 select-all rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-center text-xs font-bold tracking-wider text-[#0B1F16] dark:border-amber-700/60 dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                    >
-                      {masterChallenge || '...'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!masterChallenge) return;
-                        const ok = await copyTextWithFallback(masterChallenge);
-                        if (ok) {
-                          setMasterChallengeCopied(true);
-                          setTimeout(() => setMasterChallengeCopied(false), 2000);
-                        }
-                      }}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-[#0F2119] dark:text-amber-200"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>{masterChallengeCopied ? 'OK' : 'Copier'}</span>
-                    </button>
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
-                    {t.adminMasterChallengeHint}
-                  </p>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {t.adminMasterCodeInputLabel}
-                  </label>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    required
-                    value={masterCodeInput}
-                    onChange={(e) => setMasterCodeInput(e.target.value)}
-                    placeholder={t.adminMasterCodePlaceholder}
-                    className="font-mono-code min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-sm uppercase text-[#0B1F16] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                  {t.adminRecoveryKeyInputLabel}
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  required
-                  value={recoverKey}
-                  onChange={(e) => setRecoverKey(e.target.value)}
-                  placeholder="GA-XXXX-XXXX-XXXX"
-                  className="font-mono-code min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-sm uppercase text-[#0B1F16] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                {t.adminNewPasswordLabel}
-              </label>
-              <input
-                type="password"
-                required
-                value={recoverNewPassword}
-                onChange={(e) => setRecoverNewPassword(e.target.value)}
-                placeholder={t.adminPasswordPlaceholder}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                {t.adminPasswordConfirmLabel}
-              </label>
-              <input
-                type="password"
-                required
-                value={recoverConfirmPassword}
-                onChange={(e) => setRecoverConfirmPassword(e.target.value)}
-                placeholder={t.adminPasswordPlaceholder}
-                className="min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="min-h-[46px] w-full rounded-xl bg-[#115E3B] text-sm font-semibold text-white hover:bg-[#0D4A2E] disabled:opacity-60 dark:bg-[#10B981] dark:text-[#052E1C]"
-            >
-              {t.adminRecoverSubmitButton}
-            </button>
-          </form>
+          <AdminRecoveryForm
+            lang={lang}
+            storeName={storeName}
+            authInfo={authInfo}
+            onError={(msg) => setErrorMsg(msg)}
+            onCancel={() => {
+              setRecoverOpen(false);
+              setErrorMsg('');
+            }}
+            onRecovered={({ recoveryKey, auth }) => {
+              setIssuedRecoveryKey(recoveryKey);
+              setPendingAuthAfterRecovery(auth);
+              setErrorMsg('');
+            }}
+          />
         ) : (
           <form onSubmit={handleLoginSubmit} className="space-y-3.5">
             {!isGate && (

@@ -12,11 +12,24 @@ export default defineConfig(() => {
   const rawBasePath = (process.env.VITE_BASE_PATH || '/').trim();
   const base = rawBasePath.endsWith('/') ? rawBasePath : `${rawBasePath}/`;
 
+  const defaultVendorPubKey = (
+    process.env.VENDOR_RECOVERY_PUBLIC_KEY ||
+    process.env.VITE_VENDOR_RECOVERY_PUBLIC_KEY ||
+    ''
+  ).trim();
+  const defaultAppEdition = (
+    process.env.APP_EDITION_LABEL ||
+    process.env.VITE_APP_EDITION_LABEL ||
+    'ALPHA'
+  ).trim();
+
   return {
     base,
     plugins: [react(), tailwindcss()],
     define: {
       __DEFAULT_PUBLIC_APP_URL__: JSON.stringify(defaultPublicAppUrl),
+      __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
+      __DEFAULT_APP_EDITION__: JSON.stringify(defaultAppEdition),
     },
     resolve: {
       alias: {

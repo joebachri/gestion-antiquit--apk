@@ -38,11 +38,21 @@ import {
   normalizeBackupTime,
   parseBackupZip,
 } from './src/utils/backup.ts';
+import { mergeRecordsById } from './src/utils/mergeRecords.ts';
 import {
-  buildChallengeCode,
-  mergeRecordsById,
-  verifyMasterRecoveryCode,
-} from './src/utils/masterRecovery.ts';
+  createVendorRecoveryChallenge,
+  generateInstallId,
+  generateOfflineRecoveryKey,
+  getEnvEditionLabel,
+  getPinnedVendorPublicKeyRaw,
+  normalizeOfflineRecoveryKey,
+  normalizeRecoveryAnswer as normalizeRecoveryAnswerShared,
+  sanitizeEditionLabel,
+  sanitizeInstallId,
+  stripInvisibleChars,
+  verifyVendorUnlockCode,
+  VENDOR_PUB_PREFIX,
+} from './src/utils/vendorRecoveryCrypto.ts';
 import {
   computeLicenseStatus,
   DEFAULT_TRIAL_DAYS,
@@ -1323,21 +1333,100 @@ function safeEqualStrings(a: string, b: string): boolean {
 }
 
 function normalizeRecoveryAnswer(raw: string): string {
-  return String(raw || '').trim().toLowerCase();
+  return normalizeRecoveryAnswerShared(raw);
 }
 
 function generateRecoveryKeyCode(): string {
-  const raw = crypto.randomBytes(6).toString('hex').toUpperCase();
-  return `GA-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+  return generateOfflineRecoveryKey();
 }
 
-function getOrCreateMasterRecoverySeed(): string {
-  let seed = getShopSetting('master_recovery_seed').trim().toUpperCase();
-  if (!seed || seed.length < 4) {
-    seed = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
-    setShopSetting('master_recovery_seed', seed);
+function normalizeVendorPublicKeySync(rawInput: string): {
+  gapub: string;
+  fingerprint: string;
+} | null {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return null;
+  let spkiBuf: Buffer | null = null;
+  try {
+    const compact = stripInvisibleChars(raw);
+    if (compact.toUpperCase().startsWith(VENDOR_PUB_PREFIX)) {
+      const payload = compact.slice(VENDOR_PUB_PREFIX.length);
+      if (!/^[A-Za-z0-9_-]+$/.test(payload)) return null;
+      spkiBuf = Buffer.from(payload, 'base64url');
+    } else if (/BEGINPUBLICKEY/i.test(compact)) {
+      const pemBody = raw
+        .replace(/-----BEGIN PUBLIC KEY-----/gi, '')
+        .replace(/-----END PUBLIC KEY-----/gi, '')
+        .replace(/\s+/g, '');
+      if (!pemBody) return null;
+      spkiBuf = Buffer.from(pemBody, 'base64');
+    } else if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 60) {
+      spkiBuf = Buffer.from(compact, 'base64');
+    } else if (/^[A-Za-z0-9_-]+$/.test(compact) && compact.length > 60) {
+      spkiBuf = Buffer.from(compact, 'base64url');
+    }
+  } catch {
+    return null;
   }
-  return seed;
+  if (!spkiBuf || spkiBuf.length < 64 || spkiBuf.length > 256) return null;
+  try {
+    const keyObj = crypto.createPublicKey({ key: spkiBuf, format: 'der', type: 'spki' });
+    if (
+      keyObj.asymmetricKeyType !== 'ec' ||
+      keyObj.asymmetricKeyDetails?.namedCurve !== 'prime256v1'
+    ) {
+      return null;
+    }
+    const canonicalDer = keyObj.export({ format: 'der', type: 'spki' }) as Buffer;
+    const hexDigest = crypto.createHash('sha256').update(canonicalDer).digest('hex').toUpperCase();
+    return {
+      gapub: `${VENDOR_PUB_PREFIX}${canonicalDer.toString('base64url')}`,
+      fingerprint: `SHA256:${hexDigest.slice(0, 12)}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getOrCreateInstallId(): string {
+  const existing = sanitizeInstallId(getShopSetting('vendor_install_id'));
+  if (existing) return existing;
+  const created = generateInstallId();
+  setShopSetting('vendor_install_id', created);
+  return created;
+}
+
+function getEffectiveVendorEdition(): string {
+  const saved = getShopSetting('vendor_edition').trim();
+  return saved ? sanitizeEditionLabel(saved) : getEnvEditionLabel();
+}
+
+function getEffectiveVendorPublicKeyInfo(): {
+  gapub: string;
+  fingerprint: string;
+  pinnedByEnv: boolean;
+} {
+  const pinnedRaw = getPinnedVendorPublicKeyRaw();
+  if (pinnedRaw) {
+    const parsedPinned = normalizeVendorPublicKeySync(pinnedRaw);
+    if (parsedPinned) {
+      return {
+        gapub: parsedPinned.gapub,
+        fingerprint: parsedPinned.fingerprint,
+        pinnedByEnv: true,
+      };
+    }
+  }
+  const savedRaw = getShopSetting('vendor_recovery_public_key');
+  const parsedSaved = normalizeVendorPublicKeySync(savedRaw);
+  if (parsedSaved) {
+    return {
+      gapub: parsedSaved.gapub,
+      fingerprint: parsedSaved.fingerprint,
+      pinnedByEnv: false,
+    };
+  }
+  return { gapub: '', fingerprint: '', pinnedByEnv: false };
 }
 
 function getShopSetting(key: string): string {
@@ -4059,6 +4148,10 @@ async function startServer() {
             }
           : null;
 
+    const installId = getOrCreateInstallId();
+    const edition = getEffectiveVendorEdition();
+    const vendorKeyInfo = getEffectiveVendorPublicKeyInfo();
+
     return {
       adminConfigured: isAdminConfigured(),
       adminRecoveryQuestion: getShopSetting('admin_recovery_question'),
@@ -4070,6 +4163,13 @@ async function startServer() {
       activeBranchName: ctx.branchName || defBranch.name,
       branches,
       usersSummary: activeUsers,
+      installId,
+      edition,
+      vendorRecoveryConfigured: Boolean(vendorKeyInfo.gapub),
+      vendorRecoveryPublicKey: vendorKeyInfo.gapub,
+      vendorRecoveryFingerprint: vendorKeyInfo.fingerprint,
+      vendorPublicKeyPinnedByEnv: vendorKeyInfo.pinnedByEnv,
+      vendorSupportWhatsapp: getShopSetting('vendor_support_whatsapp'),
     };
   };
 
@@ -4122,7 +4222,6 @@ async function startServer() {
     if (method === 'GET' && routePath === '/products/by-qr') return true;
     if (method === 'GET' && /^\/products\/[^/]+\/digital-file$/.test(routePath)) return true;
     if (method === 'GET' && routePath.startsWith('/media/temp/')) return true;
-    if (method === 'GET' && routePath === '/auth/admin/recover-challenge') return true;
     if (method === 'GET' && routePath === '/license/status') return true;
     if (routePath === '/auth/status' && method === 'GET') return true;
     if (
@@ -4134,8 +4233,11 @@ async function startServer() {
         '/auth/admin/unlock',
         '/auth/admin/lock',
         '/auth/admin/recover',
+        '/auth/admin/vendor-challenge',
+        '/auth/admin/vendor-recover',
         '/auth/admin/login',
         '/license/activate',
+        '/vendor/licenses',
         '/sync/push',
         '/sync/pull',
       ].includes(routePath)
@@ -4152,6 +4254,10 @@ async function startServer() {
     if (envKey) return { key: envKey, source: 'env' };
     const savedKey = normalizePublicKeyInput(getShopSetting('license_public_key'));
     if (savedKey) return { key: savedKey, source: 'settings' };
+    const vendorKey = getEffectiveVendorPublicKeyInfo();
+    if (vendorKey.gapub) {
+      return { key: vendorKey.gapub, source: vendorKey.pinnedByEnv ? 'env' : 'settings' };
+    }
     return { key: '', source: 'none' };
   };
 
@@ -4200,6 +4306,8 @@ async function startServer() {
       activatedAt: state.activatedAt,
       publicKeyB64: pub.key,
       publicKeySource: pub.source,
+      installId: getOrCreateInstallId(),
+      edition: getEffectiveVendorEdition(),
     });
   };
 
@@ -4408,6 +4516,7 @@ async function startServer() {
       const isAdminOnlyRoute =
         (method === 'PUT' && routePath === '/settings') ||
         (routePath === '/auth/admin/update' && method === 'PUT') ||
+        (routePath === '/auth/admin/vendor-settings' && method === 'PUT') ||
         ((method === 'POST' || method === 'PUT' || method === 'DELETE') &&
           (routePath === '/branches' || routePath.startsWith('/branches/'))) ||
         (routePath === '/users' || routePath.startsWith('/users/')) ||
@@ -4455,6 +4564,7 @@ async function startServer() {
       routePath.startsWith('/auth/') ||
       routePath === '/license/activate' ||
       routePath === '/license/public-key' ||
+      routePath === '/vendor/licenses' ||
       routePath === '/sync/pull';
 
     if (isWriteMethod && !isLicenseExemptWrite) {
@@ -4766,12 +4876,6 @@ async function startServer() {
     });
   });
 
-  app.get('/api/auth/admin/recover-challenge', (_req: Request, res: Response) => {
-    const seed = getOrCreateMasterRecoverySeed();
-    const challenge = buildChallengeCode(seed, new Date());
-    res.json({ challenge });
-  });
-
   app.post('/api/auth/admin/recover', async (req: Request, res: Response) => {
     if (!isAdminConfigured()) {
       res.status(400).json({ error: 'ADMIN_NOT_CONFIGURED' });
@@ -4786,11 +4890,9 @@ async function startServer() {
     }
 
     const body = req.body as {
-      method?: 'security_question' | 'recovery_key' | 'master_code';
+      method?: 'security_question' | 'recovery_key';
       answer?: string;
       recoveryKey?: string;
-      masterCode?: string;
-      challenge?: string;
       newPassword?: string;
     };
     const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
@@ -4805,21 +4907,8 @@ async function startServer() {
     }
 
     let verified = false;
-    if (body?.method === 'master_code' || body?.masterCode) {
-      const seed = getOrCreateMasterRecoverySeed();
-      const expectedChallenge = buildChallengeCode(seed, new Date());
-      const providedChallenge = String(body?.challenge || '').trim() || expectedChallenge;
-      if (safeEqualStrings(providedChallenge.toUpperCase(), expectedChallenge.toUpperCase())) {
-        const masterOverride =
-          (process.env.MASTER_RECOVERY_KEY || process.env.ADMIN_PASSCODE || '').trim() || undefined;
-        verified = await verifyMasterRecoveryCode(
-          expectedChallenge,
-          String(body?.masterCode || ''),
-          masterOverride
-        );
-      }
-    } else if (body?.method === 'recovery_key' || (body?.recoveryKey && !body?.answer)) {
-      const keyCandidate = String(body?.recoveryKey || '').trim().toUpperCase();
+    if (body?.method === 'recovery_key' || (body?.recoveryKey && !body?.answer)) {
+      const keyCandidate = normalizeOfflineRecoveryKey(body?.recoveryKey || '');
       verified = verifySecret(
         keyCandidate,
         getShopSetting('admin_recovery_key_hash'),
@@ -4850,30 +4939,28 @@ async function startServer() {
       setShopSetting('admin_password_salt', pwdHashed.salt);
       setShopSetting('admin_recovery_key_hash', keyHashed.hash);
       setShopSetting('admin_recovery_key_salt', keyHashed.salt);
+      setShopSetting('vendor_active_challenge_hash', '');
+      setShopSetting('vendor_active_challenge_exp', '');
+      setShopSetting('vendor_active_challenge_edition', '');
+      db.prepare('DELETE FROM auth_sessions').run();
     });
     tx();
 
     const cur = getCurrentAudit();
-    let tokenHash = cur.token;
-    let rawToken = cur.rawToken;
-    if (tokenHash && cur.authenticated) {
-      db.prepare('UPDATE auth_sessions SET admin_unlocked = 1 WHERE token = ?').run(tokenHash);
-    } else {
-      const defBranch = ensureDefaultBranch();
-      const createdSession = createSessionRow({
-        sessionType: 'admin',
-        userId: 'admin',
-        userName: 'Administrateur',
-        gender: 'male',
-        isAdmin: true,
-        adminUnlocked: true,
-        branchId: cur.branchId || defBranch.id,
-        branchName: cur.branchName || defBranch.name,
-        req,
-      });
-      tokenHash = createdSession.tokenHash;
-      rawToken = createdSession.rawToken;
-    }
+    const defBranch = ensureDefaultBranch();
+    const createdSession = createSessionRow({
+      sessionType: 'admin',
+      userId: 'admin',
+      userName: 'Administrateur',
+      gender: 'male',
+      isAdmin: true,
+      adminUnlocked: true,
+      branchId: cur.branchId || defBranch.id,
+      branchName: cur.branchName || defBranch.name,
+      req,
+    });
+    const tokenHash = createdSession.tokenHash;
+    const rawToken = createdSession.rawToken;
 
     logSecurityEvent({
       eventType: 'ADMIN_RECOVERED',
@@ -4882,7 +4969,7 @@ async function startServer() {
       userAgent: String(req.headers['user-agent'] || ''),
       routePath: req.path,
       username: 'Administrateur',
-      message: 'Mot de passe Administrateur réinitialisé via récupération.',
+      message: 'Mot de passe Administrateur réinitialisé via récupération (sessions révoquées).',
       blocked: false,
     });
 
@@ -4895,11 +4982,253 @@ async function startServer() {
         authenticated: true,
         token: tokenHash,
         rawToken,
-        userId: cur.authenticated && cur.userId ? cur.userId : 'admin',
-        userName: cur.authenticated && cur.userName ? cur.userName : 'Administrateur',
-        isAdmin: cur.authenticated ? cur.isAdmin : true,
+        userId: 'admin',
+        userName: 'Administrateur',
+        isAdmin: true,
         adminUnlocked: true,
       }),
+    });
+  });
+
+  app.post('/api/auth/admin/vendor-challenge', async (req: Request, res: Response) => {
+    if (!isAdminConfigured()) {
+      res.status(400).json({ error: 'ADMIN_NOT_CONFIGURED' });
+      return;
+    }
+    const lockKeys = getLockoutKeysForAuth(req, 'admin');
+    const retryAfterSeconds = getActiveLockoutRemainingSec(lockKeys);
+    if (retryAfterSeconds > 0) {
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({ error: 'RATE_LIMITED_LOCKOUT', retryAfterSeconds });
+      return;
+    }
+    const vendorKeyInfo = getEffectiveVendorPublicKeyInfo();
+    if (!vendorKeyInfo.gapub) {
+      res.status(400).json({ error: 'VENDOR_RECOVERY_NOT_CONFIGURED' });
+      return;
+    }
+    const installId = getOrCreateInstallId();
+    const edition = getEffectiveVendorEdition();
+    const created = await createVendorRecoveryChallenge({ edition, installId });
+
+    const tx = db.transaction(() => {
+      setShopSetting('vendor_active_challenge_hash', created.nonceHash);
+      setShopSetting('vendor_active_challenge_exp', String(created.exp));
+      setShopSetting('vendor_active_challenge_edition', created.edition);
+    });
+    tx();
+
+    logSecurityEvent({
+      eventType: 'VENDOR_CHALLENGE_CREATED',
+      severity: 'medium',
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || ''),
+      routePath: req.path,
+      username: 'Administrateur',
+      message: `Demande d'assistance éditeur générée (${created.edition} · ${created.installId}).`,
+      blocked: false,
+    });
+
+    res.json({
+      ok: true,
+      challengeCode: created.challengeCode,
+      edition: created.edition,
+      installId: created.installId,
+      expiresAt: created.expiresAt,
+    });
+  });
+
+  app.post('/api/auth/admin/vendor-recover', async (req: Request, res: Response) => {
+    if (!isAdminConfigured()) {
+      res.status(400).json({ error: 'ADMIN_NOT_CONFIGURED' });
+      return;
+    }
+    const lockKeys = getLockoutKeysForAuth(req, 'admin');
+    const retryAfterSeconds = getActiveLockoutRemainingSec(lockKeys);
+    if (retryAfterSeconds > 0) {
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({ error: 'RATE_LIMITED_LOCKOUT', retryAfterSeconds });
+      return;
+    }
+
+    const vendorKeyInfo = getEffectiveVendorPublicKeyInfo();
+    if (!vendorKeyInfo.gapub) {
+      res.status(400).json({ error: 'VENDOR_RECOVERY_NOT_CONFIGURED' });
+      return;
+    }
+
+    const body = req.body as { unlockCode?: string; newPassword?: string };
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+    const policy = getSecurityPolicy();
+    if (newPassword.length < 4) {
+      res.status(400).json({ error: 'PASSWORD_TOO_SHORT' });
+      return;
+    }
+    if (!isPasswordStrongEnough(newPassword, policy.requireStrongPasswords)) {
+      res.status(400).json({ error: 'WEAK_PASSWORD' });
+      return;
+    }
+
+    const installId = getOrCreateInstallId();
+    const storedNonceHash = getShopSetting('vendor_active_challenge_hash').trim();
+    const storedExp = Number(getShopSetting('vendor_active_challenge_exp').trim() || '0');
+    const storedEdition = getShopSetting('vendor_active_challenge_edition').trim() || getEffectiveVendorEdition();
+
+    const verification = await verifyVendorUnlockCode({
+      rawUnlockCode: String(body?.unlockCode || ''),
+      publicKeyInput: vendorKeyInfo.gapub,
+      storedEdition,
+      storedInstallId: installId,
+      storedNonceHash,
+      storedExp,
+    });
+
+    if (verification.ok === false) {
+      recordFailedAuthAttempt(req, lockKeys, 'admin:vendor-recover');
+      logSecurityEvent({
+        eventType: 'VENDOR_RECOVER_FAILED',
+        severity: 'high',
+        ipAddress: getClientIp(req),
+        userAgent: String(req.headers['user-agent'] || ''),
+        routePath: req.path,
+        username: 'Administrateur',
+        message: `Échec déblocage assistance éditeur (${verification.errorCode}).`,
+        blocked: true,
+      });
+      const status =
+        verification.errorCode === 'format_invalid' || verification.errorCode === 'challenge_missing'
+          ? 400
+          : 401;
+      res.status(status).json({ error: verification.errorCode });
+      return;
+    }
+
+    clearFailedAuthAttempts(lockKeys);
+    const pwdHashed = hashSecret(newPassword);
+    const newRecoveryKey = generateRecoveryKeyCode();
+    const keyHashed = hashSecret(newRecoveryKey.toUpperCase());
+
+    const tx = db.transaction(() => {
+      setShopSetting('admin_password_hash', pwdHashed.hash);
+      setShopSetting('admin_password_salt', pwdHashed.salt);
+      setShopSetting('admin_recovery_key_hash', keyHashed.hash);
+      setShopSetting('admin_recovery_key_salt', keyHashed.salt);
+      setShopSetting('vendor_active_challenge_hash', '');
+      setShopSetting('vendor_active_challenge_exp', '');
+      setShopSetting('vendor_active_challenge_edition', '');
+      db.prepare('DELETE FROM auth_sessions').run();
+    });
+    tx();
+
+    const cur = getCurrentAudit();
+    const defBranch = ensureDefaultBranch();
+    const createdSession = createSessionRow({
+      sessionType: 'admin',
+      userId: 'admin',
+      userName: 'Administrateur',
+      gender: 'male',
+      isAdmin: true,
+      adminUnlocked: true,
+      branchId: cur.branchId || defBranch.id,
+      branchName: cur.branchName || defBranch.name,
+      req,
+    });
+
+    logSecurityEvent({
+      eventType: 'VENDOR_ADMIN_RECOVERED',
+      severity: 'medium',
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || ''),
+      routePath: req.path,
+      username: 'Administrateur',
+      message: 'Mot de passe Administrateur réinitialisé via Assistance Éditeur ECDSA P-256.',
+      blocked: false,
+    });
+
+    res.json({
+      ok: true,
+      token: createdSession.rawToken,
+      recoveryKey: newRecoveryKey,
+      auth: buildAuthStatusPayload({
+        ...cur,
+        authenticated: true,
+        token: createdSession.tokenHash,
+        rawToken: createdSession.rawToken,
+        userId: 'admin',
+        userName: 'Administrateur',
+        isAdmin: true,
+        adminUnlocked: true,
+      }),
+    });
+  });
+
+  app.put('/api/auth/admin/vendor-settings', (req: Request, res: Response) => {
+    const body = req.body as {
+      currentPassword?: string;
+      publicKey?: string;
+      edition?: string;
+      supportWhatsapp?: string;
+    };
+    const curPwd = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    if (isAdminConfigured() && !verifyAdminPassword(curPwd)) {
+      logSecurityEvent({
+        eventType: 'ADMIN_UPDATE_DENIED',
+        severity: 'high',
+        ipAddress: getClientIp(req),
+        userAgent: String(req.headers['user-agent'] || ''),
+        routePath: req.path,
+        username: getCurrentAudit().userName || 'Administrateur',
+        message: 'Mise à jour Assistance Éditeur refusée (mot de passe Admin invalide).',
+        blocked: true,
+      });
+      res.status(401).json({ error: 'INVALID_ADMIN_PASSWORD' });
+      return;
+    }
+
+    const vendorInfo = getEffectiveVendorPublicKeyInfo();
+    let normalizedPubKeyToSave: string | undefined;
+    if (!vendorInfo.pinnedByEnv && typeof body?.publicKey === 'string') {
+      const trimmedPub = body.publicKey.trim();
+      if (!trimmedPub) {
+        normalizedPubKeyToSave = '';
+      } else {
+        const parsed = normalizeVendorPublicKeySync(trimmedPub);
+        if (!parsed) {
+          res.status(400).json({ error: 'INVALID_VENDOR_PUBLIC_KEY' });
+          return;
+        }
+        normalizedPubKeyToSave = parsed.gapub;
+      }
+    }
+
+    const tx = db.transaction(() => {
+      if (normalizedPubKeyToSave !== undefined) {
+        setShopSetting('vendor_recovery_public_key', normalizedPubKeyToSave);
+      }
+      if (typeof body?.edition === 'string') {
+        setShopSetting('vendor_edition', sanitizeEditionLabel(body.edition));
+      }
+      if (typeof body?.supportWhatsapp === 'string') {
+        const cleanWa = body.supportWhatsapp.replace(/[^0-9+]/g, '').slice(0, 24);
+        setShopSetting('vendor_support_whatsapp', cleanWa);
+      }
+    });
+    tx();
+
+    logSecurityEvent({
+      eventType: 'ADMIN_SECURITY_UPDATED',
+      severity: 'low',
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || ''),
+      routePath: req.path,
+      username: getCurrentAudit().userName || 'Administrateur',
+      message: 'Paramètres Assistance Éditeur (ECDSA P-256) mis à jour.',
+      blocked: false,
+    });
+
+    res.json({
+      ok: true,
+      auth: buildAuthStatusPayload(getCurrentAudit()),
     });
   });
 
@@ -13123,7 +13452,7 @@ async function startServer() {
 
   app.post('/api/license/activate', async (req: Request, res: Response) => {
     const body = req.body as { token?: string; publicKeyB64?: string };
-    const token = typeof body?.token === 'string' ? body.token.trim().replace(/\s+/g, '') : '';
+    const token = typeof body?.token === 'string' ? stripInvisibleChars(body.token) : '';
     if (!token) {
       res.status(400).json({ error: 'INVALID_LICENSE_FORMAT' });
       return;
@@ -13139,7 +13468,10 @@ async function startServer() {
     const now = new Date();
     const lastSeenMs = new Date(state.lastSeenAt).getTime();
     const effectiveNow = Number.isFinite(lastSeenMs) && lastSeenMs > now.getTime() ? new Date(lastSeenMs) : now;
-    const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow);
+    const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow, {
+      installId: getOrCreateInstallId(),
+      edition: getEffectiveVendorEdition(),
+    });
     if (!verification.valid) {
       res.status(400).json({ error: verification.reason || 'INVALID_LICENSE_SIGNATURE' });
       return;
@@ -13152,6 +13484,70 @@ async function startServer() {
     }
     const license = await getServerLicenseStatus();
     res.json({ ok: true, license });
+  });
+
+  app.post('/api/vendor/licenses', (req: Request, res: Response) => {
+    const masterToken = (process.env.VENDOR_MASTER_TOKEN || '').trim();
+    if (!masterToken) {
+      res.status(503).json({ error: 'VENDOR_MASTER_TOKEN_NOT_CONFIGURED' });
+      return;
+    }
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearer = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    if (!bearer || !safeEqualStrings(bearer, masterToken)) {
+      logSecurityEvent({
+        eventType: 'VENDOR_API_UNAUTHORIZED',
+        severity: 'high',
+        ipAddress: getClientIp(req),
+        userAgent: String(req.headers['user-agent'] || ''),
+        routePath: req.path,
+        message: 'Tentative non autorisée sur /api/vendor/licenses.',
+        blocked: true,
+      });
+      res.status(401).json({ error: 'UNAUTHORIZED_VENDOR_TOKEN' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const installId = sanitizeInstallId(String(body?.installId || body?.targetId || ''));
+    const targetId = installId || String(body?.targetId || '*').trim().toUpperCase().slice(0, 32);
+    const edition = sanitizeEditionLabel(String(body?.edition || getEffectiveVendorEdition()));
+    const plan = String(body?.plan || 'FULL').trim().toUpperCase().slice(0, 24);
+    const status = String(body?.status || 'active').trim().toLowerCase().slice(0, 24);
+    const expiresAt = typeof body?.expiresAt === 'string' ? body.expiresAt.trim().slice(0, 40) : '';
+    const token = typeof body?.token === 'string' ? stripInvisibleChars(body.token).slice(0, 600) : '';
+    const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 240) : '';
+
+    let registry: Array<Record<string, unknown>> = [];
+    try {
+      const existingRaw = getShopSetting('vendor_remote_registry');
+      if (existingRaw) {
+        const parsed = JSON.parse(existingRaw);
+        if (Array.isArray(parsed)) registry = parsed as Array<Record<string, unknown>>;
+      }
+    } catch {
+      registry = [];
+    }
+
+    const entry = {
+      id: targetId,
+      edition,
+      plan,
+      status,
+      expiresAt: expiresAt || null,
+      token,
+      notes,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextRegistry = [
+      entry,
+      ...registry.filter((item) => String(item?.id || '').toUpperCase() !== targetId),
+    ].slice(0, 500);
+    setShopSetting('vendor_remote_registry', JSON.stringify(nextRegistry));
+
+    res.json({ ok: true, count: nextRegistry.length, entry });
   });
 
   if (process.env.NODE_ENV !== 'production') {

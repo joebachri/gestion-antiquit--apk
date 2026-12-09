@@ -4,6 +4,12 @@ import type {
   SignedLicensePayload,
   VendorKeyBundle,
 } from '../types';
+import {
+  LICENSE_V1_PREFIX,
+  VENDOR_PUB_PREFIX,
+  stripInvisibleChars,
+  verifyVendorLic1Token,
+} from './vendorRecoveryCrypto';
 
 export const DEFAULT_TRIAL_DAYS = 7;
 export const LICENSE_TOKEN_PREFIX = 'GALIC1.';
@@ -93,9 +99,19 @@ export function normalizeLicenseDeviceId(raw: string): string {
 }
 
 export function normalizePublicKeyInput(raw: string): string {
-  return String(raw || '')
-    .trim()
-    .replace(/\s+/g, '');
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const compact = stripInvisibleChars(str);
+  if (compact.toUpperCase().startsWith(VENDOR_PUB_PREFIX)) {
+    return `${VENDOR_PUB_PREFIX}${compact.slice(VENDOR_PUB_PREFIX.length)}`;
+  }
+  if (/BEGINPUBLICKEY/i.test(compact)) {
+    return str
+      .replace(/-----BEGIN PUBLIC KEY-----/gi, '')
+      .replace(/-----END PUBLIC KEY-----/gi, '')
+      .replace(/\s+/g, '');
+  }
+  return compact;
 }
 
 export function getBakedPublicKey(): string {
@@ -111,9 +127,12 @@ export function getBakedPublicKey(): string {
   return '';
 }
 
-async function importPublicKey(publicKeyB64: string): Promise<CryptoKey> {
+async function importPublicKey(publicKeyInput: string): Promise<CryptoKey> {
   const subtle = getSubtle();
-  const spkiBytes = base64ToBytes(normalizePublicKeyInput(publicKeyB64));
+  const normalized = normalizePublicKeyInput(publicKeyInput);
+  const spkiBytes = normalized.startsWith(VENDOR_PUB_PREFIX)
+    ? base64UrlToBytes(normalized.slice(VENDOR_PUB_PREFIX.length))
+    : base64ToBytes(normalized);
   return subtle.importKey(
     'spki',
     toArrayBuffer(spkiBytes),
@@ -311,14 +330,68 @@ export async function verifyLicenseToken(
   rawToken: string,
   publicKeyB64: string,
   currentDeviceId: string,
-  effectiveNow = new Date()
+  effectiveNow = new Date(),
+  options?: { installId?: string; edition?: string }
 ): Promise<{
   valid: boolean;
   expired?: boolean;
   reason?: string;
   payload?: SignedLicensePayload;
 }> {
-  const trimmed = String(rawToken || '').trim().replace(/\s+/g, '');
+  const trimmed = stripInvisibleChars(rawToken);
+  if (trimmed.toUpperCase().startsWith(LICENSE_V1_PREFIX)) {
+    const cleanPub = normalizePublicKeyInput(publicKeyB64);
+    if (!cleanPub) {
+      return { valid: false, reason: 'PUBLIC_KEY_NOT_CONFIGURED' };
+    }
+    const targetCandidate = (options?.installId || currentDeviceId || '').trim().toUpperCase();
+    const res = await verifyVendorLic1Token({
+      rawToken: trimmed,
+      publicKeyInput: cleanPub,
+      currentInstallId: targetCandidate,
+      currentEdition: options?.edition,
+      nowUnix: Math.floor(effectiveNow.getTime() / 1000),
+    });
+    if (!res.valid && res.reason === 'LICENSE_DEVICE_MISMATCH' && options?.installId && currentDeviceId) {
+      // Allow matching against deviceId fallback if target matched LIC-XXXX
+      const resAlt = await verifyVendorLic1Token({
+        rawToken: trimmed,
+        publicKeyInput: cleanPub,
+        currentInstallId: currentDeviceId.trim().toUpperCase(),
+        currentEdition: options?.edition,
+        nowUnix: Math.floor(effectiveNow.getTime() / 1000),
+      });
+      if (resAlt.valid) {
+        return {
+          valid: true,
+          payload: {
+            v: 1,
+            deviceId: currentDeviceId,
+            plan: resAlt.plan || 'lifetime',
+            issuedAt: resAlt.issuedAt || effectiveNow.toISOString(),
+            expiresAt: resAlt.expiresAt ?? null,
+            licenseId: resAlt.licenseId || 'LIC1',
+            licenseeName: resAlt.rawPlan || '',
+          },
+        };
+      }
+    }
+    if (!res.valid) {
+      return { valid: false, expired: res.expired, reason: res.reason };
+    }
+    return {
+      valid: true,
+      payload: {
+        v: 1,
+        deviceId: targetCandidate || currentDeviceId,
+        plan: res.plan || 'lifetime',
+        issuedAt: res.issuedAt || effectiveNow.toISOString(),
+        expiresAt: res.expiresAt ?? null,
+        licenseId: res.licenseId || 'LIC1',
+        licenseeName: res.rawPlan || '',
+      },
+    };
+  }
   if (!trimmed.startsWith(LICENSE_TOKEN_PREFIX)) {
     return { valid: false, reason: 'INVALID_LICENSE_FORMAT' };
   }
@@ -397,6 +470,8 @@ export async function computeLicenseStatus(params: {
   activatedAt?: string;
   publicKeyB64?: string;
   publicKeySource?: 'env' | 'settings' | 'none';
+  installId?: string;
+  edition?: string;
   now?: Date;
 }): Promise<LicenseStatusInfo> {
   const realNow = params.now || new Date();
@@ -422,7 +497,8 @@ export async function computeLicenseStatus(params: {
       params.activationToken,
       cleanPub,
       params.deviceId,
-      effectiveNow
+      effectiveNow,
+      { installId: params.installId, edition: params.edition }
     );
     if (check.valid && check.payload) {
       const expMs = check.payload.expiresAt ? new Date(check.payload.expiresAt).getTime() : null;

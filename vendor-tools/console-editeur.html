@@ -1,0 +1,1608 @@
+<!doctype html>
+<html lang="fr" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Console Éditeur — Gestion Antiquités (Hors-ligne ECDSA P-256)</title>
+  <style>
+    :root {
+      --bg: #f4f8f5;
+      --card: #ffffff;
+      --border: #cfe0d5;
+      --text: #0b1f16;
+      --muted: #3f6351;
+      --accent: #115e3b;
+      --accent-dark: #0b462b;
+      --accent-soft: #eaf5ee;
+      --warn-bg: #fff8e6;
+      --warn-border: #eab308;
+      --warn-text: #713f12;
+      --danger-bg: #fef2f2;
+      --danger-border: #ef4444;
+      --danger-text: #991b1b;
+      --ok-bg: #ecfdf5;
+      --ok-border: #10b981;
+      --ok-text: #065f46;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px 16px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.45rem;
+      color: var(--accent-dark);
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      gap: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 4px;
+      border-radius: 12px;
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .lang-btn.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .banner-danger {
+      background: var(--danger-bg);
+      border: 1.5px solid var(--danger-border);
+      color: var(--danger-text);
+      border-radius: 14px;
+      padding: 12px 16px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 10px rgba(11, 31, 22, 0.04);
+    }
+
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .card-head h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      color: var(--accent-dark);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+    }
+
+    .badge.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .badge.danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .badge.ok {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+    }
+
+    label.field-label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    input[type="url"],
+    select,
+    textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: #fbfdfc;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 0.88rem;
+      font-family: inherit;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
+      outline: 2px solid var(--accent);
+      border-color: var(--accent);
+      background: #ffffff;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      direction: ltr;
+      text-align: left;
+      unicode-bidi: plaintext;
+    }
+
+    textarea.mono {
+      min-height: 76px;
+      resize: vertical;
+      font-size: 0.8rem;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .btn,
+    a.btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 38px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.83rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .btn:hover,
+    a.btn:hover {
+      background: var(--accent-soft);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-dark);
+    }
+
+    .btn-wa {
+      background: #15803d;
+      border-color: #15803d;
+      color: #ffffff;
+    }
+
+    .btn-wa:hover {
+      background: #166534;
+    }
+
+    .btn-sm {
+      min-height: 32px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+    }
+
+    .btn-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .output-box {
+      margin-top: 12px;
+      border: 1.5px dashed var(--accent);
+      background: var(--accent-soft);
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    .output-token {
+      margin-top: 6px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      word-break: break-all;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+      direction: ltr;
+      text-align: left;
+      user-select: all;
+    }
+
+    .status-line {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      display: none;
+    }
+
+    .status-line.show {
+      display: block;
+    }
+
+    .status-line.ok {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .status-line.err {
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .status-line.warn {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .checkbox-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 6px;
+      cursor: pointer;
+    }
+
+    .parsed-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      background: #f8fbf9;
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+    }
+
+    .parsed-item span {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .parsed-item strong {
+      font-family: var(--mono);
+      direction: ltr;
+      display: inline-block;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+
+    th,
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+
+    html[dir="rtl"] th,
+    html[dir="rtl"] td {
+      text-align: right;
+    }
+
+    th {
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+      font-weight: 700;
+    }
+
+    .hint {
+      margin: 4px 0 0;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <h1 data-i18n="title">Console Éditeur — Gestion Antiquités</h1>
+        <p data-i18n="subtitle">Outil cryptographique 100% hors-ligne (ECDSA P-256 / SHA-256) — Déblocage Admin & Licences</p>
+      </div>
+      <div class="lang-switch">
+        <button type="button" id="btnLangFr" class="lang-btn active">Français</button>
+        <button type="button" id="btnLangAr" class="lang-btn">العربية</button>
+      </div>
+    </header>
+
+    <div class="banner-danger" data-i18n="confidentialWarning">
+      CONFIDENTIEL ÉDITEUR : Ne partagez JAMAIS votre clé privée (GAPRIV1...) ni ce fichier console-editeur.html. Gardez-les uniquement sur votre ordinateur personnel. En mémoire RAM uniquement (aucune sauvegarde automatique dans le navigateur).
+    </div>
+
+    <!-- SECTION 1 : PAIRES DE CLÉS ECDSA P-256 -->
+    <section class="card">
+      <div class="card-head">
+        <h2 data-i18n="sec1Title">1. Paire de clés Éditeur ECDSA P-256</h2>
+        <span id="keypairStatusBadge" class="badge warn" data-i18n="keypairEmptyBadge">Aucune clé chargée</span>
+      </div>
+
+      <div class="btn-row" style="margin-top: 0; margin-bottom: 12px;">
+        <button type="button" id="btnGenKeys" class="btn btn-primary" data-i18n="btnGenKeys">Générer une nouvelle paire ECDSA P-256</button>
+        <button type="button" id="btnTestPair" class="btn" data-i18n="btnTestPair">Tester la paire de clés</button>
+        <button type="button" id="btnCopyPub" class="btn" data-i18n="btnCopyPub">Copier Clé Publique</button>
+        <button type="button" id="btnExportJson" class="btn" data-i18n="btnExportJson">Exporter JSON</button>
+        <button type="button" id="btnImportJson" class="btn" data-i18n="btnImportJson">Importer JSON</button>
+        <input type="file" id="fileImportJson" accept=".json,application/json" class="hidden" />
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-label" data-i18n="privKeyLabel">Clé privée éditeur (GAPRIV1... ou PEM PKCS#8)</label>
+          <textarea id="privKeyInput" class="mono" placeholder="GAPRIV1...."></textarea>
+          <p class="hint" data-i18n="privKeyHint">Coller GAPRIV1... dérive automatiquement la clé publique GAPUB1... et l'empreinte SHA256.</p>
+        </div>
+        <div>
+          <label class="field-label" data-i18n="pubKeyLabel">Clé publique à copier dans l'app client (GAPUB1...)</label>
+          <textarea id="pubKeyInput" class="mono" placeholder="GAPUB1...." readonly></textarea>
+          <div style="margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <span class="field-label" style="margin:0;" data-i18n="fingerprintLabel">Empreinte :</span>
+            <strong id="fingerprintOut" class="mono" style="font-size: 0.84rem;">—</strong>
+          </div>
+        </div>
+      </div>
+
+      <div id="sec1Status" class="status-line"></div>
+    </section>
+
+    <!-- SECTION 2 : CH1 -> OK1 RÉINITIALISATION ADMIN -->
+    <section class="card">
+      <div class="card-head">
+        <h2 data-i18n="sec2Title">2. Déblocage Admin Client (CH1 → OK1)</h2>
+        <span id="chCountdownBadge" class="badge" data-i18n="chWaitingBadge">En attente d'un code CH1...</span>
+      </div>
+
+      <div>
+        <label class="field-label" data-i18n="chInputLabel">Code de demande client (CH1....)</label>
+        <textarea id="chRawInput" class="mono" placeholder="CH1.ALPHA.ABCD1234EF56.0123456789ABCDEF.1735689600"></textarea>
+      </div>
+
+      <div class="grid-3" style="margin-top: 10px;">
+        <div>
+          <label class="field-label" data-i18n="editionLabel">Édition</label>
+          <input type="text" id="chEditionInput" class="mono" value="ALPHA" />
+        </div>
+        <div>
+          <label class="field-label" data-i18n="installIdLabel">ID Installation client</label>
+          <input type="text" id="chInstallIdInput" class="mono" placeholder="ABCD1234EF56" />
+        </div>
+        <div>
+          <label class="field-label" data-i18n="nonceLabel">Nonce hex</label>
+          <input type="text" id="chNonceInput" class="mono" placeholder="0123456789ABCDEF" />
+        </div>
+        <div>
+          <label class="field-label" data-i18n="expUnixLabel">Expiration (Unix s)</label>
+          <input type="number" id="chExpInput" class="mono" placeholder="1735689600" />
+        </div>
+        <div>
+          <label class="field-label" data-i18n="clientStoreLabel">Nom boutique (optionnel)</label>
+          <input type="text" id="chStoreInput" placeholder="Ex: Antiquités Atlas" />
+        </div>
+        <div>
+          <label class="field-label" data-i18n="clientWaLabel">WhatsApp client (optionnel)</label>
+          <input type="text" id="chWaInput" class="mono" placeholder="+2126..." />
+        </div>
+      </div>
+
+      <div class="parsed-grid" id="chParsedBox">
+        <div class="parsed-item">
+          <span data-i18n="parsedValidUntil">Validité jusqu'au</span>
+          <strong id="chExpDateOut">—</strong>
+        </div>
+        <div class="parsed-item">
+          <span data-i18n="parsedRemaining">Temps restant</span>
+          <strong id="chRemainingOut">—</strong>
+        </div>
+        <div class="parsed-item">
+          <span data-i18n="parsedCanonical">Message signé</span>
+          <strong id="chCanonicalPreview">—</strong>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" id="btnSignOk1" class="btn btn-primary" data-i18n="btnSignOk1">Signer et générer le code OK1</button>
+      </div>
+
+      <div id="ok1OutputWrap" class="output-box hidden">
+        <label class="field-label" data-i18n="ok1OutLabel">Code de déblocage Admin à envoyer au client (OK1...) :</label>
+        <div id="ok1TokenOut" class="output-token"></div>
+        <div class="btn-row">
+          <button type="button" id="btnCopyOk1" class="btn" data-i18n="btnCopyOk1">Copier OK1</button>
+          <a id="btnSendOk1Wa" class="btn btn-wa" target="_blank" rel="noopener noreferrer" href="#" data-i18n="btnSendWa">Envoyer par WhatsApp</a>
+        </div>
+      </div>
+
+      <div id="sec2Status" class="status-line"></div>
+    </section>
+
+    <!-- SECTION 3 : LICENCES HORS-LIGNE LIC1 -->
+    <section class="card">
+      <div class="card-head">
+        <h2 data-i18n="sec3Title">3. Générateur de Licences Hors-ligne (LIC1)</h2>
+        <span class="badge" data-i18n="sec3Badge">ECDSA P-256 · Compatible app client</span>
+      </div>
+
+      <div class="grid-3">
+        <div>
+          <label class="field-label" data-i18n="licEditionLabel">Édition cible</label>
+          <input type="text" id="licEditionInput" class="mono" value="ALPHA" />
+          <label class="checkbox-inline">
+            <input type="checkbox" id="licEditionWildcard" />
+            <span data-i18n="wildcardEdition">Toutes éditions (*)</span>
+          </label>
+        </div>
+        <div>
+          <label class="field-label" data-i18n="licInstallLabel">ID Installation client</label>
+          <input type="text" id="licInstallInput" class="mono" placeholder="ABCD1234EF56" />
+          <label class="checkbox-inline">
+            <input type="checkbox" id="licInstallWildcard" />
+            <span data-i18n="wildcardInstall">Tout appareil (*)</span>
+          </label>
+        </div>
+        <div>
+          <label class="field-label" data-i18n="licPlanLabel">Plan de licence</label>
+          <select id="licPlanSelect">
+            <option value="FULL" data-i18n="planFull">FULL (Accès complet)</option>
+            <option value="SUB" data-i18n="planSub">SUB (Abonnement)</option>
+            <option value="TRIAL_EXT" data-i18n="planTrialExt">TRIAL_EXT (Prolongation essai)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top: 10px;">
+        <div>
+          <label class="field-label" data-i18n="licDaysLabel">Durée en jours (0 = illimité / à vie pour FULL)</label>
+          <input type="number" id="licDaysInput" class="mono" value="365" min="0" max="36500" />
+          <div class="preset-row">
+            <button type="button" class="btn btn-sm lic-preset" data-days="7">+7j</button>
+            <button type="button" class="btn btn-sm lic-preset" data-days="14">+14j</button>
+            <button type="button" class="btn btn-sm lic-preset" data-days="30">+30j</button>
+            <button type="button" class="btn btn-sm lic-preset" data-days="90">+90j</button>
+            <button type="button" class="btn btn-sm lic-preset" data-days="365">+365j</button>
+            <button type="button" class="btn btn-sm lic-preset" data-days="0" data-i18n="presetLifetime">Illimité (EXP=0)</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" data-i18n="licNotesLabel">Note client / Référence (optionnel)</label>
+          <input type="text" id="licNotesInput" placeholder="Ex: Boutique Casablanca — Paiement reçu" />
+          <label class="field-label" style="margin-top: 8px;" data-i18n="licWaLabel">WhatsApp client (optionnel)</label>
+          <input type="text" id="licWaInput" class="mono" placeholder="+2126..." />
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" id="btnGenLic1" class="btn btn-primary" data-i18n="btnGenLic1">Signer et générer la clé LIC1</button>
+      </div>
+
+      <div id="lic1OutputWrap" class="output-box hidden">
+        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;">
+          <label class="field-label" style="margin:0;" data-i18n="lic1OutLabel">Clé de licence signée (LIC1...) :</label>
+          <span id="lic1ExpirySummary" class="badge ok"></span>
+        </div>
+        <div id="lic1TokenOut" class="output-token"></div>
+        <div class="btn-row">
+          <button type="button" id="btnCopyLic1" class="btn" data-i18n="btnCopyLic1">Copier LIC1</button>
+          <a id="btnSendLic1Wa" class="btn btn-wa" target="_blank" rel="noopener noreferrer" href="#" data-i18n="btnSendWa">Envoyer par WhatsApp</a>
+          <button type="button" id="btnAddLicToRegistry" class="btn" data-i18n="btnAddToReg">Ajouter au registre en ligne ci-dessous</button>
+        </div>
+      </div>
+
+      <div id="sec3Status" class="status-line"></div>
+    </section>
+
+    <!-- SECTION 4 : REGISTRE EN LIGNE (GIST / SERVEUR EXPRESS) -->
+    <section class="card">
+      <div class="card-head">
+        <h2 data-i18n="sec4Title">4. Registre en ligne (GitHub Gist / Serveur Express)</h2>
+        <span id="regCountBadge" class="badge">0</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="thInstall">ID Installation</th>
+              <th data-i18n="thEdition">Édition</th>
+              <th data-i18n="thPlan">Plan</th>
+              <th data-i18n="thExpires">Expiration</th>
+              <th data-i18n="thNotes">Note</th>
+              <th data-i18n="thAction">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="regTableBody"></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top: 12px;">
+        <label class="field-label" data-i18n="regJsonLabel">JSON Registre (GitHub Gist)</label>
+        <textarea id="regJsonOut" class="mono" style="min-height: 120px;" readonly></textarea>
+        <div class="btn-row">
+          <button type="button" id="btnCopyRegJson" class="btn" data-i18n="btnCopyJson">Copier JSON</button>
+          <button type="button" id="btnDownloadRegJson" class="btn" data-i18n="btnDownloadJson">Télécharger registre.json</button>
+          <button type="button" id="btnClearReg" class="btn btn-danger" data-i18n="btnClearReg">Vider la liste</button>
+        </div>
+      </div>
+
+      <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+        <h3 style="margin: 0 0 8px; font-size: 0.94rem; color: var(--accent-dark);" data-i18n="serverPushTitle">Publication directe vers le serveur Express (POST /api/vendor/licenses)</h3>
+        <div class="grid-2">
+          <div>
+            <label class="field-label" data-i18n="serverUrlLabel">URL du serveur de l'application</label>
+            <input type="url" id="srvBaseUrlInput" class="mono" placeholder="https://votre-serveur.example.com" />
+          </div>
+          <div>
+            <label class="field-label" data-i18n="masterTokenLabel">Jeton VENDOR_MASTER_TOKEN (mémoire uniquement)</label>
+            <input type="password" id="srvMasterTokenInput" class="mono" placeholder="Bearer token..." />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btnPushServer" class="btn btn-primary" data-i18n="btnPushServer">Envoyer le dernier enregistrement au serveur</button>
+        </div>
+      </div>
+
+      <div id="sec4Status" class="status-line"></div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var I18N = {
+        fr: {
+          title: 'Console Éditeur — Gestion Antiquités',
+          subtitle: 'Outil cryptographique 100% hors-ligne (ECDSA P-256 / SHA-256) — Déblocage Admin & Licences',
+          confidentialWarning:
+            'CONFIDENTIEL ÉDITEUR : Ne partagez JAMAIS votre clé privée (GAPRIV1...) ni ce fichier console-editeur.html. Gardez-les uniquement sur votre ordinateur personnel. En mémoire RAM uniquement (aucune sauvegarde automatique dans le navigateur).',
+          sec1Title: '1. Paire de clés Éditeur ECDSA P-256',
+          keypairEmptyBadge: 'Aucune clé chargée',
+          keypairLoadedBadge: 'Paire prête',
+          keypairInvalidBadge: 'Clé invalide',
+          btnGenKeys: 'Générer une nouvelle paire ECDSA P-256',
+          btnTestPair: 'Tester la paire de clés',
+          btnCopyPub: 'Copier Clé Publique',
+          btnExportJson: 'Exporter JSON',
+          btnImportJson: 'Importer JSON',
+          privKeyLabel: 'Clé privée éditeur (GAPRIV1... ou PEM PKCS#8)',
+          privKeyHint: "Coller GAPRIV1... dérive automatiquement la clé publique GAPUB1... et l'empreinte SHA256.",
+          pubKeyLabel: "Clé publique à copier dans l'app client (GAPUB1...)",
+          fingerprintLabel: 'Empreinte :',
+          sec2Title: '2. Déblocage Admin Client (CH1 → OK1)',
+          chWaitingBadge: "En attente d'un code CH1...",
+          chInputLabel: 'Code de demande client (CH1....)',
+          editionLabel: 'Édition',
+          installIdLabel: 'ID Installation client',
+          nonceLabel: 'Nonce hex',
+          expUnixLabel: 'Expiration (Unix s)',
+          clientStoreLabel: 'Nom boutique (optionnel)',
+          clientWaLabel: 'WhatsApp client (optionnel)',
+          parsedValidUntil: "Validité jusqu'au",
+          parsedRemaining: 'Temps restant',
+          parsedCanonical: 'Message signé',
+          btnSignOk1: 'Signer et générer le code OK1',
+          ok1OutLabel: 'Code de déblocage Admin à envoyer au client (OK1...) :',
+          btnCopyOk1: 'Copier OK1',
+          btnSendWa: 'Envoyer par WhatsApp',
+          sec3Title: '3. Générateur de Licences Hors-ligne (LIC1)',
+          sec3Badge: 'ECDSA P-256 · Compatible app client',
+          licEditionLabel: 'Édition cible',
+          wildcardEdition: 'Toutes éditions (*)',
+          licInstallLabel: 'ID Installation client',
+          wildcardInstall: 'Tout appareil (*)',
+          licPlanLabel: 'Plan de licence',
+          planFull: 'FULL (Accès complet)',
+          planSub: 'SUB (Abonnement)',
+          planTrialExt: 'TRIAL_EXT (Prolongation essai)',
+          licDaysLabel: 'Durée en jours (0 = illimité / à vie pour FULL)',
+          presetLifetime: 'Illimité (EXP=0)',
+          licNotesLabel: 'Note client / Référence (optionnel)',
+          licWaLabel: 'WhatsApp client (optionnel)',
+          btnGenLic1: 'Signer et générer la clé LIC1',
+          lic1OutLabel: 'Clé de licence signée (LIC1...) :',
+          btnCopyLic1: 'Copier LIC1',
+          btnAddToReg: 'Ajouter au registre en ligne ci-dessous',
+          sec4Title: '4. Registre en ligne (GitHub Gist / Serveur Express)',
+          thInstall: 'ID Installation',
+          thEdition: 'Édition',
+          thPlan: 'Plan',
+          thExpires: 'Expiration',
+          thNotes: 'Note',
+          thAction: 'Actions',
+          regJsonLabel: 'JSON Registre (GitHub Gist)',
+          btnCopyJson: 'Copier JSON',
+          btnDownloadJson: 'Télécharger registre.json',
+          btnClearReg: 'Vider la liste',
+          serverPushTitle: "Publication directe vers le serveur Express (POST /api/vendor/licenses)",
+          serverUrlLabel: "URL du serveur de l'application",
+          masterTokenLabel: 'Jeton VENDOR_MASTER_TOKEN (mémoire uniquement)',
+          btnPushServer: 'Envoyer le dernier enregistrement au serveur',
+          msgPairGenerated: 'Nouvelle paire ECDSA P-256 générée en mémoire. Exportez le fichier JSON et conservez-le en lieu sûr.',
+          msgPairDerived: 'Clé publique GAPUB1... dérivée et vérifiée depuis votre clé privée.',
+          msgPairTestOk: 'Test cryptographique réussi : signature GA-KEYPAIR-CHECK (64 octets IEEE P1363) vérifiée avec GAPUB1.',
+          msgNeedPrivKey: "Veuillez d'abord générer ou importer une clé privée GAPRIV1 valable.",
+          msgPubCopied: 'Clé publique GAPUB1 copiée dans le presse-papiers.',
+          msgCopied: 'Copié dans le presse-papiers.',
+          msgJsonImported: 'Fichier clé éditeur importé et vérifié.',
+          msgJsonBad: 'Fichier JSON invalide ou clé privée corrompue.',
+          msgChInvalid: 'Champs CH1 incomplets ou expirés invalides (Édition, ID Installation >= 8 hex, Nonce >= 12 hex, Exp).',
+          msgChExpiredWarn: 'Attention : ce code CH1 est expiré ! Demandez au client de générer un nouveau code CH1.',
+          msgOk1Signed: 'Code OK1 généré et vérifié cryptographiquement (64 octets). Envoyez-le au client avant expiration.',
+          msgLic1Signed: 'Clé de licence LIC1 générée et vérifiée avec GAPUB1.',
+          msgAddedToReg: 'Licence ajoutée au registre ci-dessous.',
+          msgNeedRegItem: 'Ajoutez d’abord au moins une licence au registre.',
+          msgServerNeedParams: "Indiquez l'URL du serveur et le jeton VENDOR_MASTER_TOKEN.",
+          msgServerPushOk: 'Licence enregistrée sur le serveur avec succès.',
+          msgServerPushErr: 'Erreur lors de la publication serveur : ',
+          chValidLeft: 'Valide encore ',
+          chExpiredSince: 'Expiré depuis ',
+          lifetimeLabel: 'À vie (illimité)',
+          btnDelete: 'Suppr.',
+          waOk1Template:
+            'Bonjour{STORE},\nVoici votre code de déblocage Administrateur (valide 30 min avant expiration du code CH1) :\n\n{TOKEN}\n\nDans l\'application : Mot de passe oublié ? → Assistance Éditeur → Collez ce code OK1 puis choisissez votre nouveau mot de passe.',
+          waLic1Template:
+            'Bonjour,\nVoici votre clé d\'activation Gestion Antiquités ({PLAN}, validité : {EXPIRY}) :\n\n{TOKEN}\n\nOuvrez Licence & Activation dans l\'application et collez cette clé.',
+        },
+        ar: {
+          title: 'وحدة تحكم الناشر — إدارة التحف',
+          subtitle: 'أداة تشفير تعمل 100% دون إنترنت (ECDSA P-256 / SHA-256) — فك قفل المدير والتراخيص',
+          confidentialWarning:
+            'سري للناشر فقط: لا تشارك أبداً المفتاح الخاص (GAPRIV1...) ولا ملف console-editeur.html. احتفظ بهما على حاسوبك الشخصي فقط. يعمل في الذاكرة المؤقتة فقط ولا يحفظ المفاتيح في المتصفح.',
+          sec1Title: '1. زوج مفاتيح الناشر ECDSA P-256',
+          keypairEmptyBadge: 'لا يوجد مفتاح محمّل',
+          keypairLoadedBadge: 'الزوج جاهز',
+          keypairInvalidBadge: 'مفتاح غير صالح',
+          btnGenKeys: 'توليد زوج مفاتيح ECDSA P-256 جديد',
+          btnTestPair: 'اختبار تطابق المفاتيح',
+          btnCopyPub: 'نسخ المفتاح العام',
+          btnExportJson: 'تصدير JSON',
+          btnImportJson: 'استيراد JSON',
+          privKeyLabel: 'المفتاح الخاص للناشر (GAPRIV1... أو PEM PKCS#8)',
+          privKeyHint: 'لصق GAPRIV1... يستخرج تلقائياً المفتاح العام GAPUB1... وبصمة SHA256.',
+          pubKeyLabel: 'المفتاح العام لوضعه في تطبيق العميل (GAPUB1...)',
+          fingerprintLabel: 'البصمة:',
+          sec2Title: '2. فك قفل مدير العميل (CH1 → OK1)',
+          chWaitingBadge: 'في انتظار رمز طلب CH1...',
+          chInputLabel: 'رمز طلب العميل (CH1....)',
+          editionLabel: 'الإصدار',
+          installIdLabel: 'معرّف التثبيت',
+          nonceLabel: 'رمز Nonce (hex)',
+          expUnixLabel: 'الانتهاء (Unix s)',
+          clientStoreLabel: 'اسم المتجر (اختياري)',
+          clientWaLabel: 'واتساب العميل (اختياري)',
+          parsedValidUntil: 'صالح إلى غاية',
+          parsedRemaining: 'الوقت المتبقي',
+          parsedCanonical: 'النص الموقّع',
+          btnSignOk1: 'توقيع وتوليد رمز OK1',
+          ok1OutLabel: 'رمز فك القفل لإرساله إلى العميل (OK1...) :',
+          btnCopyOk1: 'نسخ OK1',
+          btnSendWa: 'إرسال عبر واتساب',
+          sec3Title: '3. مولّد تراخيص دون إنترنت (LIC1)',
+          sec3Badge: 'ECDSA P-256 · متوافق مع التطبيق',
+          licEditionLabel: 'الإصدار المستهدف',
+          wildcardEdition: 'جميع الإصدارات (*)',
+          licInstallLabel: 'معرّف تثبيت العميل',
+          wildcardInstall: 'كل الأجهزة (*)',
+          licPlanLabel: 'نوع الترخيص',
+          planFull: 'FULL (ترخيص كامل)',
+          planSub: 'SUB (اشتراك)',
+          planTrialExt: 'TRIAL_EXT (تمديد التجربة)',
+          licDaysLabel: 'المدة بالأيام (0 = مدى الحياة لخطة FULL)',
+          presetLifetime: 'مدى الحياة (EXP=0)',
+          licNotesLabel: 'ملاحظة العميل / مرجع (اختياري)',
+          licWaLabel: 'واتساب العميل (اختياري)',
+          btnGenLic1: 'توقيع وتوليد مفتاح LIC1',
+          lic1OutLabel: 'مفتاح الترخيص الموقّع (LIC1...) :',
+          btnCopyLic1: 'نسخ LIC1',
+          btnAddToReg: 'إضافة إلى السجل الإلكتروني أدناه',
+          sec4Title: '4. السجل الإلكتروني (GitHub Gist / خادم Express)',
+          thInstall: 'معرّف التثبيت',
+          thEdition: 'الإصدار',
+          thPlan: 'الخطة',
+          thExpires: 'الانتهاء',
+          thNotes: 'ملاحظة',
+          thAction: 'إجراء',
+          regJsonLabel: 'ملف JSON للسجل (GitHub Gist)',
+          btnCopyJson: 'نسخ JSON',
+          btnDownloadJson: 'تنزيل registre.json',
+          btnClearReg: 'إفراغ القائمة',
+          serverPushTitle: 'إرسال مباشر إلى خادم Express (POST /api/vendor/licenses)',
+          serverUrlLabel: 'رابط خادم التطبيق',
+          masterTokenLabel: 'رمز VENDOR_MASTER_TOKEN (في الذاكرة فقط)',
+          btnPushServer: 'إرسال آخر سجل إلى الخادم',
+          msgPairGenerated: 'تم توليد زوج مفاتيح ECDSA P-256 جديد في الذاكرة. قم بتصدير ملف JSON واحفظه في مكان آمن.',
+          msgPairDerived: 'تم استخراج والتحقق من المفتاح العام GAPUB1... انطلاقاً من المفتاح الخاص.',
+          msgPairTestOk: 'نجح الاختبار: تم توقيع GA-KEYPAIR-CHECK (64 بايت IEEE P1363) والتحقق منه بالمفتاح العام GAPUB1.',
+          msgNeedPrivKey: 'يرجى أولاً توليد أو إدخال مفتاح خاص GAPRIV1 صالح.',
+          msgPubCopied: 'تم نسخ المفتاح العام GAPUB1.',
+          msgCopied: 'تم النسخ إلى الحافظة.',
+          msgJsonImported: 'تم استيراد والتحقق من ملف مفاتيح الناشر بنجاح.',
+          msgJsonBad: 'ملف JSON غير صالح أو المفتاح الخاص تالف.',
+          msgChInvalid: 'حقول CH1 غير مكتملة أو غير صالحة.',
+          msgChExpiredWarn: 'تنبيه: رمز CH1 منتهي الصلاحية! اطلب من العميل توليد رمز CH1 جديد.',
+          msgOk1Signed: 'تم توليد رمز OK1 والتحقق من توقيعه (64 بايت). أرسله للعميل قبل انتهاء الصلاحية.',
+          msgLic1Signed: 'تم توليد مفتاح الترخيص LIC1 والتحقق منه عبر GAPUB1.',
+          msgAddedToReg: 'تمت إضافة الترخيص إلى السجل أدناه.',
+          msgNeedRegItem: 'أضف ترخيصاً واحداً على الأقل إلى السجل أولاً.',
+          msgServerNeedParams: 'يرجى إدخال رابط الخادم ورمز VENDOR_MASTER_TOKEN.',
+          msgServerPushOk: 'تم حفظ الترخيص على الخادم بنجاح.',
+          msgServerPushErr: 'خطأ أثناء الإرسال إلى الخادم: ',
+          chValidLeft: 'متبقي ',
+          chExpiredSince: 'منتهي منذ ',
+          lifetimeLabel: 'مدى الحياة',
+          btnDelete: 'حذف',
+          waOk1Template:
+            'مرحباً{STORE}،\nإليك رمز فك قفل المدير (صالح خلال مدة CH1) :\n\n{TOKEN}\n\nفي التطبيق: نسيت كلمة المرور؟ ← مساعدة الناشر ← الصق رمز OK1 واختر كلمة مرور جديدة.',
+          waLic1Template:
+            'مرحباً،\nإليك مفتاح تفعيل إدارة التحف ({PLAN}، الصلاحية: {EXPIRY}) :\n\n{TOKEN}\n\nافتح قسم الترخيص والتفعيل في التطبيق والصق هذا المفتاح.',
+        },
+      };
+
+      var currentLang = 'fr';
+      var activePrivKey = null; // CryptoKey (sign)
+      var activePubKey = null; // CryptoKey (verify)
+      var activeGapub = '';
+      var activeGapriv = '';
+      var activeFingerprint = '';
+      var lastGeneratedLicRecord = null;
+      var registryItems = [];
+
+      function tr(key) {
+        return (I18N[currentLang] && I18N[currentLang][key]) || I18N.fr[key] || key;
+      }
+
+      function stripInvisible(raw) {
+        return String(raw || '').replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\s]+/g, '');
+      }
+
+      function sanitizeEdition(raw) {
+        var cleaned = String(raw || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '')
+          .slice(0, 24);
+        return cleaned || 'ALPHA';
+      }
+
+      function bytesToHexUpper(bytes) {
+        var out = [];
+        for (var i = 0; i < bytes.length; i += 1) {
+          out.push(bytes[i].toString(16).padStart(2, '0').toUpperCase());
+        }
+        return out.join('');
+      }
+
+      function bytesToBase64Url(bytes) {
+        var bin = '';
+        for (var i = 0; i < bytes.length; i += 1) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+      }
+
+      function base64UrlToBytes(str) {
+        var clean = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+        var padded = clean + '==='.slice((clean.length + 3) % 4);
+        var bin = atob(padded);
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i += 1) {
+          out[i] = bin.charCodeAt(i);
+        }
+        return out;
+      }
+
+      function base64StandardToBytes(str) {
+        var bin = atob(String(str || '').trim());
+        var out = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i += 1) {
+          out[i] = bin.charCodeAt(i);
+        }
+        return out;
+      }
+
+      async function computeFingerprint(spkiBytes) {
+        var digest = await crypto.subtle.digest('SHA-256', spkiBytes);
+        return 'SHA256:' + bytesToHexUpper(new Uint8Array(digest)).slice(0, 12);
+      }
+
+      function setStatus(elId, type, text) {
+        var el = document.getElementById(elId);
+        if (!el) return;
+        el.className = 'status-line show ' + (type || 'ok');
+        el.textContent = text;
+      }
+
+      function clearStatus(elId) {
+        var el = document.getElementById(elId);
+        if (!el) return;
+        el.className = 'status-line';
+        el.textContent = '';
+      }
+
+      async function copyText(text) {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+          }
+        } catch (e) {
+          // fallback below
+        }
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (e) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      function setPairBadge(mode) {
+        var badge = document.getElementById('keypairStatusBadge');
+        if (!badge) return;
+        if (mode === 'loaded') {
+          badge.className = 'badge ok';
+          badge.textContent = tr('keypairLoadedBadge');
+        } else if (mode === 'invalid') {
+          badge.className = 'badge danger';
+          badge.textContent = tr('keypairInvalidBadge');
+        } else {
+          badge.className = 'badge warn';
+          badge.textContent = tr('keypairEmptyBadge');
+        }
+      }
+
+      async function loadFromPrivateKeyString(rawPriv) {
+        var trimmed = String(rawPriv || '').trim();
+        if (!trimmed) {
+          activePrivKey = null;
+          activePubKey = null;
+          activeGapub = '';
+          activeGapriv = '';
+          activeFingerprint = '';
+          document.getElementById('pubKeyInput').value = '';
+          document.getElementById('fingerprintOut').textContent = '—';
+          setPairBadge('empty');
+          return false;
+        }
+
+        var pkcs8Bytes = null;
+        var compact = stripInvisible(trimmed);
+        if (compact.toUpperCase().startsWith('GAPRIV1.')) {
+          pkcs8Bytes = base64UrlToBytes(compact.slice(8));
+        } else if (/BEGINPRIVATEKEY/i.test(compact)) {
+          var pemBody = trimmed
+            .replace(/-----BEGIN PRIVATE KEY-----/gi, '')
+            .replace(/-----END PRIVATE KEY-----/gi, '')
+            .replace(/\s+/g, '');
+          pkcs8Bytes = base64StandardToBytes(pemBody);
+        } else {
+          pkcs8Bytes = base64UrlToBytes(compact);
+        }
+
+        var privKey = await crypto.subtle.importKey(
+          'pkcs8',
+          pkcs8Bytes,
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['sign']
+        );
+
+        // Derive public key (x, y) via JWK and export standard SPKI
+        var jwk = await crypto.subtle.exportKey('jwk', privKey);
+        var pubJwk = {
+          kty: jwk.kty,
+          crv: jwk.crv,
+          x: jwk.x,
+          y: jwk.y,
+          ext: true,
+        };
+        var pubKey = await crypto.subtle.importKey(
+          'jwk',
+          pubJwk,
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['verify']
+        );
+        var spkiBuf = await crypto.subtle.exportKey('spki', pubKey);
+        var spkiBytes = new Uint8Array(spkiBuf);
+        var pkcs8ReExport = new Uint8Array(await crypto.subtle.exportKey('pkcs8', privKey));
+
+        activePrivKey = privKey;
+        activePubKey = pubKey;
+        activeGapub = 'GAPUB1.' + bytesToBase64Url(spkiBytes);
+        activeGapriv = 'GAPRIV1.' + bytesToBase64Url(pkcs8ReExport);
+        activeFingerprint = await computeFingerprint(spkiBytes);
+
+        document.getElementById('privKeyInput').value = activeGapriv;
+        document.getElementById('pubKeyInput').value = activeGapub;
+        document.getElementById('fingerprintOut').textContent = activeFingerprint;
+        setPairBadge('loaded');
+        return true;
+      }
+
+      async function generateNewKeypair() {
+        var pair = await crypto.subtle.generateKey(
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['sign', 'verify']
+        );
+        var pkcs8Bytes = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+        var spkiBytes = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
+
+        activePrivKey = pair.privateKey;
+        activePubKey = pair.publicKey;
+        activeGapriv = 'GAPRIV1.' + bytesToBase64Url(pkcs8Bytes);
+        activeGapub = 'GAPUB1.' + bytesToBase64Url(spkiBytes);
+        activeFingerprint = await computeFingerprint(spkiBytes);
+
+        document.getElementById('privKeyInput').value = activeGapriv;
+        document.getElementById('pubKeyInput').value = activeGapub;
+        document.getElementById('fingerprintOut').textContent = activeFingerprint;
+        setPairBadge('loaded');
+        setStatus('sec1Status', 'ok', tr('msgPairGenerated'));
+      }
+
+      async function signCanonical(messageStr) {
+        if (!activePrivKey || !activePubKey) {
+          throw new Error('NO_KEY');
+        }
+        var bytes = new TextEncoder().encode(messageStr);
+        var sigBuf = await crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          activePrivKey,
+          bytes
+        );
+        var sigBytes = new Uint8Array(sigBuf);
+        if (sigBytes.length !== 64) {
+          throw new Error('SIG_LEN_' + sigBytes.length);
+        }
+        var ok = await crypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          activePubKey,
+          sigBytes,
+          bytes
+        );
+        if (!ok) {
+          throw new Error('SELF_VERIFY_FAILED');
+        }
+        return bytesToBase64Url(sigBytes);
+      }
+
+      async function testLoadedKeypair() {
+        if (!activePrivKey || !activePubKey) {
+          setStatus('sec1Status', 'err', tr('msgNeedPrivKey'));
+          return;
+        }
+        try {
+          var sig = await signCanonical('GA-KEYPAIR-CHECK');
+          setStatus('sec1Status', 'ok', tr('msgPairTestOk') + ' (' + sig.slice(0, 14) + '...)');
+        } catch (e) {
+          setStatus('sec1Status', 'err', String(e && e.message ? e.message : e));
+        }
+      }
+
+      function parseAndFillCh1(raw) {
+        var cleaned = stripInvisible(raw);
+        var m = cleaned.match(/CH1\.([A-Z0-9_-]{1,24})\.([A-F0-9]{8,16})\.([A-F0-9]{12,32})\.(\d+)/i);
+        if (!m) return;
+        document.getElementById('chEditionInput').value = sanitizeEdition(m[1]);
+        document.getElementById('chInstallIdInput').value = m[2].toUpperCase();
+        document.getElementById('chNonceInput').value = m[3].toUpperCase();
+        document.getElementById('chExpInput').value = m[4];
+        updateChCountdown();
+      }
+
+      function formatDuration(seconds) {
+        var abs = Math.abs(Math.floor(seconds));
+        var mins = Math.floor(abs / 60);
+        var secs = abs % 60;
+        var hours = Math.floor(mins / 60);
+        if (hours > 0) {
+          return hours + 'h ' + String(mins % 60).padStart(2, '0') + 'm ' + String(secs).padStart(2, '0') + 's';
+        }
+        return mins + ' min ' + String(secs).padStart(2, '0') + ' s';
+      }
+
+      function updateChCountdown() {
+        var ed = sanitizeEdition(document.getElementById('chEditionInput').value);
+        var iid = String(document.getElementById('chInstallIdInput').value || '').trim().toUpperCase();
+        var nonce = String(document.getElementById('chNonceInput').value || '').trim().toUpperCase();
+        var exp = Number(document.getElementById('chExpInput').value || 0);
+        var badge = document.getElementById('chCountdownBadge');
+        var expOut = document.getElementById('chExpDateOut');
+        var remOut = document.getElementById('chRemainingOut');
+        var canOut = document.getElementById('chCanonicalPreview');
+
+        if (ed && iid && nonce && exp > 0) {
+          canOut.textContent = 'GA-VENDOR-RECOVER-V1|' + ed + '|' + iid + '|' + nonce + '|' + exp;
+        } else {
+          canOut.textContent = '—';
+        }
+
+        if (!Number.isFinite(exp) || exp <= 0) {
+          expOut.textContent = '—';
+          remOut.textContent = '—';
+          badge.className = 'badge';
+          badge.textContent = tr('chWaitingBadge');
+          return;
+        }
+
+        expOut.textContent = new Date(exp * 1000).toLocaleString(currentLang === 'ar' ? 'ar-MA' : 'fr-FR');
+        var diff = exp - Math.floor(Date.now() / 1000);
+        if (diff > 0) {
+          var txt = tr('chValidLeft') + formatDuration(diff);
+          remOut.textContent = txt;
+          badge.className = 'badge ok';
+          badge.textContent = txt;
+        } else {
+          var txtExp = tr('chExpiredSince') + formatDuration(diff);
+          remOut.textContent = txtExp;
+          badge.className = 'badge danger';
+          badge.textContent = txtExp;
+        }
+      }
+
+      function buildWaLink(phoneRaw, messageText) {
+        var digits = String(phoneRaw || '').replace(/\D+/g, '');
+        var base = digits ? 'https://wa.me/' + digits : 'https://wa.me/';
+        return base + '?text=' + encodeURIComponent(messageText);
+      }
+
+      function renderRegistry() {
+        var tbody = document.getElementById('regTableBody');
+        var badge = document.getElementById('regCountBadge');
+        var jsonOut = document.getElementById('regJsonOut');
+        while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+
+        badge.textContent = String(registryItems.length);
+        for (var i = 0; i < registryItems.length; i += 1) {
+          (function (idx, item) {
+            var trEl = document.createElement('tr');
+            var td1 = document.createElement('td');
+            td1.className = 'mono';
+            td1.textContent = item.targetId;
+            var td2 = document.createElement('td');
+            td2.className = 'mono';
+            td2.textContent = item.edition;
+            var td3 = document.createElement('td');
+            td3.className = 'mono';
+            td3.textContent = item.plan;
+            var td4 = document.createElement('td');
+            td4.textContent = item.expiresAt ? item.expiresAt.slice(0, 10) : tr('lifetimeLabel');
+            var td5 = document.createElement('td');
+            td5.textContent = item.notes || '—';
+            var td6 = document.createElement('td');
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-sm btn-danger';
+            delBtn.textContent = tr('btnDelete');
+            delBtn.addEventListener('click', function () {
+              registryItems.splice(idx, 1);
+              renderRegistry();
+            });
+            td6.appendChild(delBtn);
+            trEl.appendChild(td1);
+            trEl.appendChild(td2);
+            trEl.appendChild(td3);
+            trEl.appendChild(td4);
+            trEl.appendChild(td5);
+            trEl.appendChild(td6);
+            tbody.appendChild(trEl);
+          })(i, registryItems[i]);
+        }
+
+        var payload = {
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          licenses: registryItems,
+        };
+        jsonOut.value = JSON.stringify(payload, null, 2);
+      }
+
+      function applyLanguage(lang) {
+        currentLang = lang === 'ar' ? 'ar' : 'fr';
+        document.documentElement.lang = currentLang;
+        document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+        document.getElementById('btnLangFr').classList.toggle('active', currentLang === 'fr');
+        document.getElementById('btnLangAr').classList.toggle('active', currentLang === 'ar');
+
+        var nodes = document.querySelectorAll('[data-i18n]');
+        for (var i = 0; i < nodes.length; i += 1) {
+          var key = nodes[i].getAttribute('data-i18n');
+          if (key) nodes[i].textContent = tr(key);
+        }
+        setPairBadge(activePrivKey ? 'loaded' : 'empty');
+        updateChCountdown();
+        renderRegistry();
+      }
+
+      document.getElementById('btnLangFr').addEventListener('click', function () {
+        applyLanguage('fr');
+      });
+      document.getElementById('btnLangAr').addEventListener('click', function () {
+        applyLanguage('ar');
+      });
+
+      document.getElementById('btnGenKeys').addEventListener('click', function () {
+        clearStatus('sec1Status');
+        generateNewKeypair().catch(function (e) {
+          setPairBadge('invalid');
+          setStatus('sec1Status', 'err', String(e && e.message ? e.message : e));
+        });
+      });
+
+      document.getElementById('btnTestPair').addEventListener('click', function () {
+        clearStatus('sec1Status');
+        testLoadedKeypair();
+      });
+
+      document.getElementById('privKeyInput').addEventListener('input', function () {
+        clearStatus('sec1Status');
+        var val = document.getElementById('privKeyInput').value;
+        loadFromPrivateKeyString(val)
+          .then(function (ok) {
+            if (ok) setStatus('sec1Status', 'ok', tr('msgPairDerived'));
+          })
+          .catch(function () {
+            activePrivKey = null;
+            activePubKey = null;
+            activeGapub = '';
+            activeFingerprint = '';
+            document.getElementById('pubKeyInput').value = '';
+            document.getElementById('fingerprintOut').textContent = '—';
+            setPairBadge('invalid');
+          });
+      });
+
+      document.getElementById('btnCopyPub').addEventListener('click', function () {
+        if (!activeGapub) {
+          setStatus('sec1Status', 'err', tr('msgNeedPrivKey'));
+          return;
+        }
+        copyText(activeGapub).then(function (ok) {
+          if (ok) setStatus('sec1Status', 'ok', tr('msgPubCopied'));
+        });
+      });
+
+      document.getElementById('btnExportJson').addEventListener('click', function () {
+        if (!activeGapriv || !activeGapub) {
+          setStatus('sec1Status', 'err', tr('msgNeedPrivKey'));
+          return;
+        }
+        var data = {
+          version: 1,
+          algorithm: 'ECDSA-P256-SHA256',
+          curve: 'P-256',
+          publicKey: activeGapub,
+          privateKey: activeGapriv,
+          fingerprint: activeFingerprint,
+          createdAt: new Date().toISOString(),
+        };
+        var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'gestion-antiquites-editeur-' + activeFingerprint.replace(':', '-') + '.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+
+      document.getElementById('btnImportJson').addEventListener('click', function () {
+        document.getElementById('fileImportJson').click();
+      });
+
+      document.getElementById('fileImportJson').addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result || '{}'));
+            var priv = parsed.privateKey || parsed.gapriv || '';
+            if (!priv) throw new Error('missing privateKey');
+            loadFromPrivateKeyString(priv)
+              .then(function () {
+                setStatus('sec1Status', 'ok', tr('msgJsonImported'));
+              })
+              .catch(function () {
+                setPairBadge('invalid');
+                setStatus('sec1Status', 'err', tr('msgJsonBad'));
+              });
+          } catch (err) {
+            setPairBadge('invalid');
+            setStatus('sec1Status', 'err', tr('msgJsonBad'));
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('chRawInput').addEventListener('input', function (e) {
+        parseAndFillCh1(e.target.value);
+      });
+
+      ['chEditionInput', 'chInstallIdInput', 'chNonceInput', 'chExpInput'].forEach(function (id) {
+        document.getElementById(id).addEventListener('input', updateChCountdown);
+      });
+
+      document.getElementById('btnSignOk1').addEventListener('click', function () {
+        clearStatus('sec2Status');
+        if (!activePrivKey || !activePubKey) {
+          setStatus('sec2Status', 'err', tr('msgNeedPrivKey'));
+          return;
+        }
+        var edition = sanitizeEdition(document.getElementById('chEditionInput').value);
+        var installId = String(document.getElementById('chInstallIdInput').value || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-F0-9]/g, '');
+        var nonce = String(document.getElementById('chNonceInput').value || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-F0-9]/g, '');
+        var exp = Number(document.getElementById('chExpInput').value || 0);
+
+        if (!edition || installId.length < 8 || nonce.length < 12 || !Number.isSafeInteger(exp) || exp <= 0) {
+          setStatus('sec2Status', 'err', tr('msgChInvalid'));
+          return;
+        }
+
+        var canonical = 'GA-VENDOR-RECOVER-V1|' + edition + '|' + installId + '|' + nonce + '|' + exp;
+        signCanonical(canonical)
+          .then(function (sigB64Url) {
+            var ok1 = 'OK1.' + nonce + '.' + exp + '.' + sigB64Url;
+            document.getElementById('ok1TokenOut').textContent = ok1;
+            document.getElementById('ok1OutputWrap').classList.remove('hidden');
+
+            var store = String(document.getElementById('chStoreInput').value || '').trim();
+            var waText = tr('waOk1Template')
+              .replace('{STORE}', store ? ' (' + store + ')' : '')
+              .replace('{TOKEN}', ok1);
+            var waPhone = document.getElementById('chWaInput').value;
+            document.getElementById('btnSendOk1Wa').href = buildWaLink(waPhone, waText);
+
+            var nowUnix = Math.floor(Date.now() / 1000);
+            if (nowUnix > exp) {
+              setStatus('sec2Status', 'warn', tr('msgChExpiredWarn'));
+            } else {
+              setStatus('sec2Status', 'ok', tr('msgOk1Signed'));
+            }
+          })
+          .catch(function (err) {
+            setStatus('sec2Status', 'err', String(err && err.message ? err.message : err));
+          });
+      });
+
+      document.getElementById('btnCopyOk1').addEventListener('click', function () {
+        var tok = document.getElementById('ok1TokenOut').textContent;
+        if (!tok) return;
+        copyText(tok).then(function (ok) {
+          if (ok) setStatus('sec2Status', 'ok', tr('msgCopied'));
+        });
+      });
+
+      document.getElementById('licEditionWildcard').addEventListener('change', function (e) {
+        var inp = document.getElementById('licEditionInput');
+        inp.disabled = e.target.checked;
+        if (e.target.checked) inp.value = '*';
+        else if (inp.value === '*') inp.value = 'ALPHA';
+      });
+
+      document.getElementById('licInstallWildcard').addEventListener('change', function (e) {
+        var inp = document.getElementById('licInstallInput');
+        inp.disabled = e.target.checked;
+        if (e.target.checked) inp.value = '*';
+        else if (inp.value === '*') inp.value = '';
+      });
+
+      var presetBtns = document.querySelectorAll('.lic-preset');
+      for (var p = 0; p < presetBtns.length; p += 1) {
+        presetBtns[p].addEventListener('click', function () {
+          document.getElementById('licDaysInput').value = this.getAttribute('data-days') || '30';
+        });
+      }
+
+      document.getElementById('btnGenLic1').addEventListener('click', function () {
+        clearStatus('sec3Status');
+        if (!activePrivKey || !activePubKey) {
+          setStatus('sec3Status', 'err', tr('msgNeedPrivKey'));
+          return;
+        }
+
+        var edWild = document.getElementById('licEditionWildcard').checked;
+        var edRaw = document.getElementById('licEditionInput').value;
+        var edition = edWild || String(edRaw || '').trim() === '*' ? '*' : sanitizeEdition(edRaw);
+
+        var idWild = document.getElementById('licInstallWildcard').checked;
+        var idRaw = String(document.getElementById('licInstallInput').value || '').trim().toUpperCase();
+        var targetId = idWild || idRaw === '*' || !idRaw ? '*' : idRaw.replace(/[^A-F0-9]/g, '');
+
+        var plan = String(document.getElementById('licPlanSelect').value || 'FULL').trim().toUpperCase();
+        var days = Math.max(0, Math.floor(Number(document.getElementById('licDaysInput').value || 0)));
+        var issuedUnix = Math.floor(Date.now() / 1000);
+        var expUnix = days === 0 && plan === 'FULL' ? 0 : issuedUnix + Math.max(1, days) * 86400;
+
+        var nonceBytes = new Uint8Array(6);
+        crypto.getRandomValues(nonceBytes);
+        var nonce = bytesToHexUpper(nonceBytes);
+
+        var canonical =
+          'GA-LICENSE-V1|' +
+          edition +
+          '|' +
+          targetId +
+          '|' +
+          plan +
+          '|' +
+          expUnix +
+          '|' +
+          issuedUnix +
+          '|' +
+          nonce;
+
+        signCanonical(canonical)
+          .then(function (sigB64Url) {
+            var token =
+              'LIC1.' +
+              edition +
+              '.' +
+              targetId +
+              '.' +
+              plan +
+              '.' +
+              expUnix +
+              '.' +
+              issuedUnix +
+              '.' +
+              nonce +
+              '.' +
+              sigB64Url;
+
+            var expiresAtIso = expUnix > 0 ? new Date(expUnix * 1000).toISOString() : '';
+            var expiryHuman = expUnix > 0
+              ? new Date(expUnix * 1000).toLocaleDateString(currentLang === 'ar' ? 'ar-MA' : 'fr-FR')
+              : tr('lifetimeLabel');
+
+            document.getElementById('lic1TokenOut').textContent = token;
+            document.getElementById('lic1ExpirySummary').textContent = expiryHuman;
+            document.getElementById('lic1OutputWrap').classList.remove('hidden');
+
+            var waText = tr('waLic1Template')
+              .replace('{PLAN}', plan)
+              .replace('{EXPIRY}', expiryHuman)
+              .replace('{TOKEN}', token);
+            document.getElementById('btnSendLic1Wa').href = buildWaLink(
+              document.getElementById('licWaInput').value,
+              waText
+            );
+
+            lastGeneratedLicRecord = {
+              installId: targetId === '*' ? '' : targetId,
+              targetId: targetId,
+              edition: edition,
+              plan: plan,
+              status: 'active',
+              expiresAt: expiresAtIso,
+              issuedAt: new Date(issuedUnix * 1000).toISOString(),
+              token: token,
+              notes: String(document.getElementById('licNotesInput').value || '').trim(),
+            };
+            setStatus('sec3Status', 'ok', tr('msgLic1Signed'));
+          })
+          .catch(function (err) {
+            setStatus('sec3Status', 'err', String(err && err.message ? err.message : err));
+          });
+      });
+
+      document.getElementById('btnCopyLic1').addEventListener('click', function () {
+        var tok = document.getElementById('lic1TokenOut').textContent;
+        if (!tok) return;
+        copyText(tok).then(function (ok) {
+          if (ok) setStatus('sec3Status', 'ok', tr('msgCopied'));
+        });
+      });
+
+      document.getElementById('btnAddLicToRegistry').addEventListener('click', function () {
+        if (!lastGeneratedLicRecord) return;
+        registryItems.push(Object.assign({}, lastGeneratedLicRecord));
+        renderRegistry();
+        setStatus('sec3Status', 'ok', tr('msgAddedToReg'));
+      });
+
+      document.getElementById('btnCopyRegJson').addEventListener('click', function () {
+        copyText(document.getElementById('regJsonOut').value).then(function (ok) {
+          if (ok) setStatus('sec4Status', 'ok', tr('msgCopied'));
+        });
+      });
+
+      document.getElementById('btnDownloadRegJson').addEventListener('click', function () {
+        var blob = new Blob([document.getElementById('regJsonOut').value], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'registre-licences.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+
+      document.getElementById('btnClearReg').addEventListener('click', function () {
+        registryItems = [];
+        renderRegistry();
+      });
+
+      document.getElementById('btnPushServer').addEventListener('click', function () {
+        clearStatus('sec4Status');
+        var record = registryItems.length > 0 ? registryItems[registryItems.length - 1] : lastGeneratedLicRecord;
+        if (!record) {
+          setStatus('sec4Status', 'err', tr('msgNeedRegItem'));
+          return;
+        }
+        var baseUrl = String(document.getElementById('srvBaseUrlInput').value || '').trim().replace(/\/+$/, '');
+        var token = String(document.getElementById('srvMasterTokenInput').value || '').trim();
+        if (!baseUrl || !token) {
+          setStatus('sec4Status', 'err', tr('msgServerNeedParams'));
+          return;
+        }
+
+        fetch(baseUrl + '/api/vendor/licenses', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
+          body: JSON.stringify(record),
+        })
+          .then(function (res) {
+            if (!res.ok) {
+              return res.text().then(function (txt) {
+                throw new Error(res.status + ' ' + txt);
+              });
+            }
+            return res.json();
+          })
+          .then(function () {
+            setStatus('sec4Status', 'ok', tr('msgServerPushOk'));
+          })
+          .catch(function (err) {
+            setStatus('sec4Status', 'err', tr('msgServerPushErr') + String(err && err.message ? err.message : err));
+          });
+      });
+
+      setInterval(updateChCountdown, 1000);
+      applyLanguage('fr');
+    })();
+  </script>
+</body>
+</html>

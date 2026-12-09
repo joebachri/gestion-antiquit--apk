@@ -1306,6 +1306,13 @@ export interface AuthSessionInfo {
   activeBranchName: string;
   branches: Branch[];
   usersSummary: PublicUserSummary[];
+  installId: string;
+  edition: string;
+  vendorRecoveryConfigured: boolean;
+  vendorRecoveryPublicKey: string;
+  vendorRecoveryFingerprint: string;
+  vendorPublicKeyPinnedByEnv: boolean;
+  vendorSupportWhatsapp: string;
 }
 
 export interface AppFullBackupPayload {

@@ -118,7 +118,7 @@ import {
   localExportFullBackupZip,
   localClearSecurityEvents,
   localClearSecurityLockouts,
-  localGetAdminRecoverChallenge,
+  localCreateVendorChallenge,
   localGetAuthStatus,
   localGetLicenseStatus,
   localGetProductDigitalFile,
@@ -164,7 +164,9 @@ import {
   localUpdateSupplier,
   localUpdateSupplierPurchase,
   localUpdateUser,
+  localUpdateVendorSettings,
   localUpdateWarehouse,
+  localVendorRecover,
 } from './storage';
 import { getExchangeRates, setExchangeRates } from './currency';
 import { buildDigitalFileFromQrSnapshot } from './qr';
@@ -224,7 +226,9 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<globa
     !input.startsWith('/api/auth/login') &&
     !input.startsWith('/api/auth/admin/unlock') &&
     !input.startsWith('/api/auth/admin/login') &&
-    !input.startsWith('/api/auth/admin/recover')
+    !input.startsWith('/api/auth/admin/recover') &&
+    !input.startsWith('/api/auth/admin/vendor-challenge') &&
+    !input.startsWith('/api/auth/admin/vendor-recover')
   ) {
     authUnauthorizedListener?.();
   }
@@ -354,25 +358,10 @@ export async function lockAdminApi(): Promise<{ ok: true; token: string; auth: A
   return data;
 }
 
-export async function fetchAdminRecoverChallengeApi(): Promise<{ challenge: string }> {
-  if (isNative()) {
-    return localGetAdminRecoverChallenge();
-  }
-  try {
-    const res = await apiFetch('/api/auth/admin/recover-challenge', { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP error');
-    return (await res.json()) as { challenge: string };
-  } catch {
-    return localGetAdminRecoverChallenge();
-  }
-}
-
 export async function recoverAdminPasswordApi(payload: {
-  method: 'security_question' | 'recovery_key' | 'master_code';
+  method: 'security_question' | 'recovery_key';
   answer?: string;
   recoveryKey?: string;
-  masterCode?: string;
-  challenge?: string;
   newPassword: string;
 }): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
   if (isNative()) {
@@ -392,6 +381,71 @@ export async function recoverAdminPasswordApi(payload: {
   };
   if (data.token) setAuthToken(data.token);
   return data;
+}
+
+export async function createVendorRecoveryChallengeApi(): Promise<{
+  ok: true;
+  challengeCode: string;
+  edition: string;
+  installId: string;
+  expiresAt: string;
+}> {
+  if (isNative()) {
+    return localCreateVendorChallenge();
+  }
+  const res = await apiFetch('/api/auth/admin/vendor-challenge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await throwIfHttpError(res, 'VENDOR_CHALLENGE_FAILED');
+  return (await res.json()) as {
+    ok: true;
+    challengeCode: string;
+    edition: string;
+    installId: string;
+    expiresAt: string;
+  };
+}
+
+export async function vendorRecoverAdminPasswordApi(payload: {
+  unlockCode: string;
+  newPassword: string;
+}): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
+  if (isNative()) {
+    return localVendorRecover(payload);
+  }
+  const res = await apiFetch('/api/auth/admin/vendor-recover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  await throwIfHttpError(res, 'INVALID_RECOVERY_PROOF');
+  const data = (await res.json()) as {
+    ok: true;
+    token: string;
+    recoveryKey: string;
+    auth: AuthSessionInfo;
+  };
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
+export async function updateVendorRecoverySettingsApi(payload: {
+  currentPassword?: string;
+  publicKey?: string;
+  edition?: string;
+  supportWhatsapp?: string;
+}): Promise<{ ok: true; auth: AuthSessionInfo }> {
+  if (isNative()) {
+    return localUpdateVendorSettings(payload);
+  }
+  const res = await apiFetch('/api/auth/admin/vendor-settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  await throwIfHttpError(res, 'VENDOR_SETTINGS_UPDATE_FAILED');
+  return (await res.json()) as { ok: true; auth: AuthSessionInfo };
 }
 
 export async function updateAdminSecurityApi(payload: {

@@ -90,11 +90,21 @@ import {
   getYYMM,
 } from './docNumbers';
 import { extractPrefixLetter } from './image';
+import { mergeRecordsById } from './mergeRecords';
 import {
-  buildChallengeCode,
-  mergeRecordsById,
-  verifyMasterRecoveryCode,
-} from './masterRecovery';
+  createVendorRecoveryChallenge,
+  generateInstallId,
+  generateOfflineRecoveryKey,
+  getEnvEditionLabel,
+  getPinnedVendorPublicKeyRaw,
+  normalizeOfflineRecoveryKey,
+  normalizeRecoveryAnswer,
+  parseAndNormalizeVendorPublicKey,
+  sanitizeEditionLabel,
+  sanitizeInstallId,
+  stripInvisibleChars,
+  verifyVendorUnlockCode,
+} from './vendorRecoveryCrypto';
 import {
   DEFAULT_TRIAL_DAYS,
   computeLicenseStatus,
@@ -399,8 +409,74 @@ async function ensureLocalLicenseInitialized(db: IDBDatabase): Promise<{
   };
 }
 
+async function getOrCreateLocalVendorContext(db: IDBDatabase): Promise<{
+  installId: string;
+  edition: string;
+  gapub: string;
+  fingerprint: string;
+  pinnedByEnv: boolean;
+  supportWhatsapp: string;
+}> {
+  const [savedInstallRaw, savedEditionRaw, savedPubRaw, savedWaRaw] = await Promise.all([
+    getSettingVal(db, 'vendor_install_id'),
+    getSettingVal(db, 'vendor_edition'),
+    getSettingVal(db, 'vendor_recovery_public_key'),
+    getSettingVal(db, 'vendor_support_whatsapp'),
+  ]);
+
+  let installId = sanitizeInstallId(savedInstallRaw);
+  if (!installId) {
+    installId = generateInstallId();
+    await setSettingVal(db, 'vendor_install_id', installId);
+  }
+  const edition = savedEditionRaw.trim()
+    ? sanitizeEditionLabel(savedEditionRaw)
+    : getEnvEditionLabel();
+
+  let gapub = '';
+  let fingerprint = '';
+  let pinnedByEnv = false;
+
+  const pinnedRaw = getPinnedVendorPublicKeyRaw();
+  if (pinnedRaw) {
+    const parsedPinned = await parseAndNormalizeVendorPublicKey(pinnedRaw);
+    if (parsedPinned) {
+      gapub = parsedPinned.gapub;
+      fingerprint = parsedPinned.fingerprint;
+      pinnedByEnv = true;
+    }
+  }
+  if (!gapub && savedPubRaw.trim()) {
+    const parsedSaved = await parseAndNormalizeVendorPublicKey(savedPubRaw);
+    if (parsedSaved) {
+      gapub = parsedSaved.gapub;
+      fingerprint = parsedSaved.fingerprint;
+    }
+  }
+
+  return {
+    installId,
+    edition,
+    gapub,
+    fingerprint,
+    pinnedByEnv,
+    supportWhatsapp: savedWaRaw.trim(),
+  };
+}
+
 async function computeLocalLicenseStatusFromDb(db: IDBDatabase): Promise<LicenseStatusInfo> {
-  const state = await ensureLocalLicenseInitialized(db);
+  const [state, vendorCtx] = await Promise.all([
+    ensureLocalLicenseInitialized(db),
+    getOrCreateLocalVendorContext(db),
+  ]);
+  const effectivePub = state.publicKeyB64 || vendorCtx.gapub;
+  const effectivePubSource = state.publicKeyB64
+    ? state.publicKeySource
+    : vendorCtx.gapub
+      ? vendorCtx.pinnedByEnv
+        ? 'env'
+        : 'settings'
+      : 'none';
   return computeLicenseStatus({
     deviceId: state.deviceId,
     trialStartedAt: state.trialStartedAt,
@@ -408,8 +484,10 @@ async function computeLocalLicenseStatusFromDb(db: IDBDatabase): Promise<License
     trialDays: state.trialDays,
     activationToken: state.activationToken,
     activatedAt: state.activatedAt,
-    publicKeyB64: state.publicKeyB64,
-    publicKeySource: state.publicKeySource,
+    publicKeyB64: effectivePub,
+    publicKeySource: effectivePubSource,
+    installId: vendorCtx.installId,
+    edition: vendorCtx.edition,
   });
 }
 
@@ -457,13 +535,19 @@ export async function localActivateLicense(
   rawToken: string,
   optionalPublicKeyB64?: string
 ): Promise<{ ok: true; license: LicenseStatusInfo }> {
-  const token = String(rawToken || '').trim().replace(/\s+/g, '');
+  const token = stripInvisibleChars(rawToken);
   if (!token) {
     throw new Error('INVALID_LICENSE_FORMAT');
   }
   const db = await openDb();
-  const state = await ensureLocalLicenseInitialized(db);
-  const candidatePub = state.publicKeyB64 || normalizePublicKeyInput(optionalPublicKeyB64 || '');
+  const [state, vendorCtx] = await Promise.all([
+    ensureLocalLicenseInitialized(db),
+    getOrCreateLocalVendorContext(db),
+  ]);
+  const candidatePub =
+    state.publicKeyB64 ||
+    vendorCtx.gapub ||
+    normalizePublicKeyInput(optionalPublicKeyB64 || '');
   if (!candidatePub) {
     throw new Error('PUBLIC_KEY_NOT_CONFIGURED');
   }
@@ -471,7 +555,10 @@ export async function localActivateLicense(
   const lastSeenMs = new Date(state.lastSeenAt).getTime();
   const effectiveNow =
     Number.isFinite(lastSeenMs) && lastSeenMs > now.getTime() ? new Date(lastSeenMs) : now;
-  const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow);
+  const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow, {
+    installId: vendorCtx.installId,
+    edition: vendorCtx.edition,
+  });
   if (!verification.valid) {
     throw new Error(verification.reason || 'INVALID_LICENSE_SIGNATURE');
   }
@@ -4775,11 +4862,65 @@ async function verifyLocalSecret(
 }
 
 function generateLocalRecoveryKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(6));
-  const hex = Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
-    .join('');
-  return `GA-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+  return generateOfflineRecoveryKey();
+}
+
+const LOCAL_RECOVER_GUARD_KEY = 'ga_local_recover_guard_v1';
+
+interface LocalRateGuardError extends Error {
+  retryAfterSeconds?: number;
+}
+
+function assertLocalRecoverNotLocked(): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_RECOVER_GUARD_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { failedCount?: number; lockedUntilMs?: number };
+    const now = Date.now();
+    if (parsed.lockedUntilMs && parsed.lockedUntilMs > now) {
+      const err: LocalRateGuardError = new Error('RATE_LIMITED_LOCKOUT');
+      err.retryAfterSeconds = Math.max(1, Math.ceil((parsed.lockedUntilMs - now) / 1000));
+      throw err;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'RATE_LIMITED_LOCKOUT') throw err;
+  }
+}
+
+function recordLocalRecoverFailure(policy: SecurityPolicy): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_RECOVER_GUARD_KEY);
+    const parsed = raw ? (JSON.parse(raw) as { failedCount?: number; lockedUntilMs?: number }) : {};
+    const nextCount = (Number(parsed.failedCount) || 0) + 1;
+    const maxAttempts = Math.max(3, Number(policy.maxFailedAttempts) || 5);
+    if (nextCount >= maxAttempts) {
+      const lockMs = Math.max(1, Number(policy.lockoutMinutes) || 15) * 60_000;
+      localStorage.setItem(
+        LOCAL_RECOVER_GUARD_KEY,
+        JSON.stringify({ failedCount: nextCount, lockedUntilMs: Date.now() + lockMs })
+      );
+    } else {
+      localStorage.setItem(
+        LOCAL_RECOVER_GUARD_KEY,
+        JSON.stringify({ failedCount: nextCount, lockedUntilMs: 0 })
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearLocalRecoverFailures(): void {
+  try {
+    localStorage.removeItem(LOCAL_RECOVER_GUARD_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function isLocalStrongPasswordValid(pwd: string, requireStrong: boolean): boolean {
+  if (!requireStrong) return pwd.length >= 4;
+  return pwd.length >= 8 && /[A-Za-z]/.test(pwd) && /\d/.test(pwd);
 }
 
 async function ensureDefaultLocalBranch(db: IDBDatabase): Promise<Branch> {
@@ -4819,6 +4960,7 @@ export async function localGetAuthStatus(): Promise<AuthSessionInfo> {
   const adminHash = (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_password_hash'))?.value || '';
   const recoveryQuestion = (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_question'))?.value || '';
   const adminConfigured = Boolean(adminHash);
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
 
   let activeUser: AppUser | null = null;
   if (localAuthState.authenticated && localAuthState.userId) {
@@ -4872,6 +5014,13 @@ export async function localGetAuthStatus(): Promise<AuthSessionInfo> {
       defaultBranchId: u.defaultBranchId || defBranch.id,
       isAdmin: u.isAdmin,
     })),
+    installId: vendorCtx.installId,
+    edition: vendorCtx.edition,
+    vendorRecoveryConfigured: Boolean(vendorCtx.gapub),
+    vendorRecoveryPublicKey: vendorCtx.gapub,
+    vendorRecoveryFingerprint: vendorCtx.fingerprint,
+    vendorPublicKeyPinnedByEnv: vendorCtx.pinnedByEnv,
+    vendorSupportWhatsapp: vendorCtx.supportWhatsapp,
   };
 }
 
@@ -4883,7 +5032,7 @@ export async function localAdminSetup(payload: {
   const db = await openDb();
   const defBranch = await ensureDefaultLocalBranch(db);
   const pwd = await hashLocalSecret(payload.password);
-  const ans = await hashLocalSecret(payload.recoveryAnswer.trim().toLowerCase());
+  const ans = await hashLocalSecret(normalizeRecoveryAnswer(payload.recoveryAnswer));
   const recoveryKey = generateLocalRecoveryKey();
   const rKeyHash = await hashLocalSecret(recoveryKey.toUpperCase());
 
@@ -4967,81 +5116,211 @@ export async function localAdminLock(): Promise<{ ok: true; token: string; auth:
   return { ok: true, token: 'local-session', auth: await localGetAuthStatus() };
 }
 
-async function getOrCreateLocalMasterSeed(db: IDBDatabase): Promise<string> {
-  const existing = await getFromStore<{ key: string; value: string }>(
-    db,
-    STORE_SETTINGS,
-    'master_recovery_seed'
-  );
-  if (existing?.value && existing.value.trim().length >= 4) {
-    return existing.value.trim().toUpperCase();
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  const seed = Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
-    .join('')
-    .slice(0, 6);
-  await putInStore(db, STORE_SETTINGS, { key: 'master_recovery_seed', value: seed });
-  return seed;
-}
-
-export async function localGetAdminRecoverChallenge(): Promise<{ challenge: string }> {
-  const db = await openDb();
-  const seed = await getOrCreateLocalMasterSeed(db);
-  return { challenge: buildChallengeCode(seed, new Date()) };
-}
-
 export async function localAdminRecover(payload: {
-  method: 'security_question' | 'recovery_key' | 'master_code';
+  method: 'security_question' | 'recovery_key';
   answer?: string;
   recoveryKey?: string;
-  masterCode?: string;
-  challenge?: string;
   newPassword: string;
 }): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
+  assertLocalRecoverNotLocked();
   const db = await openDb();
+  const policy = await readLocalSecurityPolicy(db);
+  if (payload.newPassword.length < 4) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+  if (!isLocalStrongPasswordValid(payload.newPassword, policy.requireStrongPasswords)) {
+    throw new Error('WEAK_PASSWORD');
+  }
+
   let ok = false;
-  if (payload.method === 'master_code' || payload.masterCode) {
-    const seed = await getOrCreateLocalMasterSeed(db);
-    const expectedChallenge = buildChallengeCode(seed, new Date());
-    const provided = (payload.challenge || expectedChallenge).trim().toUpperCase();
-    if (provided === expectedChallenge.toUpperCase()) {
-      ok = await verifyMasterRecoveryCode(expectedChallenge, payload.masterCode || '');
-    }
-  } else if (payload.method === 'recovery_key') {
+  if (payload.method === 'recovery_key') {
     ok = await verifyLocalSecret(
-      (payload.recoveryKey || '').trim().toUpperCase(),
+      normalizeOfflineRecoveryKey(payload.recoveryKey || ''),
       (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_hash'))?.value || '',
       (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_key_salt'))?.value || ''
     );
   } else {
     ok = await verifyLocalSecret(
-      (payload.answer || '').trim().toLowerCase(),
+      normalizeRecoveryAnswer(payload.answer || ''),
       (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_hash'))?.value || '',
       (await getFromStore<{ key: string; value: string }>(db, STORE_SETTINGS, 'admin_recovery_answer_salt'))?.value || ''
     );
   }
-  if (!ok) throw new Error('INVALID_RECOVERY_PROOF');
+  if (!ok) {
+    recordLocalRecoverFailure(policy);
+    throw new Error('INVALID_RECOVERY_PROOF');
+  }
 
+  clearLocalRecoverFailures();
   const pwd = await hashLocalSecret(payload.newPassword);
   const newRecoveryKey = generateLocalRecoveryKey();
   const keyHash = await hashLocalSecret(newRecoveryKey.toUpperCase());
-  await putInStore(db, STORE_SETTINGS, { key: 'admin_password_hash', value: pwd.hash });
-  await putInStore(db, STORE_SETTINGS, { key: 'admin_password_salt', value: pwd.salt });
-  await putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_key_hash', value: keyHash.hash });
-  await putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_key_salt', value: keyHash.salt });
+  await Promise.all([
+    putInStore(db, STORE_SETTINGS, { key: 'admin_password_hash', value: pwd.hash }),
+    putInStore(db, STORE_SETTINGS, { key: 'admin_password_salt', value: pwd.salt }),
+    putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_key_hash', value: keyHash.hash }),
+    putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_key_salt', value: keyHash.salt }),
+    putInStore(db, STORE_SETTINGS, { key: 'vendor_active_challenge_hash', value: '' }),
+    putInStore(db, STORE_SETTINGS, { key: 'vendor_active_challenge_exp', value: '' }),
+    putInStore(db, STORE_SETTINGS, { key: 'vendor_active_challenge_edition', value: '' }),
+  ]);
 
   const defBranch = await ensureDefaultLocalBranch(db);
   localAuthState = {
     authenticated: true,
-    userId: localAuthState.userId || 'admin',
-    userName: localAuthState.userName || 'Administrateur',
-    isAdmin: localAuthState.userId ? localAuthState.isAdmin : true,
+    userId: 'admin',
+    userName: 'Administrateur',
+    isAdmin: true,
     adminUnlocked: true,
     branchId: localAuthState.branchId || defBranch.id,
     branchName: localAuthState.branchName || defBranch.name,
   };
   return { ok: true, token: 'local-session', recoveryKey: newRecoveryKey, auth: await localGetAuthStatus() };
+}
+
+export async function localCreateVendorChallenge(): Promise<{
+  ok: true;
+  challengeCode: string;
+  edition: string;
+  installId: string;
+  expiresAt: string;
+}> {
+  assertLocalRecoverNotLocked();
+  const db = await openDb();
+  const adminHash = await getSettingVal(db, 'admin_password_hash');
+  if (!adminHash) {
+    throw new Error('ADMIN_NOT_CONFIGURED');
+  }
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  if (!vendorCtx.gapub) {
+    throw new Error('VENDOR_RECOVERY_NOT_CONFIGURED');
+  }
+  const created = await createVendorRecoveryChallenge({
+    edition: vendorCtx.edition,
+    installId: vendorCtx.installId,
+  });
+  await Promise.all([
+    setSettingVal(db, 'vendor_active_challenge_hash', created.nonceHash),
+    setSettingVal(db, 'vendor_active_challenge_exp', String(created.exp)),
+    setSettingVal(db, 'vendor_active_challenge_edition', created.edition),
+  ]);
+  return {
+    ok: true,
+    challengeCode: created.challengeCode,
+    edition: created.edition,
+    installId: created.installId,
+    expiresAt: created.expiresAt,
+  };
+}
+
+export async function localVendorRecover(payload: {
+  unlockCode: string;
+  newPassword: string;
+}): Promise<{ ok: true; token: string; recoveryKey: string; auth: AuthSessionInfo }> {
+  assertLocalRecoverNotLocked();
+  const db = await openDb();
+  const policy = await readLocalSecurityPolicy(db);
+  const adminHash = await getSettingVal(db, 'admin_password_hash');
+  if (!adminHash) {
+    throw new Error('ADMIN_NOT_CONFIGURED');
+  }
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  if (!vendorCtx.gapub) {
+    throw new Error('VENDOR_RECOVERY_NOT_CONFIGURED');
+  }
+  if (payload.newPassword.length < 4) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+  if (!isLocalStrongPasswordValid(payload.newPassword, policy.requireStrongPasswords)) {
+    throw new Error('WEAK_PASSWORD');
+  }
+
+  const [storedNonceHash, storedExpRaw, storedEdition] = await Promise.all([
+    getSettingVal(db, 'vendor_active_challenge_hash'),
+    getSettingVal(db, 'vendor_active_challenge_exp'),
+    getSettingVal(db, 'vendor_active_challenge_edition'),
+  ]);
+  const storedExp = Number(storedExpRaw.trim() || '0');
+
+  const verification = await verifyVendorUnlockCode({
+    rawUnlockCode: payload.unlockCode || '',
+    publicKeyInput: vendorCtx.gapub,
+    storedEdition: storedEdition.trim() || vendorCtx.edition,
+    storedInstallId: vendorCtx.installId,
+    storedNonceHash: storedNonceHash.trim(),
+    storedExp,
+  });
+
+  if (verification.ok === false) {
+    recordLocalRecoverFailure(policy);
+    throw new Error(verification.errorCode);
+  }
+
+  clearLocalRecoverFailures();
+  const pwd = await hashLocalSecret(payload.newPassword);
+  const newRecoveryKey = generateLocalRecoveryKey();
+  const keyHash = await hashLocalSecret(newRecoveryKey.toUpperCase());
+  await Promise.all([
+    setSettingVal(db, 'admin_password_hash', pwd.hash),
+    setSettingVal(db, 'admin_password_salt', pwd.salt),
+    setSettingVal(db, 'admin_recovery_key_hash', keyHash.hash),
+    setSettingVal(db, 'admin_recovery_key_salt', keyHash.salt),
+    setSettingVal(db, 'vendor_active_challenge_hash', ''),
+    setSettingVal(db, 'vendor_active_challenge_exp', ''),
+    setSettingVal(db, 'vendor_active_challenge_edition', ''),
+  ]);
+
+  const defBranch = await ensureDefaultLocalBranch(db);
+  localAuthState = {
+    authenticated: true,
+    userId: 'admin',
+    userName: 'Administrateur',
+    isAdmin: true,
+    adminUnlocked: true,
+    branchId: localAuthState.branchId || defBranch.id,
+    branchName: localAuthState.branchName || defBranch.name,
+  };
+  return {
+    ok: true,
+    token: 'local-session',
+    recoveryKey: newRecoveryKey,
+    auth: await localGetAuthStatus(),
+  };
+}
+
+export async function localUpdateVendorSettings(payload: {
+  currentPassword?: string;
+  publicKey?: string;
+  edition?: string;
+  supportWhatsapp?: string;
+}): Promise<{ ok: true; auth: AuthSessionInfo }> {
+  const db = await openDb();
+  const hash = await getSettingVal(db, 'admin_password_hash');
+  const salt = await getSettingVal(db, 'admin_password_salt');
+  if (hash && !(await verifyLocalSecret(payload.currentPassword || '', hash, salt))) {
+    throw new Error('INVALID_ADMIN_PASSWORD');
+  }
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  if (!vendorCtx.pinnedByEnv && typeof payload.publicKey === 'string') {
+    const trimmedPub = payload.publicKey.trim();
+    if (!trimmedPub) {
+      await setSettingVal(db, 'vendor_recovery_public_key', '');
+    } else {
+      const parsed = await parseAndNormalizeVendorPublicKey(trimmedPub);
+      if (!parsed) {
+        throw new Error('INVALID_VENDOR_PUBLIC_KEY');
+      }
+      await setSettingVal(db, 'vendor_recovery_public_key', parsed.gapub);
+    }
+  }
+  if (typeof payload.edition === 'string') {
+    await setSettingVal(db, 'vendor_edition', sanitizeEditionLabel(payload.edition));
+  }
+  if (typeof payload.supportWhatsapp === 'string') {
+    const cleanWa = payload.supportWhatsapp.replace(/[^0-9+]/g, '').slice(0, 24);
+    await setSettingVal(db, 'vendor_support_whatsapp', cleanWa);
+  }
+  return { ok: true, auth: await localGetAuthStatus() };
 }
 
 export async function localAdminUpdate(payload: {
@@ -5070,8 +5349,8 @@ export async function localAdminUpdate(payload: {
       value: payload.recoveryQuestion.trim(),
     });
   }
-  if (payload.recoveryAnswer?.trim()) {
-    const ans = await hashLocalSecret(payload.recoveryAnswer.trim().toLowerCase());
+  if (normalizeRecoveryAnswer(payload.recoveryAnswer || '')) {
+    const ans = await hashLocalSecret(normalizeRecoveryAnswer(payload.recoveryAnswer || ''));
     await putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_answer_hash', value: ans.hash });
     await putInStore(db, STORE_SETTINGS, { key: 'admin_recovery_answer_salt', value: ans.salt });
   }

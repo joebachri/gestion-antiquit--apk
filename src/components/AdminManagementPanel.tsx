@@ -53,7 +53,7 @@ import {
   updateAdminSecurityApi,
   updateSecurityPolicyApi,
 } from '../utils/api';
-import { MasterRecoveryVendorCard } from './MasterRecoveryVendorCard';
+import { VendorRecoverySettingsCard } from './VendorRecoverySettingsCard';
 import { LicenseVendorCard } from './LicenseVendorCard';
 
 interface AdminManagementPanelProps {
@@ -1333,7 +1333,12 @@ export function AdminManagementPanel({
         </div>
       </div>
 
-      <MasterRecoveryVendorCard lang={lang} onNotify={onNotify} />
+      <VendorRecoverySettingsCard
+        lang={lang}
+        authInfo={authInfo}
+        onRefreshAuth={onRefreshAuth}
+        onNotify={onNotify}
+      />
 
       <LicenseVendorCard
         lang={lang}
