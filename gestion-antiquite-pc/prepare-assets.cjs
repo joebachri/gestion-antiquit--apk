@@ -43,6 +43,21 @@ async function main() {
 
   console.log('[gestion antiquite PC] Bundling Express + SQLite backend...');
   const esbuild = loadEsbuild();
+  const defaultVendorPubKey = (
+    process.env.VENDOR_RECOVERY_PUBLIC_KEY ||
+    process.env.VITE_VENDOR_RECOVERY_PUBLIC_KEY ||
+    ''
+  ).trim();
+  const defaultAppEdition = (process.env.APP_EDITION_LABEL || 'ALPHA').trim() || 'ALPHA';
+  const defaultTrialDays = String(
+    Math.max(1, Math.min(365, Number.parseInt(process.env.LICENSE_TRIAL_DAYS || '7', 10) || 7))
+  );
+  const defaultLicenseRemoteUrl = (
+    process.env.LICENSE_REMOTE_URL ||
+    process.env.VITE_LICENSE_REMOTE_URL ||
+    ''
+  ).trim();
+
   await esbuild.build({
     entryPoints: [path.join(rootDir, 'server.ts')],
     outfile: path.join(appOutDir, 'server.mjs'),
@@ -51,6 +66,13 @@ async function main() {
     format: 'esm',
     target: 'node20',
     sourcemap: false,
+    define: {
+      __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
+      __VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
+      __DEFAULT_APP_EDITION__: JSON.stringify(defaultAppEdition),
+      __DEFAULT_TRIAL_DAYS__: JSON.stringify(defaultTrialDays),
+      __DEFAULT_LICENSE_REMOTE_URL__: JSON.stringify(defaultLicenseRemoteUrl),
+    },
     external: [
       'better-sqlite3',
       'express',

@@ -51,6 +51,10 @@ jobs:
           VITE_BASE_PATH: ${{ steps.meta.outputs.pages_base }}
           VITE_STATIC_MODE: "true"
           VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
+          VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
+          APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
+          LICENSE_TRIAL_DAYS: ${{ vars.LICENSE_TRIAL_DAYS || '7' }}
+          LICENSE_REMOTE_URL: ${{ vars.LICENSE_REMOTE_URL || secrets.LICENSE_REMOTE_URL }}
         run: npm run build
 
       - name: Prepare GitHub Pages SPA fallback (.nojekyll & 404.html)

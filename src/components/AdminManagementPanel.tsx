@@ -24,7 +24,7 @@ import type {
   AuthSessionInfo,
   Branch,
   Language,
-  LicenseStatusInfo,
+  LicenseInfo,
   SecurityOverview,
   SecurityPolicy,
   SecuritySeverity,
@@ -61,8 +61,9 @@ interface AdminManagementPanelProps {
   activeTab: 'branches' | 'users' | 'security';
   authInfo: AuthSessionInfo;
   warehouses: Warehouse[];
-  licenseStatus?: LicenseStatusInfo | null;
+  licenseStatus?: LicenseInfo | null;
   onRefreshAuth: () => Promise<void>;
+  onLicenseUpdated?: (next: LicenseInfo) => void;
   onNotify?: (message: string) => void;
   onShowRecoveryKey?: (key: string) => void;
   onOpenLicenseModal?: () => void;
@@ -113,6 +114,7 @@ export function AdminManagementPanel({
   warehouses,
   licenseStatus,
   onRefreshAuth,
+  onLicenseUpdated,
   onNotify,
   onShowRecoveryKey,
   onOpenLicenseModal,
@@ -1342,7 +1344,12 @@ export function AdminManagementPanel({
 
       <LicenseVendorCard
         lang={lang}
+        authInfo={authInfo}
         licenseStatus={licenseStatus}
+        showConfig={true}
+        onRefreshAuth={onRefreshAuth}
+        onLicenseUpdated={onLicenseUpdated}
+        onNotify={onNotify}
         onOpenLicenseModal={onOpenLicenseModal}
         onOpenVendorStudio={onOpenVendorStudio}
       />

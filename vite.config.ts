@@ -22,6 +22,14 @@ export default defineConfig(() => {
     process.env.VITE_APP_EDITION_LABEL ||
     'ALPHA'
   ).trim();
+  const defaultTrialDays = String(
+    Math.max(1, Math.min(365, Number.parseInt(process.env.LICENSE_TRIAL_DAYS || '7', 10) || 7))
+  );
+  const defaultLicenseRemoteUrl = (
+    process.env.LICENSE_REMOTE_URL ||
+    process.env.VITE_LICENSE_REMOTE_URL ||
+    ''
+  ).trim();
 
   return {
     base,
@@ -29,7 +37,10 @@ export default defineConfig(() => {
     define: {
       __DEFAULT_PUBLIC_APP_URL__: JSON.stringify(defaultPublicAppUrl),
       __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
+      __VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
       __DEFAULT_APP_EDITION__: JSON.stringify(defaultAppEdition),
+      __DEFAULT_TRIAL_DAYS__: JSON.stringify(defaultTrialDays),
+      __DEFAULT_LICENSE_REMOTE_URL__: JSON.stringify(defaultLicenseRemoteUrl),
     },
     resolve: {
       alias: {

@@ -33,7 +33,9 @@ import type {
   InventoryAdjustmentPayload,
   InventorySummary,
   Language,
-  LicenseStatusInfo,
+  LicenseInfo,
+  LicensePlanKind,
+  LicenseStatusKind,
   PaymentInstrument,
   PaymentInstrumentPayload,
   PaymentInstrumentStatus,
@@ -92,10 +94,13 @@ import {
 import { extractPrefixLetter } from './image';
 import { mergeRecordsById } from './mergeRecords';
 import {
+  clampTrialDays,
   createVendorRecoveryChallenge,
   generateInstallId,
   generateOfflineRecoveryKey,
   getEnvEditionLabel,
+  getEnvRemoteLicenseUrl,
+  getEnvTrialDays,
   getPinnedVendorPublicKeyRaw,
   normalizeOfflineRecoveryKey,
   normalizeRecoveryAnswer,
@@ -103,17 +108,9 @@ import {
   sanitizeEditionLabel,
   sanitizeInstallId,
   stripInvisibleChars,
+  verifyVendorLicenseCodeWeb,
   verifyVendorUnlockCode,
 } from './vendorRecoveryCrypto';
-import {
-  DEFAULT_TRIAL_DAYS,
-  computeLicenseStatus,
-  generateLicenseDeviceId,
-  getBakedPublicKey,
-  normalizePublicKeyInput,
-  notifyLocalLicenseExpired,
-  verifyLicenseToken,
-} from './licensing';
 import { createFullPermissions, normalizeUserPermissions } from './permissions';
 import { populateBilingualProductFields } from './productTranslation';
 import lanternImg from '../assets/images/antique_copper_lantern_1794787509666.jpg';
@@ -250,40 +247,63 @@ function deleteFromStore(db: IDBDatabase, storeName: string, key: string): Promi
 }
 
 const LOCAL_LICENSE_ANCHOR_KEY = 'ga_lic_anchor_v1';
+const LOCAL_LICENSE_MIRROR_KEY = 'ga_license_mirror_v1';
 
-interface LocalLicenseAnchor {
-  deviceId?: string;
+interface LocalLicenseMirror {
+  installId?: string;
   trialStartedAt?: string;
   lastSeenAt?: string;
   trialDays?: number;
-  activationToken?: string;
+  offlineToken?: string;
   activatedAt?: string;
   publicKeyB64?: string;
+  remoteUrl?: string;
+  remoteStatus?: string;
+  remotePlan?: string;
+  remoteExpiresAt?: string;
+  remoteTrialDays?: string;
+  remoteMessage?: string;
+  remoteLastCheckedAt?: string;
 }
 
-function readLocalLicenseAnchor(): LocalLicenseAnchor {
+function readLocalLicenseMirror(): LocalLicenseMirror {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return {};
-    const raw = window.localStorage.getItem(LOCAL_LICENSE_ANCHOR_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as LocalLicenseAnchor;
+    const raw = window.localStorage.getItem(LOCAL_LICENSE_MIRROR_KEY);
+    if (raw) {
+      return JSON.parse(raw) as LocalLicenseMirror;
+    }
+    const legacyRaw = window.localStorage.getItem(LOCAL_LICENSE_ANCHOR_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as Record<string, unknown>;
+      return {
+        trialStartedAt: typeof legacy.trialStartedAt === 'string' ? legacy.trialStartedAt : undefined,
+        lastSeenAt: typeof legacy.lastSeenAt === 'string' ? legacy.lastSeenAt : undefined,
+        trialDays: typeof legacy.trialDays === 'number' ? legacy.trialDays : undefined,
+        offlineToken:
+          typeof legacy.activationToken === 'string' ? legacy.activationToken : undefined,
+        activatedAt: typeof legacy.activatedAt === 'string' ? legacy.activatedAt : undefined,
+        publicKeyB64: typeof legacy.publicKeyB64 === 'string' ? legacy.publicKeyB64 : undefined,
+      };
+    }
+    return {};
   } catch {
     return {};
   }
 }
 
-function writeLocalLicenseAnchor(anchor: LocalLicenseAnchor): void {
+function writeLocalLicenseMirror(mirror: LocalLicenseMirror): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(LOCAL_LICENSE_ANCHOR_KEY, JSON.stringify(anchor));
+    window.localStorage.setItem(LOCAL_LICENSE_MIRROR_KEY, JSON.stringify(mirror));
   } catch {
     // ignore storage quota errors
   }
 }
 
 function pickEarliestIso(a: string, b: string, fallback: string): string {
-  const ma = a ? new Date(a).getTime() : NaN;
-  const mb = b ? new Date(b).getTime() : NaN;
+  const ma = a ? Date.parse(a) : NaN;
+  const mb = b ? Date.parse(b) : NaN;
   if (Number.isFinite(ma) && Number.isFinite(mb)) {
     return ma <= mb ? new Date(ma).toISOString() : new Date(mb).toISOString();
   }
@@ -293,8 +313,8 @@ function pickEarliestIso(a: string, b: string, fallback: string): string {
 }
 
 function pickLatestIso(a: string, b: string, fallback: string): string {
-  const ma = a ? new Date(a).getTime() : NaN;
-  const mb = b ? new Date(b).getTime() : NaN;
+  const ma = a ? Date.parse(a) : NaN;
+  const mb = b ? Date.parse(b) : NaN;
   if (Number.isFinite(ma) && Number.isFinite(mb)) {
     return ma >= mb ? new Date(ma).toISOString() : new Date(mb).toISOString();
   }
@@ -312,101 +332,35 @@ async function setSettingVal(db: IDBDatabase, key: string, value: string): Promi
   await putInStore(db, STORE_SETTINGS, { key, value });
 }
 
-async function ensureLocalLicenseInitialized(db: IDBDatabase): Promise<{
-  deviceId: string;
-  trialStartedAt: string;
-  trialDays: number;
-  lastSeenAt: string;
-  activationToken: string;
-  activatedAt: string;
-  publicKeyB64: string;
-  publicKeySource: 'env' | 'settings' | 'none';
+function validateClientRemoteLicenseUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim().slice(0, 500);
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('INVALID_REMOTE_LICENSE_URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('INVALID_REMOTE_LICENSE_URL');
+  }
+  return parsed.toString();
+}
+
+async function getEffectiveLocalRemoteUrlInfo(db: IDBDatabase): Promise<{
+  url: string;
+  pinnedByEnv: boolean;
 }> {
-  const nowIso = new Date().toISOString();
-  const nowMs = Date.now();
-  const anchor = readLocalLicenseAnchor();
-
-  const [
-    idDb,
-    startDb,
-    lastDb,
-    daysDb,
-    tokenDb,
-    activatedDb,
-    pubDb,
-  ] = await Promise.all([
-    getSettingVal(db, 'license_device_id'),
-    getSettingVal(db, 'license_trial_started_at'),
-    getSettingVal(db, 'license_last_seen_at'),
-    getSettingVal(db, 'license_trial_days'),
-    getSettingVal(db, 'license_activation_token'),
-    getSettingVal(db, 'license_activated_at'),
-    getSettingVal(db, 'license_public_key'),
-  ]);
-
-  const deviceId = idDb || String(anchor.deviceId || '').trim() || generateLicenseDeviceId();
-  const trialStartedAt = pickEarliestIso(startDb, String(anchor.trialStartedAt || '').trim(), nowIso);
-  const prevLastSeenAt = pickLatestIso(
-    lastDb,
-    String(anchor.lastSeenAt || '').trim(),
-    trialStartedAt
-  );
-  const prevLastSeenMs = new Date(prevLastSeenAt).getTime();
-  const lastSeenAt =
-    !Number.isFinite(prevLastSeenMs) || nowMs > prevLastSeenMs ? nowIso : prevLastSeenAt;
-
-  const parsedDays = Number(daysDb || anchor.trialDays);
-  const trialDays =
-    Number.isFinite(parsedDays) && parsedDays >= 1 ? parsedDays : DEFAULT_TRIAL_DAYS;
-  const activationToken = tokenDb || String(anchor.activationToken || '').trim();
-  const activatedAt = activatedDb || String(anchor.activatedAt || '').trim();
-  const bakedPub = getBakedPublicKey();
-  const storedPub = normalizePublicKeyInput(pubDb || anchor.publicKeyB64 || '');
-  const publicKeyB64 = bakedPub || storedPub;
-  const publicKeySource: 'env' | 'settings' | 'none' = bakedPub
-    ? 'env'
-    : storedPub
-      ? 'settings'
-      : 'none';
-
-  const writes: Promise<void>[] = [];
-  if (idDb !== deviceId) writes.push(setSettingVal(db, 'license_device_id', deviceId));
-  if (startDb !== trialStartedAt) writes.push(setSettingVal(db, 'license_trial_started_at', trialStartedAt));
-  if (lastDb !== lastSeenAt) writes.push(setSettingVal(db, 'license_last_seen_at', lastSeenAt));
-  if (daysDb !== String(trialDays)) writes.push(setSettingVal(db, 'license_trial_days', String(trialDays)));
-  if (activationToken && tokenDb !== activationToken) {
-    writes.push(setSettingVal(db, 'license_activation_token', activationToken));
+  const envUrl = getEnvRemoteLicenseUrl();
+  if (envUrl) {
+    return { url: envUrl, pinnedByEnv: true };
   }
-  if (activatedAt && activatedDb !== activatedAt) {
-    writes.push(setSettingVal(db, 'license_activated_at', activatedAt));
+  const savedUrl = await getSettingVal(db, 'license_remote_url');
+  if (savedUrl) {
+    return { url: savedUrl, pinnedByEnv: false };
   }
-  if (storedPub && pubDb !== storedPub) {
-    writes.push(setSettingVal(db, 'license_public_key', storedPub));
-  }
-  if (writes.length > 0) {
-    await Promise.all(writes);
-  }
-
-  writeLocalLicenseAnchor({
-    deviceId,
-    trialStartedAt,
-    lastSeenAt,
-    trialDays,
-    activationToken,
-    activatedAt,
-    publicKeyB64: storedPub || publicKeyB64,
-  });
-
-  return {
-    deviceId,
-    trialStartedAt,
-    trialDays,
-    lastSeenAt,
-    activationToken,
-    activatedAt,
-    publicKeyB64,
-    publicKeySource,
-  };
+  const mirror = readLocalLicenseMirror();
+  return { url: String(mirror.remoteUrl || '').trim(), pinnedByEnv: false };
 }
 
 async function getOrCreateLocalVendorContext(db: IDBDatabase): Promise<{
@@ -417,18 +371,28 @@ async function getOrCreateLocalVendorContext(db: IDBDatabase): Promise<{
   pinnedByEnv: boolean;
   supportWhatsapp: string;
 }> {
-  const [savedInstallRaw, savedEditionRaw, savedPubRaw, savedWaRaw] = await Promise.all([
-    getSettingVal(db, 'vendor_install_id'),
-    getSettingVal(db, 'vendor_edition'),
-    getSettingVal(db, 'vendor_recovery_public_key'),
-    getSettingVal(db, 'vendor_support_whatsapp'),
-  ]);
+  const mirror = readLocalLicenseMirror();
+  const [savedInstallRaw, savedEditionRaw, savedPubRaw, legacyLicPubRaw, savedWaRaw] =
+    await Promise.all([
+      getSettingVal(db, 'vendor_install_id'),
+      getSettingVal(db, 'vendor_edition'),
+      getSettingVal(db, 'vendor_recovery_public_key'),
+      getSettingVal(db, 'license_public_key'),
+      getSettingVal(db, 'vendor_support_whatsapp'),
+    ]);
 
-  let installId = sanitizeInstallId(savedInstallRaw);
+  let installId =
+    sanitizeInstallId(savedInstallRaw) || sanitizeInstallId(mirror.installId || '');
   if (!installId) {
     installId = generateInstallId();
+  }
+  if (savedInstallRaw !== installId) {
     await setSettingVal(db, 'vendor_install_id', installId);
   }
+  if (mirror.installId !== installId) {
+    writeLocalLicenseMirror({ ...mirror, installId });
+  }
+
   const edition = savedEditionRaw.trim()
     ? sanitizeEditionLabel(savedEditionRaw)
     : getEnvEditionLabel();
@@ -446,11 +410,16 @@ async function getOrCreateLocalVendorContext(db: IDBDatabase): Promise<{
       pinnedByEnv = true;
     }
   }
-  if (!gapub && savedPubRaw.trim()) {
-    const parsedSaved = await parseAndNormalizeVendorPublicKey(savedPubRaw);
+  const candidateSavedPub =
+    savedPubRaw.trim() || legacyLicPubRaw.trim() || String(mirror.publicKeyB64 || '').trim();
+  if (!gapub && candidateSavedPub) {
+    const parsedSaved = await parseAndNormalizeVendorPublicKey(candidateSavedPub);
     if (parsedSaved) {
       gapub = parsedSaved.gapub;
       fingerprint = parsedSaved.fingerprint;
+      if (savedPubRaw !== parsedSaved.gapub) {
+        await setSettingVal(db, 'vendor_recovery_public_key', parsedSaved.gapub);
+      }
     }
   }
 
@@ -464,38 +433,322 @@ async function getOrCreateLocalVendorContext(db: IDBDatabase): Promise<{
   };
 }
 
-async function computeLocalLicenseStatusFromDb(db: IDBDatabase): Promise<LicenseStatusInfo> {
-  const [state, vendorCtx] = await Promise.all([
-    ensureLocalLicenseInitialized(db),
+async function evaluateLocalLicenseState(db: IDBDatabase): Promise<LicenseInfo> {
+  const [vendorCtx, remoteInfo] = await Promise.all([
     getOrCreateLocalVendorContext(db),
+    getEffectiveLocalRemoteUrlInfo(db),
   ]);
-  const effectivePub = state.publicKeyB64 || vendorCtx.gapub;
-  const effectivePubSource = state.publicKeyB64
-    ? state.publicKeySource
-    : vendorCtx.gapub
-      ? vendorCtx.pinnedByEnv
-        ? 'env'
-        : 'settings'
-      : 'none';
-  return computeLicenseStatus({
-    deviceId: state.deviceId,
-    trialStartedAt: state.trialStartedAt,
-    lastSeenAt: state.lastSeenAt,
-    trialDays: state.trialDays,
-    activationToken: state.activationToken,
-    activatedAt: state.activatedAt,
-    publicKeyB64: effectivePub,
-    publicKeySource: effectivePubSource,
+  const publicKeyConfigured = Boolean(vendorCtx.gapub);
+  const enforcementActive = Boolean(publicKeyConfigured || remoteInfo.url);
+
+  const wallNowMs = Date.now();
+  const wallNowIso = new Date(wallNowMs).toISOString();
+  const mirror = readLocalLicenseMirror();
+
+  const [
+    startDb,
+    lastSeenDb,
+    legacyLastSeenDb,
+    trialDaysDb,
+    offlineTokenDb,
+    activationTokenDb,
+    activatedAtDb,
+    remoteStatusDb,
+    remotePlanDb,
+    remoteExpiresDb,
+    remoteTrialDaysDb,
+    remoteMsgDb,
+    remoteCheckedDb,
+  ] = await Promise.all([
+    getSettingVal(db, 'license_trial_started_at'),
+    getSettingVal(db, 'license_trial_last_seen_at'),
+    getSettingVal(db, 'license_last_seen_at'),
+    getSettingVal(db, 'license_trial_days'),
+    getSettingVal(db, 'license_offline_token'),
+    getSettingVal(db, 'license_activation_token'),
+    getSettingVal(db, 'license_activated_at'),
+    getSettingVal(db, 'license_remote_status'),
+    getSettingVal(db, 'license_remote_plan'),
+    getSettingVal(db, 'license_remote_expires_at'),
+    getSettingVal(db, 'license_remote_trial_days'),
+    getSettingVal(db, 'license_remote_message'),
+    getSettingVal(db, 'license_remote_last_checked_at'),
+  ]);
+
+  const trialStartedAt = pickEarliestIso(startDb, String(mirror.trialStartedAt || '').trim(), wallNowIso);
+  const trialStartedMs = Date.parse(trialStartedAt);
+  const prevLastSeenAt = pickLatestIso(
+    lastSeenDb || legacyLastSeenDb,
+    String(mirror.lastSeenAt || '').trim(),
+    trialStartedAt
+  );
+  const parsedLastSeenMs = Date.parse(prevLastSeenAt);
+  const lastSeenMs = Number.isFinite(parsedLastSeenMs) ? parsedLastSeenMs : trialStartedMs;
+
+  const clockTampered = wallNowMs < lastSeenMs - 3_600_000;
+  const effectiveNowMs = Math.max(wallNowMs, lastSeenMs, trialStartedMs);
+  const effectiveNowUnix = Math.floor(effectiveNowMs / 1000);
+  const nextLastSeenAt =
+    !clockTampered && wallNowMs > lastSeenMs ? wallNowIso : new Date(lastSeenMs).toISOString();
+
+  const remoteStatusRaw = (remoteStatusDb || String(mirror.remoteStatus || '')).trim().toLowerCase();
+  const remoteStatus: LicenseInfo['remoteStatus'] = (
+    ['active', 'trial', 'suspended', 'expired', 'unreachable'].includes(remoteStatusRaw)
+      ? remoteStatusRaw
+      : ''
+  ) as LicenseInfo['remoteStatus'];
+  const remotePlanRaw = (remotePlanDb || String(mirror.remotePlan || '')).trim().toUpperCase();
+  const remoteExpiresAt = (remoteExpiresDb || String(mirror.remoteExpiresAt || '')).trim();
+  const remoteTrialDaysRaw = (remoteTrialDaysDb || String(mirror.remoteTrialDays || '')).trim();
+  const remoteMessage = (remoteMsgDb || String(mirror.remoteMessage || '')).trim();
+  const remoteLastCheckedAt = (remoteCheckedDb || String(mirror.remoteLastCheckedAt || '')).trim();
+  const activatedAt = (activatedAtDb || String(mirror.activatedAt || '')).trim();
+
+  const savedTrialDays = Number(trialDaysDb || mirror.trialDays);
+  const trialDays = clampTrialDays(
+    remoteTrialDaysRaw ||
+      (Number.isFinite(savedTrialDays) && savedTrialDays >= 1 ? savedTrialDays : getEnvTrialDays()),
+    7
+  );
+
+  const rawOfflineCode = (
+    offlineTokenDb ||
+    activationTokenDb ||
+    String(mirror.offlineToken || '')
+  ).trim();
+
+  const writes: Promise<void>[] = [];
+  if (startDb !== trialStartedAt) {
+    writes.push(setSettingVal(db, 'license_trial_started_at', trialStartedAt));
+  }
+  if (lastSeenDb !== nextLastSeenAt) {
+    writes.push(setSettingVal(db, 'license_trial_last_seen_at', nextLastSeenAt));
+  }
+  if (!trialDaysDb) {
+    writes.push(setSettingVal(db, 'license_trial_days', String(getEnvTrialDays())));
+  }
+  if (rawOfflineCode && offlineTokenDb !== rawOfflineCode) {
+    writes.push(setSettingVal(db, 'license_offline_token', rawOfflineCode));
+  }
+  if (activatedAt && activatedAtDb !== activatedAt) {
+    writes.push(setSettingVal(db, 'license_activated_at', activatedAt));
+  }
+  if (writes.length > 0) {
+    await Promise.all(writes);
+  }
+
+  writeLocalLicenseMirror({
+    installId: vendorCtx.installId,
+    trialStartedAt,
+    lastSeenAt: nextLastSeenAt,
+    trialDays,
+    offlineToken: rawOfflineCode,
+    activatedAt,
+    publicKeyB64: vendorCtx.gapub || mirror.publicKeyB64 || '',
+    remoteUrl: remoteInfo.pinnedByEnv ? '' : remoteInfo.url,
+    remoteStatus,
+    remotePlan: remotePlanRaw,
+    remoteExpiresAt,
+    remoteTrialDays: remoteTrialDaysRaw,
+    remoteMessage,
+    remoteLastCheckedAt,
+  });
+
+  const baseTrialEndsMs = trialStartedMs + trialDays * 86_400_000;
+  const offlineCheck =
+    rawOfflineCode && publicKeyConfigured
+      ? await verifyVendorLicenseCodeWeb({
+          rawCode: rawOfflineCode,
+          publicKeyInput: vendorCtx.gapub,
+          currentInstallId: vendorCtx.installId,
+          currentEdition: vendorCtx.edition,
+          nowUnix: effectiveNowUnix,
+        })
+      : null;
+
+  if (!enforcementActive) {
+    const remMs = baseTrialEndsMs - effectiveNowMs;
+    return {
+      enforcementActive: false,
+      status: 'unconfigured',
+      plan: 'TRIAL',
+      mode: 'none',
+      installId: vendorCtx.installId,
+      edition: vendorCtx.edition,
+      trialDays,
+      trialStartedAt,
+      trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+      daysRemaining: Math.max(0, Math.ceil(remMs / 86_400_000)),
+      hoursRemaining: Math.max(0, Math.ceil(remMs / 3_600_000)),
+      expiresAt: new Date(baseTrialEndsMs).toISOString(),
+      activatedAt,
+      remoteUrl: remoteInfo.url,
+      remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+      remoteStatus,
+      remoteMessage,
+      remoteLastCheckedAt,
+      clockTampered,
+      supportWhatsapp: vendorCtx.supportWhatsapp,
+      publicKeyConfigured,
+    };
+  }
+
+  if (remoteStatus === 'suspended') {
+    return {
+      enforcementActive: true,
+      status: 'suspended',
+      plan: (['TRIAL', 'TRIAL_EXT', 'FULL', 'SUB'].includes(remotePlanRaw)
+        ? remotePlanRaw
+        : 'TRIAL') as LicensePlanKind,
+      mode: remoteInfo.url ? 'online_remote' : 'trial',
+      installId: vendorCtx.installId,
+      edition: vendorCtx.edition,
+      trialDays,
+      trialStartedAt,
+      trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+      daysRemaining: 0,
+      hoursRemaining: 0,
+      expiresAt: remoteExpiresAt,
+      activatedAt,
+      licenseNonce: offlineCheck?.ok ? offlineCheck.nonce : undefined,
+      remoteUrl: remoteInfo.url,
+      remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+      remoteStatus,
+      remoteMessage,
+      remoteLastCheckedAt,
+      clockTampered,
+      supportWhatsapp: vendorCtx.supportWhatsapp,
+      publicKeyConfigured,
+    };
+  }
+
+  if (offlineCheck?.ok && (offlineCheck.plan === 'FULL' || offlineCheck.plan === 'SUB')) {
+    const isLifetime = offlineCheck.plan === 'FULL' && offlineCheck.exp === 0;
+    const expMs = offlineCheck.exp > 0 ? offlineCheck.exp * 1000 : 0;
+    const remMs = isLifetime ? 0 : Math.max(0, expMs - effectiveNowMs);
+    const status: LicenseStatusKind =
+      offlineCheck.plan === 'FULL' ? 'licensed_full' : 'licensed_sub';
+    return {
+      enforcementActive: true,
+      status,
+      plan: offlineCheck.plan,
+      mode: remoteInfo.url && remoteStatus === 'active' ? 'combined' : 'offline_code',
+      installId: vendorCtx.installId,
+      edition: vendorCtx.edition,
+      trialDays,
+      trialStartedAt,
+      trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+      daysRemaining: isLifetime ? 9999 : Math.max(1, Math.ceil(remMs / 86_400_000)),
+      hoursRemaining: isLifetime ? 9999 * 24 : Math.max(1, Math.ceil(remMs / 3_600_000)),
+      expiresAt: offlineCheck.expiresAt,
+      activatedAt: activatedAt || offlineCheck.issuedAt,
+      licenseNonce: offlineCheck.nonce,
+      remoteUrl: remoteInfo.url,
+      remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+      remoteStatus,
+      remoteMessage,
+      remoteLastCheckedAt,
+      clockTampered,
+      supportWhatsapp: vendorCtx.supportWhatsapp,
+      publicKeyConfigured,
+    };
+  }
+
+  const remoteCheckedMs = remoteLastCheckedAt ? Date.parse(remoteLastCheckedAt) : NaN;
+  const remoteWithinGrace =
+    Boolean(remoteInfo.url) &&
+    Number.isFinite(remoteCheckedMs) &&
+    effectiveNowMs - remoteCheckedMs <= 7 * 86_400_000;
+  const remoteExpMs = remoteExpiresAt ? Date.parse(remoteExpiresAt) : NaN;
+  const remoteNotExpired =
+    !remoteExpiresAt || (Number.isFinite(remoteExpMs) && remoteExpMs > effectiveNowMs);
+
+  if (remoteInfo.url && remoteStatus === 'active' && remoteWithinGrace && remoteNotExpired) {
+    const resolvedPlan: LicensePlanKind = remotePlanRaw === 'SUB' ? 'SUB' : 'FULL';
+    const isLifetimeRemote = resolvedPlan === 'FULL' && !remoteExpiresAt;
+    const remMs =
+      !isLifetimeRemote && Number.isFinite(remoteExpMs)
+        ? Math.max(0, remoteExpMs - effectiveNowMs)
+        : 0;
+    return {
+      enforcementActive: true,
+      status: resolvedPlan === 'SUB' ? 'licensed_sub' : 'licensed_full',
+      plan: resolvedPlan,
+      mode: 'online_remote',
+      installId: vendorCtx.installId,
+      edition: vendorCtx.edition,
+      trialDays,
+      trialStartedAt,
+      trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+      daysRemaining:
+        isLifetimeRemote || !Number.isFinite(remoteExpMs)
+          ? 9999
+          : Math.max(1, Math.ceil(remMs / 86_400_000)),
+      hoursRemaining:
+        isLifetimeRemote || !Number.isFinite(remoteExpMs)
+          ? 9999 * 24
+          : Math.max(1, Math.ceil(remMs / 3_600_000)),
+      expiresAt: remoteExpiresAt,
+      activatedAt: activatedAt || remoteLastCheckedAt,
+      remoteUrl: remoteInfo.url,
+      remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+      remoteStatus,
+      remoteMessage,
+      remoteLastCheckedAt,
+      clockTampered,
+      supportWhatsapp: vendorCtx.supportWhatsapp,
+      publicKeyConfigured,
+    };
+  }
+
+  const extMs = offlineCheck?.ok && offlineCheck.plan === 'TRIAL_EXT' ? offlineCheck.exp * 1000 : 0;
+  const effectiveTrialEndsMs = Math.max(baseTrialEndsMs, extMs);
+  const hasTrialExt = extMs > baseTrialEndsMs;
+  const remMs = effectiveTrialEndsMs - effectiveNowMs;
+  const trialExpired = remoteStatus === 'expired' || clockTampered || remMs <= 0;
+
+  return {
+    enforcementActive: true,
+    status: trialExpired ? 'expired' : 'trial',
+    plan: hasTrialExt ? 'TRIAL_EXT' : 'TRIAL',
+    mode: remoteInfo.url
+      ? hasTrialExt
+        ? 'combined'
+        : 'trial'
+      : hasTrialExt
+        ? 'offline_code'
+        : 'trial',
     installId: vendorCtx.installId,
     edition: vendorCtx.edition,
-  });
+    trialDays,
+    trialStartedAt,
+    trialEndsAt: new Date(effectiveTrialEndsMs).toISOString(),
+    daysRemaining: trialExpired ? 0 : Math.max(1, Math.ceil(remMs / 86_400_000)),
+    hoursRemaining: trialExpired ? 0 : Math.max(1, Math.ceil(remMs / 3_600_000)),
+    expiresAt: new Date(effectiveTrialEndsMs).toISOString(),
+    activatedAt: hasTrialExt ? activatedAt || (offlineCheck?.ok ? offlineCheck.issuedAt : '') || '' : activatedAt,
+    licenseNonce: offlineCheck?.ok ? offlineCheck.nonce : undefined,
+    remoteUrl: remoteInfo.url,
+    remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+    remoteStatus,
+    remoteMessage,
+    remoteLastCheckedAt,
+    clockTampered,
+    supportWhatsapp: vendorCtx.supportWhatsapp,
+    publicKeyConfigured,
+  };
 }
 
 async function assertLocalLicenseWritable(db: IDBDatabase): Promise<void> {
-  const status = await computeLocalLicenseStatusFromDb(db);
-  if (status.isReadOnly) {
-    notifyLocalLicenseExpired(status);
-    throw new Error('LICENSE_EXPIRED_READ_ONLY');
+  const license = await evaluateLocalLicenseState(db);
+  if (license.enforcementActive && (license.status === 'expired' || license.status === 'suspended')) {
+    const code = license.status === 'suspended' ? 'LICENSE_SUSPENDED' : 'LICENSE_EXPIRED';
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ga-license-expired', { detail: { code, license } })
+      );
+    }
+    throw new Error(code);
   }
 }
 
@@ -505,79 +758,231 @@ async function openWritableDb(): Promise<IDBDatabase> {
   return db;
 }
 
-export async function localGetLicenseStatus(): Promise<LicenseStatusInfo> {
+export async function localGetLicenseStatus(): Promise<LicenseInfo> {
   const db = await openDb();
-  return computeLocalLicenseStatusFromDb(db);
+  return evaluateLocalLicenseState(db);
+}
+
+export async function localSyncRemoteLicense(): Promise<LicenseInfo> {
+  const db = await openDb();
+  const [vendorCtx, remoteInfo] = await Promise.all([
+    getOrCreateLocalVendorContext(db),
+    getEffectiveLocalRemoteUrlInfo(db),
+  ]);
+  if (!remoteInfo.url) {
+    return evaluateLocalLicenseState(db);
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    const targetUrl = new URL(validateClientRemoteLicenseUrl(remoteInfo.url));
+    if (!targetUrl.pathname.toLowerCase().endsWith('.json')) {
+      targetUrl.searchParams.set('installId', vendorCtx.installId);
+      targetUrl.searchParams.set('edition', vendorCtx.edition);
+    }
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    let res: globalThis.Response;
+    try {
+      res = await fetch(targetUrl.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    }
+
+    if (!res.ok) {
+      throw new Error(`HTTP_${res.status}`);
+    }
+    const rawText = await res.text();
+    if (rawText.length > 512_000) {
+      throw new Error('REMOTE_PAYLOAD_TOO_LARGE');
+    }
+    const json = JSON.parse(rawText) as Record<string, unknown>;
+
+    let entry: Record<string, unknown> = json;
+    const defaultTrialDays = json.defaultTrialDays;
+
+    if (json.clients && typeof json.clients === 'object' && !Array.isArray(json.clients)) {
+      const clientsMap = json.clients as Record<string, unknown>;
+      const matched = (clientsMap[vendorCtx.installId] ||
+        clientsMap['*'] ||
+        clientsMap['ALL'] ||
+        {}) as Record<string, unknown>;
+      entry = matched;
+    } else if (Array.isArray(json.licenses)) {
+      const arr = json.licenses as Array<Record<string, unknown>>;
+      const matched =
+        arr.find(
+          (r) => String(r?.installId || r?.id || '').trim().toUpperCase() === vendorCtx.installId
+        ) || arr.find((r) => String(r?.installId || r?.id || '').trim() === '*');
+      entry = matched || {};
+    }
+
+    const serverTimeRaw =
+      (typeof entry.serverTime === 'string' && entry.serverTime) ||
+      (typeof json.serverTime === 'string' && json.serverTime) ||
+      res.headers.get('date') ||
+      '';
+    if (serverTimeRaw) {
+      const srvMs = Date.parse(serverTimeRaw);
+      const curLastSeen = Date.parse(
+        (await getSettingVal(db, 'license_trial_last_seen_at')) ||
+          (await getSettingVal(db, 'license_trial_started_at')) ||
+          '0'
+      );
+      if (Number.isFinite(srvMs) && (!Number.isFinite(curLastSeen) || srvMs > curLastSeen)) {
+        await setSettingVal(db, 'license_trial_last_seen_at', new Date(srvMs).toISOString());
+      }
+    }
+
+    const nextStatusRaw = String(entry.status || 'trial').trim().toLowerCase();
+    const nextStatus = ['active', 'trial', 'suspended', 'expired'].includes(nextStatusRaw)
+      ? nextStatusRaw
+      : 'trial';
+    const nextPlan = String(entry.plan || 'TRIAL').trim().toUpperCase().slice(0, 24);
+    const nextExpiresAt =
+      typeof entry.expiresAt === 'string' ? entry.expiresAt.trim().slice(0, 48) : '';
+    const nextTrialDaysVal = entry.trialDays ?? defaultTrialDays;
+    const nextTrialDays =
+      nextTrialDaysVal !== undefined && nextTrialDaysVal !== null && String(nextTrialDaysVal).trim()
+        ? String(clampTrialDays(nextTrialDaysVal, 7))
+        : '';
+    const nextMessage =
+      typeof entry.message === 'string' ? entry.message.trim().slice(0, 240) : '';
+
+    const remoteCode =
+      typeof entry.licenseCode === 'string'
+        ? entry.licenseCode
+        : typeof entry.token === 'string'
+          ? entry.token
+          : '';
+    if (remoteCode.trim() && vendorCtx.gapub) {
+      const check = await verifyVendorLicenseCodeWeb({
+        rawCode: remoteCode,
+        publicKeyInput: vendorCtx.gapub,
+        currentInstallId: vendorCtx.installId,
+        currentEdition: vendorCtx.edition,
+      });
+      if (check.ok) {
+        await Promise.all([
+          setSettingVal(db, 'license_offline_token', check.normalizedToken),
+          setSettingVal(db, 'license_activation_token', check.normalizedToken),
+          setSettingVal(db, 'license_activated_at', nowIso),
+        ]);
+      }
+    }
+
+    await Promise.all([
+      setSettingVal(db, 'license_remote_status', nextStatus),
+      setSettingVal(db, 'license_remote_plan', nextPlan),
+      setSettingVal(db, 'license_remote_expires_at', nextExpiresAt),
+      setSettingVal(db, 'license_remote_trial_days', nextTrialDays),
+      setSettingVal(db, 'license_remote_message', nextMessage),
+      setSettingVal(db, 'license_remote_last_checked_at', nowIso),
+      setSettingVal(db, 'license_remote_fail_count', '0'),
+    ]);
+  } catch (err) {
+    const failCount = Number((await getSettingVal(db, 'license_remote_fail_count')) || '0') + 1;
+    const errMsg = err instanceof Error ? err.message : 'UNREACHABLE';
+    await Promise.all([
+      setSettingVal(db, 'license_remote_status', 'unreachable'),
+      setSettingVal(db, 'license_remote_message', errMsg.slice(0, 180)),
+      setSettingVal(db, 'license_remote_fail_count', String(failCount)),
+    ]);
+  }
+
+  return evaluateLocalLicenseState(db);
 }
 
 export async function localSaveLicensePublicKey(
   publicKeyB64: string
 ): Promise<{ ok: true; publicKeyB64: string }> {
-  const nextKey = normalizePublicKeyInput(publicKeyB64);
-  if (!nextKey) {
+  const parsed = await parseAndNormalizeVendorPublicKey(publicKeyB64);
+  if (!parsed) {
     throw new Error('INVALID_PUBLIC_KEY');
   }
   const db = await openDb();
-  const state = await ensureLocalLicenseInitialized(db);
-  if (state.publicKeySource === 'env') {
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  if (vendorCtx.pinnedByEnv) {
     throw new Error('PUBLIC_KEY_LOCKED_BY_ENV');
   }
-  if (state.publicKeyB64 && state.publicKeyB64 !== nextKey) {
+  if (vendorCtx.gapub && vendorCtx.gapub !== parsed.gapub) {
     throw new Error('PUBLIC_KEY_ALREADY_SET');
   }
-  await setSettingVal(db, 'license_public_key', nextKey);
-  const anchor = readLocalLicenseAnchor();
-  writeLocalLicenseAnchor({ ...anchor, publicKeyB64: nextKey });
-  return { ok: true, publicKeyB64: nextKey };
+  await setSettingVal(db, 'vendor_recovery_public_key', parsed.gapub);
+  const mirror = readLocalLicenseMirror();
+  writeLocalLicenseMirror({ ...mirror, publicKeyB64: parsed.gapub });
+  return { ok: true, publicKeyB64: parsed.gapub };
 }
 
 export async function localActivateLicense(
-  rawToken: string,
+  rawCode: string,
   optionalPublicKeyB64?: string
-): Promise<{ ok: true; license: LicenseStatusInfo }> {
-  const token = stripInvisibleChars(rawToken);
-  if (!token) {
-    throw new Error('INVALID_LICENSE_FORMAT');
-  }
+): Promise<{ ok: true; license: LicenseInfo }> {
+  assertLocalRecoverNotLocked();
   const db = await openDb();
-  const [state, vendorCtx] = await Promise.all([
-    ensureLocalLicenseInitialized(db),
-    getOrCreateLocalVendorContext(db),
-  ]);
-  const candidatePub =
-    state.publicKeyB64 ||
-    vendorCtx.gapub ||
-    normalizePublicKeyInput(optionalPublicKeyB64 || '');
+  const policy = await readLocalSecurityPolicy(db);
+
+  const cleanedCode = stripInvisibleChars(rawCode);
+  if (!cleanedCode) {
+    recordLocalRecoverFailure(policy);
+    throw new Error('LICENSE_INVALID_FORMAT');
+  }
+
+  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  const candidatePub = vendorCtx.gapub || String(optionalPublicKeyB64 || '').trim();
   if (!candidatePub) {
-    throw new Error('PUBLIC_KEY_NOT_CONFIGURED');
+    throw new Error('VENDOR_RECOVERY_NOT_CONFIGURED');
   }
-  const now = new Date();
-  const lastSeenMs = new Date(state.lastSeenAt).getTime();
-  const effectiveNow =
-    Number.isFinite(lastSeenMs) && lastSeenMs > now.getTime() ? new Date(lastSeenMs) : now;
-  const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow, {
-    installId: vendorCtx.installId,
-    edition: vendorCtx.edition,
+
+  const lastSeenRaw =
+    (await getSettingVal(db, 'license_trial_last_seen_at')) ||
+    (await getSettingVal(db, 'license_trial_started_at'));
+  const lastSeenMs = lastSeenRaw ? Date.parse(lastSeenRaw) : NaN;
+  const nowMs = Date.now();
+  const effectiveNowUnix = Math.floor(
+    Math.max(nowMs, Number.isFinite(lastSeenMs) ? lastSeenMs : nowMs) / 1000
+  );
+
+  const verification = await verifyVendorLicenseCodeWeb({
+    rawCode: cleanedCode,
+    publicKeyInput: candidatePub,
+    currentInstallId: vendorCtx.installId,
+    currentEdition: vendorCtx.edition,
+    nowUnix: effectiveNowUnix,
   });
-  if (!verification.valid) {
-    throw new Error(verification.reason || 'INVALID_LICENSE_SIGNATURE');
+
+  if (verification.ok === false) {
+    recordLocalRecoverFailure(policy);
+    throw new Error(verification.apiError);
   }
-  const activatedAt = now.toISOString();
+
+  clearLocalRecoverFailures();
+  const nowIso = new Date(nowMs).toISOString();
+  const parsedCandidate = !vendorCtx.gapub
+    ? await parseAndNormalizeVendorPublicKey(candidatePub)
+    : null;
+  const remoteStatus = (await getSettingVal(db, 'license_remote_status')).toLowerCase();
+
   await Promise.all([
-    setSettingVal(db, 'license_activation_token', token),
-    setSettingVal(db, 'license_activated_at', activatedAt),
-    ...(!state.publicKeyB64 && candidatePub
-      ? [setSettingVal(db, 'license_public_key', candidatePub)]
+    setSettingVal(db, 'license_offline_token', verification.normalizedToken),
+    setSettingVal(db, 'license_activation_token', verification.normalizedToken),
+    setSettingVal(db, 'license_activated_at', nowIso),
+    ...(parsedCandidate
+      ? [setSettingVal(db, 'vendor_recovery_public_key', parsedCandidate.gapub)]
+      : []),
+    ...(remoteStatus === 'expired' &&
+    (verification.plan === 'FULL' || verification.plan === 'SUB')
+      ? [setSettingVal(db, 'license_remote_status', '')]
       : []),
   ]);
-  const anchor = readLocalLicenseAnchor();
-  writeLocalLicenseAnchor({
-    ...anchor,
-    activationToken: token,
-    activatedAt,
-    publicKeyB64: state.publicKeyB64 || candidatePub,
-  });
-  const license = await computeLocalLicenseStatusFromDb(db);
+
+  const license = await evaluateLocalLicenseState(db);
   return { ok: true, license };
 }
 
@@ -4996,6 +5401,8 @@ export async function localGetAuthStatus(): Promise<AuthSessionInfo> {
     }
   }
 
+  const license = await evaluateLocalLicenseState(db);
+
   return {
     adminConfigured,
     adminRecoveryQuestion: recoveryQuestion,
@@ -5021,6 +5428,7 @@ export async function localGetAuthStatus(): Promise<AuthSessionInfo> {
     vendorRecoveryFingerprint: vendorCtx.fingerprint,
     vendorPublicKeyPinnedByEnv: vendorCtx.pinnedByEnv,
     vendorSupportWhatsapp: vendorCtx.supportWhatsapp,
+    license,
   };
 }
 
@@ -5293,14 +5701,19 @@ export async function localUpdateVendorSettings(payload: {
   publicKey?: string;
   edition?: string;
   supportWhatsapp?: string;
-}): Promise<{ ok: true; auth: AuthSessionInfo }> {
+  remoteLicenseUrl?: string;
+  trialDays?: number;
+}): Promise<{ ok: true; auth: AuthSessionInfo; license: LicenseInfo }> {
   const db = await openDb();
   const hash = await getSettingVal(db, 'admin_password_hash');
   const salt = await getSettingVal(db, 'admin_password_salt');
   if (hash && !(await verifyLocalSecret(payload.currentPassword || '', hash, salt))) {
     throw new Error('INVALID_ADMIN_PASSWORD');
   }
-  const vendorCtx = await getOrCreateLocalVendorContext(db);
+  const [vendorCtx, remoteInfo] = await Promise.all([
+    getOrCreateLocalVendorContext(db),
+    getEffectiveLocalRemoteUrlInfo(db),
+  ]);
   if (!vendorCtx.pinnedByEnv && typeof payload.publicKey === 'string') {
     const trimmedPub = payload.publicKey.trim();
     if (!trimmedPub) {
@@ -5320,7 +5733,33 @@ export async function localUpdateVendorSettings(payload: {
     const cleanWa = payload.supportWhatsapp.replace(/[^0-9+]/g, '').slice(0, 24);
     await setSettingVal(db, 'vendor_support_whatsapp', cleanWa);
   }
-  return { ok: true, auth: await localGetAuthStatus() };
+  if (!remoteInfo.pinnedByEnv && typeof payload.remoteLicenseUrl === 'string') {
+    const trimmedUrl = payload.remoteLicenseUrl.trim();
+    await setSettingVal(
+      db,
+      'license_remote_url',
+      trimmedUrl ? validateClientRemoteLicenseUrl(trimmedUrl) : ''
+    );
+  }
+  if (payload.trialDays !== undefined && payload.trialDays !== null) {
+    await setSettingVal(db, 'license_trial_days', String(clampTrialDays(payload.trialDays, 7)));
+  }
+  const [auth, license] = await Promise.all([
+    localGetAuthStatus(),
+    evaluateLocalLicenseState(db),
+  ]);
+  return { ok: true, auth, license };
+}
+
+export async function localUpdateVendorConfig(payload: {
+  currentPassword?: string;
+  publicKey?: string;
+  edition?: string;
+  supportWhatsapp?: string;
+  remoteLicenseUrl?: string;
+  trialDays?: number;
+}): Promise<{ ok: true; auth: AuthSessionInfo; license: LicenseInfo }> {
+  return localUpdateVendorSettings(payload);
 }
 
 export async function localAdminUpdate(payload: {

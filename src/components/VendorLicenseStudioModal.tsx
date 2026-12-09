@@ -14,7 +14,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { Language, LicenseStatusInfo, VendorKeyBundle } from '../types';
+import type { Language, LicenseInfo, VendorKeyBundle } from '../types';
 import { translations } from '../i18n';
 import {
   generateVendorKeypairBundle,
@@ -23,15 +23,15 @@ import {
   signLicenseToken,
   unlockVendorPrivateKey,
 } from '../utils/licensing';
-import { activateLicenseApi, saveLicensePublicKeyApi } from '../utils/api';
+import { activateLicenseCodeApi, saveLicensePublicKeyApi } from '../utils/api';
 import { copyTextWithFallback, saveOrShareBlob } from '../utils/download';
 
 interface VendorLicenseStudioModalProps {
   isOpen: boolean;
   lang: Language;
-  licenseStatus: LicenseStatusInfo | null;
+  licenseStatus: LicenseInfo | null;
   onClose: () => void;
-  onLicenseUpdated: (nextStatus: LicenseStatusInfo) => void;
+  onLicenseUpdated: (nextStatus: LicenseInfo) => void;
   onRefreshLicenseStatus: () => Promise<void>;
   onNotify?: (message: string) => void;
 }
@@ -215,7 +215,7 @@ export function VendorLicenseStudioModal({
     setActivatingHere(true);
     setGenError('');
     try {
-      const res = await activateLicenseApi(generatedToken, unlockedBundle?.publicKeyB64);
+      const res = await activateLicenseCodeApi(generatedToken, unlockedBundle?.publicKeyB64);
       onLicenseUpdated(res.license);
       onNotify?.(t.licenseActivatedToast);
     } catch (err) {
@@ -225,12 +225,7 @@ export function VendorLicenseStudioModal({
     }
   };
 
-  const keyMismatchWarning = Boolean(
-    unlockedBundle &&
-      licenseStatus?.publicKeyConfigured &&
-      licenseStatus.publicKeyB64 &&
-      unlockedBundle.publicKeyB64 !== licenseStatus.publicKeyB64
-  );
+  const keyMismatchWarning = false;
 
   return (
     <div
@@ -518,13 +513,13 @@ export function VendorLicenseStudioModal({
                   <label className="text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {t.vendorClientDeviceLabel}
                   </label>
-                  {licenseStatus?.deviceId && (
+                  {licenseStatus?.installId && (
                     <button
                       type="button"
-                      onClick={() => setTargetDeviceId(licenseStatus.deviceId)}
+                      onClick={() => setTargetDeviceId(licenseStatus.installId)}
                       className="rounded-md border border-[#115E3B]/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#10B981]/35 dark:bg-[#0F2119] dark:text-[#34D399]"
                     >
-                      {licenseStatus.deviceId}
+                      {licenseStatus.installId}
                     </button>
                   )}
                 </div>
@@ -638,9 +633,9 @@ export function VendorLicenseStudioModal({
                     <Copy className="h-3.5 w-3.5" />
                     <span>{t.copyButtonLabel}</span>
                   </button>
-                  {licenseStatus?.deviceId &&
+                  {licenseStatus?.installId &&
                     normalizeLicenseDeviceId(targetDeviceId) ===
-                      normalizeLicenseDeviceId(licenseStatus.deviceId) && (
+                      normalizeLicenseDeviceId(licenseStatus.installId) && (
                       <button
                         type="button"
                         disabled={activatingHere}

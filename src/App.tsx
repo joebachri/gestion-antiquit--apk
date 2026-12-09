@@ -53,7 +53,7 @@ import type {
   InventoryAdjustmentPayload,
   InventorySummary,
   Language,
-  LicenseStatusInfo,
+  LicenseInfo,
   MetaAuthStatus,
   PaymentInstrument,
   PaymentInstrumentPayload,
@@ -166,6 +166,7 @@ import {
   setLicenseExpiredListener,
   setNextBlSequenceApi,
   setUnauthorizedListener,
+  syncRemoteLicenseApi,
   updatePaymentInstrumentApi,
   updateShipmentApi,
 } from './utils/api';
@@ -207,10 +208,9 @@ import { ImportProductsExcelModal } from './components/ImportProductsExcelModal'
 import { PurchasesModal } from './components/PurchasesModal';
 import { ExitSlipModal } from './components/ExitSlipModal';
 import { ShippingModal } from './components/ShippingModal';
-import { LicenseActivationModal } from './components/LicenseActivationModal';
+import { LicenseGateModal } from './components/LicenseGateModal';
 import { VendorLicenseStudioModal } from './components/VendorLicenseStudioModal';
 import { AppDownloadsModal } from './components/AppDownloadsModal';
-import { setLocalLicenseExpiredListener } from './utils/licensing';
 import { performCloudSync } from './utils/sync';
 import {
   normalizeScannerConfig,
@@ -339,9 +339,10 @@ export default function App() {
   const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [authInfo, setAuthInfo] = useState<AuthSessionInfo | null>(null);
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
-  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusInfo | null>(null);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseInfo | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
   const [vendorStudioOpen, setVendorStudioOpen] = useState(false);
+  const lastSilentLicenseSyncRef = useRef<number>(0);
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
   const [logoInitialTab, setLogoInitialTab] = useState<'general' | 'branches' | 'users' | 'security' | 'sync'>('general');
   const [guideOpen, setGuideOpen] = useState(false);
@@ -624,6 +625,9 @@ export default function App() {
     try {
       const status = await fetchAuthStatusApi();
       setAuthInfo(status);
+      if (status.license) {
+        setLicenseStatus(status.license);
+      }
     } catch {
       // keep existing auth state
     }
@@ -633,13 +637,19 @@ export default function App() {
     try {
       const status = await fetchLicenseStatusApi();
       setLicenseStatus(status);
+      if (
+        status.enforcementActive &&
+        (status.status === 'expired' || status.status === 'suspended')
+      ) {
+        setLicenseModalOpen(true);
+      }
     } catch {
       // keep existing license state
     }
   }, []);
 
   const handleLicenseReadOnlyBlock = useCallback(
-    (lic?: LicenseStatusInfo) => {
+    (lic?: LicenseInfo) => {
       if (lic) {
         setLicenseStatus(lic);
       } else {
@@ -652,13 +662,22 @@ export default function App() {
   );
 
   const guardWritable = useCallback(() => {
-    if (licenseStatus?.isReadOnly) {
+    const blocked = Boolean(
+      licenseStatus?.enforcementActive &&
+        (licenseStatus.status === 'expired' || licenseStatus.status === 'suspended')
+    );
+    if (blocked) {
       showToast(t.licenseReadOnlyToast, 'warning');
       setLicenseModalOpen(true);
       return false;
     }
     return true;
-  }, [licenseStatus?.isReadOnly, showToast, t.licenseReadOnlyToast]);
+  }, [
+    licenseStatus?.enforcementActive,
+    licenseStatus?.status,
+    showToast,
+    t.licenseReadOnlyToast,
+  ]);
 
   useEffect(() => {
     void refreshAuthStatus();
@@ -669,15 +688,43 @@ export default function App() {
     setLicenseExpiredListener((lic) => {
       handleLicenseReadOnlyBlock(lic);
     });
-    setLocalLicenseExpiredListener((lic) => {
-      handleLicenseReadOnlyBlock(lic);
-    });
     return () => {
       setUnauthorizedListener(null);
       setLicenseExpiredListener(null);
-      setLocalLicenseExpiredListener(null);
     };
   }, [handleLicenseReadOnlyBlock, refreshAuthStatus, refreshLicenseStatus]);
+
+  useEffect(() => {
+    const remoteUrl = licenseStatus?.remoteUrl;
+    if (!remoteUrl) return;
+
+    const runSilentSync = async () => {
+      const now = Date.now();
+      if (now - lastSilentLicenseSyncRef.current < 300_000) return;
+      lastSilentLicenseSyncRef.current = now;
+      try {
+        const next = await syncRemoteLicenseApi();
+        setLicenseStatus(next);
+        if (
+          next.enforcementActive &&
+          (next.status === 'expired' || next.status === 'suspended')
+        ) {
+          setLicenseModalOpen(true);
+        }
+      } catch {
+        // silent background check
+      }
+    };
+
+    void runSilentSync();
+    const onOnline = () => {
+      void runSilentSync();
+    };
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+    };
+  }, [licenseStatus?.remoteUrl]);
 
   useEffect(() => {
     void fetchSettings();
@@ -2318,43 +2365,51 @@ export default function App() {
         customLogo={settings.customLogo}
         storeName={settings.storeName}
         authInfo={authInfo}
+        license={licenseStatus}
         onGoHome={() => setActiveTab('home')}
         onOpenLogoSettings={() => {
           setLogoInitialTab('general');
           setLogoModalOpen(true);
         }}
         onOpenUserSwitcher={() => setUserSwitcherOpen(true)}
+        onOpenLicenseGate={() => setLicenseModalOpen(true)}
       />
 
-      {licenseStatus && (licenseStatus.isReadOnly || licenseStatus.mode === 'trial_active') && (
+      {licenseStatus &&
+        licenseStatus.enforcementActive &&
+        (licenseStatus.status === 'expired' ||
+          licenseStatus.status === 'suspended' ||
+          licenseStatus.status === 'trial') && (
         <div
           dir={lang === 'ar' ? 'rtl' : 'ltr'}
           className="mx-auto max-w-7xl px-4 pt-3 sm:px-6"
         >
           <div
             className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-4 py-2.5 text-xs ${
-              licenseStatus.isReadOnly
+              licenseStatus.status === 'expired' || licenseStatus.status === 'suspended'
                 ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-800/60 dark:bg-red-950/35 dark:text-red-200'
                 : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/25 dark:text-amber-200'
             }`}
           >
             <div className="flex min-w-0 items-center gap-2 font-semibold">
-              {licenseStatus.isReadOnly ? (
+              {licenseStatus.status === 'expired' || licenseStatus.status === 'suspended' ? (
                 <Lock className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
               ) : (
                 <ShieldCheck className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
               )}
               <span>
-                {licenseStatus.isReadOnly
-                  ? t.licenseExpiredBanner
-                  : t.licenseTrialBanner.replace('{days}', String(licenseStatus.daysRemaining))}
+                {licenseStatus.status === 'suspended'
+                  ? t.licenseStatusSuspended
+                  : licenseStatus.status === 'expired'
+                    ? t.licenseExpiredBanner
+                    : t.licenseTrialBanner.replace('%d', String(licenseStatus.daysRemaining))}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setLicenseModalOpen(true)}
               className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-bold transition-colors ${
-                licenseStatus.isReadOnly
+                licenseStatus.status === 'expired' || licenseStatus.status === 'suspended'
                   ? 'bg-red-600 text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600'
                   : 'bg-[#115E3B] text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]'
               }`}
@@ -3535,6 +3590,7 @@ export default function App() {
         authInfo={authInfo || undefined}
         warehouses={localizedWarehouses}
         licenseStatus={licenseStatus}
+        onLicenseUpdated={(next) => setLicenseStatus(next)}
         onRefreshAuth={async () => {
           await refreshAuthStatus();
           await refreshAllBusinessData();
@@ -3995,17 +4051,18 @@ export default function App() {
         }}
       />
 
-      <LicenseActivationModal
+      <LicenseGateModal
         isOpen={licenseModalOpen}
         lang={lang}
-        licenseStatus={licenseStatus}
+        license={licenseStatus}
         onClose={() => setLicenseModalOpen(false)}
-        onActivated={(next) => {
+        onLicenseUpdated={(next) => {
           setLicenseStatus(next);
-          void refreshLicenseStatus();
+          void refreshAuthStatus();
         }}
-        onOpenVendorStudio={() => setVendorStudioOpen(true)}
-        onNotify={(msg) => showToast(msg)}
+        onNotify={(msg, variant) =>
+          showToast(msg, variant === 'warning' ? 'warning' : 'success')
+        }
       />
 
       <VendorLicenseStudioModal

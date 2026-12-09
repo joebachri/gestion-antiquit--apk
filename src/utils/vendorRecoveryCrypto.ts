@@ -6,8 +6,11 @@ export const LICENSE_V1_PREFIX = 'LIC1.';
 export const CHALLENGE_TTL_SECONDS = 1800; // 30 minutes
 export const DEFAULT_APP_EDITION = 'ALPHA';
 
+declare const __VENDOR_RECOVERY_PUBLIC_KEY__: string;
 declare const __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__: string;
 declare const __DEFAULT_APP_EDITION__: string;
+declare const __DEFAULT_TRIAL_DAYS__: string;
+declare const __DEFAULT_LICENSE_REMOTE_URL__: string;
 
 export type VendorRecoveryErrorCode =
   | 'format_invalid'
@@ -15,6 +18,14 @@ export type VendorRecoveryErrorCode =
   | 'challenge_expired'
   | 'challenge_mismatch'
   | 'signature_mismatch';
+
+export type LicenseVerifyErrorReason =
+  | 'FORMAT'
+  | 'NO_KEY'
+  | 'EDITION_MISMATCH'
+  | 'INSTALL_MISMATCH'
+  | 'EXPIRED'
+  | 'INVALID_SIGNATURE';
 
 function getSubtle(): SubtleCrypto {
   const subtle = globalThis.crypto?.subtle;
@@ -71,7 +82,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 export function stripInvisibleChars(raw: string): string {
-  return String(raw || '').replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\s]+/g, '');
+  return String(raw || '').replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u00A0\s]+/g, '');
 }
 
 export function sanitizeEditionLabel(raw?: string): string {
@@ -90,6 +101,12 @@ export function sanitizeInstallId(raw?: string): string {
     .replace(/[^A-F0-9]/g, '')
     .slice(0, 16);
   return cleaned.length >= 8 ? cleaned : '';
+}
+
+export function clampTrialDays(raw: unknown, fallback = 7): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(365, n);
 }
 
 export function generateInstallId(): string {
@@ -154,6 +171,13 @@ export function getPinnedVendorPublicKeyRaw(): string {
     // ignore
   }
   try {
+    if (typeof __VENDOR_RECOVERY_PUBLIC_KEY__ !== 'undefined' && __VENDOR_RECOVERY_PUBLIC_KEY__) {
+      return __VENDOR_RECOVERY_PUBLIC_KEY__.trim();
+    }
+  } catch {
+    // ignore
+  }
+  try {
     if (
       typeof __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__ !== 'undefined' &&
       __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__
@@ -197,6 +221,71 @@ export function getEnvEditionLabel(): string {
     // ignore
   }
   return DEFAULT_APP_EDITION;
+}
+
+export function getEnvTrialDays(): number {
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      const raw = (
+        process.env.LICENSE_TRIAL_DAYS ||
+        process.env.VITE_LICENSE_TRIAL_DAYS ||
+        ''
+      ).trim();
+      if (raw) return clampTrialDays(raw, 7);
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+    const viteVal = metaEnv?.VITE_LICENSE_TRIAL_DAYS;
+    if (viteVal !== undefined && viteVal !== null && String(viteVal).trim()) {
+      return clampTrialDays(viteVal, 7);
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof __DEFAULT_TRIAL_DAYS__ !== 'undefined' && String(__DEFAULT_TRIAL_DAYS__).trim()) {
+      return clampTrialDays(__DEFAULT_TRIAL_DAYS__, 7);
+    }
+  } catch {
+    // ignore
+  }
+  return 7;
+}
+
+export function getEnvRemoteLicenseUrl(): string {
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      const raw = (
+        process.env.LICENSE_REMOTE_URL ||
+        process.env.VITE_LICENSE_REMOTE_URL ||
+        ''
+      ).trim();
+      if (raw) return raw;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+    const viteVal =
+      typeof metaEnv?.VITE_LICENSE_REMOTE_URL === 'string'
+        ? metaEnv.VITE_LICENSE_REMOTE_URL.trim()
+        : '';
+    if (viteVal) return viteVal;
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof __DEFAULT_LICENSE_REMOTE_URL__ !== 'undefined' && __DEFAULT_LICENSE_REMOTE_URL__) {
+      return String(__DEFAULT_LICENSE_REMOTE_URL__).trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
 }
 
 export async function parseAndNormalizeVendorPublicKey(rawInput: string): Promise<{
@@ -394,6 +483,201 @@ export async function verifyVendorUnlockCode(params: {
   }
 }
 
+export interface ParsedVendorLicenseCode {
+  normalizedToken: string;
+  edition: string;
+  targetId: string;
+  plan: 'TRIAL_EXT' | 'FULL' | 'SUB';
+  exp: number;
+  issued: number;
+  nonce: string;
+  sigB64Url: string;
+  sigBytes: Uint8Array;
+}
+
+export function buildVendorLicenseCanonicalMessage(params: {
+  edition: string;
+  targetId: string;
+  plan: string;
+  exp: number;
+  issued: number;
+  nonce: string;
+}): string {
+  return `GA-LICENSE-V1|${params.edition.trim().toUpperCase()}|${params.targetId.trim().toUpperCase()}|${params.plan.trim().toUpperCase()}|${params.exp}|${params.issued}|${params.nonce.trim().toUpperCase()}`;
+}
+
+export function mapLicenseVerifyReasonToApiError(reason: LicenseVerifyErrorReason): string {
+  switch (reason) {
+    case 'FORMAT':
+      return 'LICENSE_INVALID_FORMAT';
+    case 'NO_KEY':
+      return 'VENDOR_RECOVERY_NOT_CONFIGURED';
+    case 'EDITION_MISMATCH':
+      return 'LICENSE_WRONG_EDITION';
+    case 'INSTALL_MISMATCH':
+      return 'LICENSE_WRONG_DEVICE';
+    case 'EXPIRED':
+      return 'LICENSE_CODE_EXPIRED';
+    case 'INVALID_SIGNATURE':
+      return 'LICENSE_INVALID_SIGNATURE';
+  }
+}
+
+export function parseVendorLicenseCode(rawInput: string): ParsedVendorLicenseCode | null {
+  const cleaned = stripInvisibleChars(rawInput);
+  if (!cleaned) return null;
+
+  // Allow extraction if pasted with surrounding text, or direct 8-segment string
+  const parts = cleaned.split('.');
+  // LIC1.<EDITION|*>.<TARGET_ID|*>.<PLAN>.<EXP>.<ISSUED>.<NONCE>.<SIG_BASE64URL>
+  if (parts.length !== 8) return null;
+  if (parts[0].toUpperCase() !== 'LIC1') return null;
+
+  const edition = parts[1].trim().toUpperCase();
+  const targetId = parts[2].trim().toUpperCase();
+  const plan = parts[3].trim().toUpperCase();
+  const exp = Number(parts[4]);
+  const issued = Number(parts[5]);
+  const nonce = parts[6].trim().toUpperCase();
+  const sigB64Url = parts[7].trim();
+
+  if (edition !== '*' && !/^[A-Z0-9_-]{1,24}$/.test(edition)) return null;
+  if (targetId !== '*' && targetId !== 'ANY' && !/^[A-F0-9]{8,16}$/.test(targetId)) {
+    return null;
+  }
+  if (plan !== 'FULL' && plan !== 'SUB' && plan !== 'TRIAL_EXT') return null;
+  if (!Number.isSafeInteger(exp) || exp < 0) return null;
+  if (plan !== 'FULL' && exp <= 0) return null;
+  if (!Number.isSafeInteger(issued) || issued <= 0) return null;
+  if (!/^[A-F0-9]{8,32}$/.test(nonce)) return null;
+  if (!/^[A-Za-z0-9_-]{80,120}$/.test(sigB64Url)) return null;
+
+  try {
+    const sigBytes = base64UrlToBytes(sigB64Url);
+    if (sigBytes.length !== 64) return null;
+    return {
+      normalizedToken: `LIC1.${edition}.${targetId}.${plan}.${exp}.${issued}.${nonce}.${sigB64Url}`,
+      edition,
+      targetId,
+      plan,
+      exp,
+      issued,
+      nonce,
+      sigB64Url,
+      sigBytes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyVendorLicenseCodeWeb(params: {
+  rawCode: string;
+  publicKeyInput: string;
+  currentInstallId: string;
+  currentEdition?: string;
+  nowUnix?: number;
+}): Promise<
+  | {
+      ok: true;
+      normalizedToken: string;
+      edition: string;
+      targetId: string;
+      plan: 'TRIAL_EXT' | 'FULL' | 'SUB';
+      exp: number;
+      issued: number;
+      nonce: string;
+      expiresAt: string;
+      issuedAt: string;
+    }
+  | {
+      ok: false;
+      reason: LicenseVerifyErrorReason;
+      apiError: string;
+    }
+> {
+  const parsed = parseVendorLicenseCode(params.rawCode);
+  if (!parsed) {
+    return { ok: false, reason: 'FORMAT', apiError: mapLicenseVerifyReasonToApiError('FORMAT') };
+  }
+
+  const parsedPub = await parseAndNormalizeVendorPublicKey(params.publicKeyInput);
+  if (!parsedPub) {
+    return { ok: false, reason: 'NO_KEY', apiError: mapLicenseVerifyReasonToApiError('NO_KEY') };
+  }
+
+  const canonical = buildVendorLicenseCanonicalMessage({
+    edition: parsed.edition,
+    targetId: parsed.targetId,
+    plan: parsed.plan,
+    exp: parsed.exp,
+    issued: parsed.issued,
+    nonce: parsed.nonce,
+  });
+
+  try {
+    const validSig = await getSubtle().verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      parsedPub.cryptoKey,
+      toArrayBuffer(parsed.sigBytes),
+      toArrayBuffer(new TextEncoder().encode(canonical))
+    );
+    if (!validSig) {
+      return {
+        ok: false,
+        reason: 'INVALID_SIGNATURE',
+        apiError: mapLicenseVerifyReasonToApiError('INVALID_SIGNATURE'),
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      reason: 'INVALID_SIGNATURE',
+      apiError: mapLicenseVerifyReasonToApiError('INVALID_SIGNATURE'),
+    };
+  }
+
+  const currentEdition = sanitizeEditionLabel(params.currentEdition || getEnvEditionLabel());
+  if (parsed.edition !== '*' && parsed.edition !== currentEdition) {
+    return {
+      ok: false,
+      reason: 'EDITION_MISMATCH',
+      apiError: mapLicenseVerifyReasonToApiError('EDITION_MISMATCH'),
+    };
+  }
+
+  const cleanInstall = params.currentInstallId.trim().toUpperCase();
+  if (parsed.targetId !== '*' && parsed.targetId !== 'ANY' && parsed.targetId !== cleanInstall) {
+    return {
+      ok: false,
+      reason: 'INSTALL_MISMATCH',
+      apiError: mapLicenseVerifyReasonToApiError('INSTALL_MISMATCH'),
+    };
+  }
+
+  const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
+  if (parsed.exp > 0 && nowUnix >= parsed.exp) {
+    return {
+      ok: false,
+      reason: 'EXPIRED',
+      apiError: mapLicenseVerifyReasonToApiError('EXPIRED'),
+    };
+  }
+
+  return {
+    ok: true,
+    normalizedToken: parsed.normalizedToken,
+    edition: parsed.edition,
+    targetId: parsed.targetId,
+    plan: parsed.plan,
+    exp: parsed.exp,
+    issued: parsed.issued,
+    nonce: parsed.nonce,
+    expiresAt: parsed.exp > 0 ? new Date(parsed.exp * 1000).toISOString() : '',
+    issuedAt: new Date(parsed.issued * 1000).toISOString(),
+  };
+}
+
 export async function verifyVendorLic1Token(params: {
   rawToken: string;
   publicKeyInput: string;
@@ -410,85 +694,33 @@ export async function verifyVendorLic1Token(params: {
   issuedAt?: string;
   licenseId?: string;
 }> {
-  const cleaned = stripInvisibleChars(params.rawToken);
-  if (!cleaned.toUpperCase().startsWith(LICENSE_V1_PREFIX)) {
-    return { valid: false, reason: 'INVALID_LICENSE_FORMAT' };
+  const res = await verifyVendorLicenseCodeWeb({
+    rawCode: params.rawToken,
+    publicKeyInput: params.publicKeyInput,
+    currentInstallId: params.currentInstallId,
+    currentEdition: params.currentEdition,
+    nowUnix: params.nowUnix,
+  });
+  if (res.ok === false) {
+    return {
+      valid: false,
+      expired: res.reason === 'EXPIRED',
+      reason: res.apiError,
+    };
   }
-  const parts = cleaned.split('.');
-  // LIC1.<EDITION>.<TARGET_ID>.<PLAN>.<EXP>.<ISSUED>.<NONCE>.<SIG_BASE64URL>
-  if (parts.length !== 8) {
-    return { valid: false, reason: 'INVALID_LICENSE_FORMAT' };
-  }
-  const [, rawEd, rawTarget, rawPlan, rawExp, rawIssued, rawNonce, sigB64Url] = parts;
-  const edition = rawEd.toUpperCase();
-  const targetId = rawTarget.toUpperCase();
-  const planUpper = rawPlan.toUpperCase();
-  const expUnix = Number(rawExp);
-  const issuedUnix = Number(rawIssued);
-  const nonce = rawNonce.toUpperCase();
-
-  if (!edition || !targetId || !planUpper || !Number.isFinite(expUnix) || !Number.isFinite(issuedUnix) || !nonce) {
-    return { valid: false, reason: 'INVALID_LICENSE_PAYLOAD' };
-  }
-
-  const parsedPub = await parseAndNormalizeVendorPublicKey(params.publicKeyInput);
-  if (!parsedPub) {
-    return { valid: false, reason: 'PUBLIC_KEY_NOT_CONFIGURED' };
-  }
-
-  let sigBytes: Uint8Array;
-  try {
-    sigBytes = base64UrlToBytes(sigB64Url);
-    if (sigBytes.length !== 64) {
-      return { valid: false, reason: 'INVALID_LICENSE_SIGNATURE' };
-    }
-  } catch {
-    return { valid: false, reason: 'INVALID_LICENSE_SIGNATURE' };
-  }
-
-  const canonical = `GA-LICENSE-V1|${edition}|${targetId}|${planUpper}|${expUnix}|${issuedUnix}|${nonce}`;
-  try {
-    const ok = await getSubtle().verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      parsedPub.cryptoKey,
-      toArrayBuffer(sigBytes),
-      toArrayBuffer(new TextEncoder().encode(canonical))
-    );
-    if (!ok) {
-      return { valid: false, reason: 'INVALID_LICENSE_SIGNATURE' };
-    }
-  } catch {
-    return { valid: false, reason: 'INVALID_LICENSE_SIGNATURE' };
-  }
-
-  const currentEdition = sanitizeEditionLabel(params.currentEdition || getEnvEditionLabel());
-  if (edition !== '*' && edition !== currentEdition) {
-    return { valid: false, reason: 'LICENSE_DEVICE_MISMATCH' };
-  }
-
-  const cleanInstall = params.currentInstallId.trim().toUpperCase();
-  if (targetId !== '*' && targetId !== 'ANY' && targetId !== cleanInstall) {
-    return { valid: false, reason: 'LICENSE_DEVICE_MISMATCH' };
-  }
-
-  const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
-  if (expUnix > 0 && nowUnix >= expUnix) {
-    return { valid: false, expired: true, reason: 'LICENSE_EXPIRED' };
-  }
-
   const mappedPlan: 'monthly' | 'yearly' | 'lifetime' =
-    planUpper === 'FULL' && expUnix === 0
+    res.plan === 'FULL' && res.exp === 0
       ? 'lifetime'
-      : planUpper === 'FULL'
+      : res.plan === 'FULL'
         ? 'yearly'
         : 'monthly';
 
   return {
     valid: true,
     plan: mappedPlan,
-    rawPlan: planUpper,
-    expiresAt: expUnix > 0 ? new Date(expUnix * 1000).toISOString() : null,
-    issuedAt: new Date(issuedUnix * 1000).toISOString(),
-    licenseId: `LIC1-${nonce.slice(0, 6)}`,
+    rawPlan: res.plan,
+    expiresAt: res.expiresAt || null,
+    issuedAt: res.issuedAt,
+    licenseId: `LIC1-${res.nonce.slice(0, 6)}`,
   };
 }

@@ -1,5 +1,5 @@
-import { Building2, Camera, Store, User } from 'lucide-react';
-import type { AuthSessionInfo, Language } from '../types';
+import { AlertTriangle, Building2, Camera, Clock, ShieldCheck, Store, User } from 'lucide-react';
+import type { AuthSessionInfo, Language, LicenseInfo } from '../types';
 import { translations } from '../i18n';
 import { AppAntiqueLogo } from './AppLogo';
 
@@ -8,9 +8,11 @@ interface HeaderProps {
   customLogo: string;
   storeName?: string;
   authInfo?: AuthSessionInfo | null;
+  license?: LicenseInfo | null;
   onGoHome: () => void;
   onOpenLogoSettings: () => void;
   onOpenUserSwitcher?: () => void;
+  onOpenLicenseGate?: () => void;
 }
 
 export function Header({
@@ -18,12 +20,18 @@ export function Header({
   customLogo,
   storeName,
   authInfo,
+  license,
   onGoHome,
   onOpenLogoSettings,
   onOpenUserSwitcher,
+  onOpenLicenseGate,
 }: HeaderProps) {
   const t = translations[lang];
   const cleanStoreName = (storeName || '').trim();
+  const activeLicense = license || authInfo?.license || null;
+  const showLicenseBadge = Boolean(
+    onOpenLicenseGate && activeLicense && activeLicense.status !== 'unconfigured'
+  );
   const showOperatorBadge =
     Boolean(onOpenUserSwitcher) &&
     Boolean(
@@ -54,6 +62,46 @@ export function Header({
         </button>
 
         <div className="flex min-w-0 items-center gap-2">
+          {showLicenseBadge && activeLicense && onOpenLicenseGate && (
+            <button
+              type="button"
+              onClick={onOpenLicenseGate}
+              title={t.licenseModalTitle}
+              className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                activeLicense.status === 'expired' || activeLicense.status === 'suspended'
+                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-800/60 dark:bg-red-950/40 dark:text-red-300'
+                  : activeLicense.status === 'licensed_full' ||
+                      activeLicense.status === 'licensed_sub'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-300'
+              }`}
+            >
+              {activeLicense.status === 'expired' || activeLicense.status === 'suspended' ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {activeLicense.status === 'suspended'
+                      ? t.licenseHeaderSuspended
+                      : t.licenseHeaderExpired}
+                  </span>
+                </>
+              ) : activeLicense.status === 'licensed_full' ||
+                activeLicense.status === 'licensed_sub' ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{t.licenseHeaderActive}</span>
+                </>
+              ) : (
+                <>
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span className="tabular-nums">
+                    {t.licenseHeaderTrial.replace('%d', String(activeLicense.daysRemaining))}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
+
           {showOperatorBadge && authInfo && onOpenUserSwitcher && (
             <button
               type="button"

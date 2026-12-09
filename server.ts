@@ -13,6 +13,9 @@ import type {
   AppFullBackupPayload,
   AppUserBackupRecord,
   Branch,
+  LicenseInfo,
+  LicensePlanKind,
+  LicenseStatusKind,
   SecurityActiveSession,
   SecurityEvent,
   SecurityLockoutEntry,
@@ -40,27 +43,26 @@ import {
 } from './src/utils/backup.ts';
 import { mergeRecordsById } from './src/utils/mergeRecords.ts';
 import {
+  buildVendorLicenseCanonicalMessage,
+  clampTrialDays,
   createVendorRecoveryChallenge,
   generateInstallId,
   generateOfflineRecoveryKey,
   getEnvEditionLabel,
+  getEnvRemoteLicenseUrl,
+  getEnvTrialDays,
   getPinnedVendorPublicKeyRaw,
+  mapLicenseVerifyReasonToApiError,
   normalizeOfflineRecoveryKey,
   normalizeRecoveryAnswer as normalizeRecoveryAnswerShared,
+  parseVendorLicenseCode,
   sanitizeEditionLabel,
   sanitizeInstallId,
   stripInvisibleChars,
   verifyVendorUnlockCode,
   VENDOR_PUB_PREFIX,
+  type LicenseVerifyErrorReason,
 } from './src/utils/vendorRecoveryCrypto.ts';
-import {
-  computeLicenseStatus,
-  DEFAULT_TRIAL_DAYS,
-  generateLicenseDeviceId,
-  getBakedPublicKey,
-  normalizePublicKeyInput,
-  verifyLicenseToken,
-} from './src/utils/licensing.ts';
 
 interface ProductRow {
   id: string;
@@ -1067,6 +1069,21 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS vendor_licenses (
+    install_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL DEFAULT '',
+    edition TEXT NOT NULL DEFAULT 'ALPHA',
+    status TEXT NOT NULL DEFAULT 'trial',
+    plan TEXT NOT NULL DEFAULT 'TRIAL',
+    expires_at TEXT NOT NULL DEFAULT '',
+    trial_days INTEGER NOT NULL DEFAULT 7,
+    license_code TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 const authSessionColumns = (
@@ -4151,6 +4168,7 @@ async function startServer() {
     const installId = getOrCreateInstallId();
     const edition = getEffectiveVendorEdition();
     const vendorKeyInfo = getEffectiveVendorPublicKeyInfo();
+    const license = evaluateServerLicenseState();
 
     return {
       adminConfigured: isAdminConfigured(),
@@ -4170,6 +4188,7 @@ async function startServer() {
       vendorRecoveryFingerprint: vendorKeyInfo.fingerprint,
       vendorPublicKeyPinnedByEnv: vendorKeyInfo.pinnedByEnv,
       vendorSupportWhatsapp: getShopSetting('vendor_support_whatsapp'),
+      license,
     };
   };
 
@@ -4222,7 +4241,12 @@ async function startServer() {
     if (method === 'GET' && routePath === '/products/by-qr') return true;
     if (method === 'GET' && /^\/products\/[^/]+\/digital-file$/.test(routePath)) return true;
     if (method === 'GET' && routePath.startsWith('/media/temp/')) return true;
-    if (method === 'GET' && routePath === '/license/status') return true;
+    if (method === 'GET' && (routePath === '/license/status' || routePath === '/license/check')) {
+      return true;
+    }
+    if (routePath === '/vendor/licenses' || routePath.startsWith('/vendor/licenses/')) {
+      return true;
+    }
     if (routePath === '/auth/status' && method === 'GET') return true;
     if (
       method === 'POST' &&
@@ -4237,7 +4261,7 @@ async function startServer() {
         '/auth/admin/vendor-recover',
         '/auth/admin/login',
         '/license/activate',
-        '/vendor/licenses',
+        '/license/sync-check',
         '/sync/push',
         '/sync/pull',
       ].includes(routePath)
@@ -4247,71 +4271,528 @@ async function startServer() {
     return false;
   };
 
-  const getEffectiveLicensePublicKey = (): { key: string; source: 'env' | 'settings' | 'none' } => {
-    const envKey = normalizePublicKeyInput(
-      process.env.LICENSE_PUBLIC_KEY || process.env.VITE_LICENSE_PUBLIC_KEY || getBakedPublicKey()
-    );
-    if (envKey) return { key: envKey, source: 'env' };
-    const savedKey = normalizePublicKeyInput(getShopSetting('license_public_key'));
-    if (savedKey) return { key: savedKey, source: 'settings' };
-    const vendorKey = getEffectiveVendorPublicKeyInfo();
-    if (vendorKey.gapub) {
-      return { key: vendorKey.gapub, source: vendorKey.pinnedByEnv ? 'env' : 'settings' };
+  const isLicenseExemptApiRoute = (method: string, routePath: string): boolean => {
+    if (
+      method === 'GET' &&
+      (routePath === '/health' || routePath === '/settings' || routePath === '/auth/status')
+    ) {
+      return true;
     }
-    return { key: '', source: 'none' };
+    if (routePath.startsWith('/license/')) return true;
+    if (routePath === '/vendor/licenses' || routePath.startsWith('/vendor/licenses/')) return true;
+    if (routePath.startsWith('/auth/')) return true;
+    return false;
   };
 
-  const ensureServerLicenseInitialized = () => {
-    const nowIso = new Date().toISOString();
-    let deviceId = getShopSetting('license_device_id').trim();
-    if (!deviceId) {
-      deviceId = generateLicenseDeviceId();
-      setShopSetting('license_device_id', deviceId);
+  function getEffectiveRemoteLicenseUrlInfo(): { url: string; pinnedByEnv: boolean } {
+    const envUrl = getEnvRemoteLicenseUrl();
+    if (envUrl) return { url: envUrl, pinnedByEnv: true };
+    const saved = getShopSetting('license_remote_url').trim();
+    return { url: saved, pinnedByEnv: false };
+  }
+
+  function verifyVendorLicenseCodeNode(params: {
+    rawCode: string;
+    publicKeyInput?: string;
+    currentInstallId: string;
+    currentEdition?: string;
+    nowUnix?: number;
+  }):
+    | {
+        ok: true;
+        normalizedToken: string;
+        edition: string;
+        targetId: string;
+        plan: 'TRIAL_EXT' | 'FULL' | 'SUB';
+        exp: number;
+        issued: number;
+        nonce: string;
+        expiresAt: string;
+        issuedAt: string;
+      }
+    | {
+        ok: false;
+        reason: LicenseVerifyErrorReason;
+        apiError: string;
+      } {
+    const parsed = parseVendorLicenseCode(params.rawCode);
+    if (!parsed) {
+      return { ok: false, reason: 'FORMAT', apiError: mapLicenseVerifyReasonToApiError('FORMAT') };
     }
+
+    const effectivePubRaw = (
+      params.publicKeyInput ||
+      getEffectiveVendorPublicKeyInfo().gapub ||
+      ''
+    ).trim();
+    const parsedPub = effectivePubRaw ? normalizeVendorPublicKeySync(effectivePubRaw) : null;
+    if (!parsedPub) {
+      return { ok: false, reason: 'NO_KEY', apiError: mapLicenseVerifyReasonToApiError('NO_KEY') };
+    }
+
+    const canonical = buildVendorLicenseCanonicalMessage({
+      edition: parsed.edition,
+      targetId: parsed.targetId,
+      plan: parsed.plan,
+      exp: parsed.exp,
+      issued: parsed.issued,
+      nonce: parsed.nonce,
+    });
+
+    try {
+      const spkiDer = Buffer.from(parsedPub.gapub.slice(VENDOR_PUB_PREFIX.length), 'base64url');
+      const keyObj = crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
+      const sigOk = crypto.verify(
+        'sha256',
+        Buffer.from(canonical, 'utf8'),
+        { key: keyObj, dsaEncoding: 'ieee-p1363' },
+        Buffer.from(parsed.sigBytes)
+      );
+      if (!sigOk) {
+        return {
+          ok: false,
+          reason: 'INVALID_SIGNATURE',
+          apiError: mapLicenseVerifyReasonToApiError('INVALID_SIGNATURE'),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        reason: 'INVALID_SIGNATURE',
+        apiError: mapLicenseVerifyReasonToApiError('INVALID_SIGNATURE'),
+      };
+    }
+
+    const currentEdition = sanitizeEditionLabel(params.currentEdition || getEffectiveVendorEdition());
+    if (parsed.edition !== '*' && parsed.edition !== currentEdition) {
+      return {
+        ok: false,
+        reason: 'EDITION_MISMATCH',
+        apiError: mapLicenseVerifyReasonToApiError('EDITION_MISMATCH'),
+      };
+    }
+
+    const cleanInstall = params.currentInstallId.trim().toUpperCase();
+    if (parsed.targetId !== '*' && parsed.targetId !== 'ANY' && parsed.targetId !== cleanInstall) {
+      return {
+        ok: false,
+        reason: 'INSTALL_MISMATCH',
+        apiError: mapLicenseVerifyReasonToApiError('INSTALL_MISMATCH'),
+      };
+    }
+
+    const nowUnix = params.nowUnix ?? Math.floor(Date.now() / 1000);
+    if (parsed.exp > 0 && nowUnix >= parsed.exp) {
+      return {
+        ok: false,
+        reason: 'EXPIRED',
+        apiError: mapLicenseVerifyReasonToApiError('EXPIRED'),
+      };
+    }
+
+    return {
+      ok: true,
+      normalizedToken: parsed.normalizedToken,
+      edition: parsed.edition,
+      targetId: parsed.targetId,
+      plan: parsed.plan,
+      exp: parsed.exp,
+      issued: parsed.issued,
+      nonce: parsed.nonce,
+      expiresAt: parsed.exp > 0 ? new Date(parsed.exp * 1000).toISOString() : '',
+      issuedAt: new Date(parsed.issued * 1000).toISOString(),
+    };
+  }
+
+  function evaluateServerLicenseState(): LicenseInfo {
+    const installId = getOrCreateInstallId();
+    const edition = getEffectiveVendorEdition();
+    const vendorKeyInfo = getEffectiveVendorPublicKeyInfo();
+    const publicKeyConfigured = Boolean(vendorKeyInfo.gapub);
+    const remoteInfo = getEffectiveRemoteLicenseUrlInfo();
+    const enforcementActive = Boolean(publicKeyConfigured || remoteInfo.url);
+
+    const wallNowMs = Date.now();
+    const wallNowIso = new Date(wallNowMs).toISOString();
+
     let trialStartedAt = getShopSetting('license_trial_started_at').trim();
-    if (!trialStartedAt) {
-      trialStartedAt = nowIso;
+    let trialStartedMs = trialStartedAt ? Date.parse(trialStartedAt) : NaN;
+    if (!Number.isFinite(trialStartedMs)) {
+      trialStartedAt = wallNowIso;
+      trialStartedMs = wallNowMs;
       setShopSetting('license_trial_started_at', trialStartedAt);
     }
-    const trialDaysRaw = Number(getShopSetting('license_trial_days'));
-    const trialDays = Number.isFinite(trialDaysRaw) && trialDaysRaw >= 1 ? trialDaysRaw : DEFAULT_TRIAL_DAYS;
+
+    const lastSeenRaw = (
+      getShopSetting('license_trial_last_seen_at') || getShopSetting('license_last_seen_at')
+    ).trim();
+    const parsedLastSeenMs = lastSeenRaw ? Date.parse(lastSeenRaw) : NaN;
+    const lastSeenMs = Number.isFinite(parsedLastSeenMs) ? parsedLastSeenMs : trialStartedMs;
+
+    const clockTampered = wallNowMs < lastSeenMs - 3_600_000;
+    const effectiveNowMs = Math.max(wallNowMs, lastSeenMs, trialStartedMs);
+    const effectiveNowUnix = Math.floor(effectiveNowMs / 1000);
+
+    if (!clockTampered && wallNowMs > lastSeenMs) {
+      setShopSetting('license_trial_last_seen_at', wallNowIso);
+    }
+
+    const remoteStatusRaw = getShopSetting('license_remote_status').trim().toLowerCase();
+    const remoteStatus: LicenseInfo['remoteStatus'] = (
+      ['active', 'trial', 'suspended', 'expired', 'unreachable'].includes(remoteStatusRaw)
+        ? remoteStatusRaw
+        : ''
+    ) as LicenseInfo['remoteStatus'];
+    const remotePlanRaw = getShopSetting('license_remote_plan').trim().toUpperCase();
+    const remoteExpiresAt = getShopSetting('license_remote_expires_at').trim();
+    const remoteTrialDaysRaw = getShopSetting('license_remote_trial_days').trim();
+    const remoteMessage = getShopSetting('license_remote_message').trim();
+    const remoteLastCheckedAt = getShopSetting('license_remote_last_checked_at').trim();
+    const supportWhatsapp = getShopSetting('vendor_support_whatsapp').trim();
+    const activatedAt = getShopSetting('license_activated_at').trim();
+
+    const savedTrialDays = Number(getShopSetting('license_trial_days').trim());
+    const trialDays = clampTrialDays(
+      remoteTrialDaysRaw ||
+        (Number.isFinite(savedTrialDays) && savedTrialDays >= 1
+          ? savedTrialDays
+          : getEnvTrialDays()),
+      7
+    );
     if (!getShopSetting('license_trial_days').trim()) {
-      setShopSetting('license_trial_days', String(trialDays));
+      setShopSetting('license_trial_days', String(getEnvTrialDays()));
     }
-    const lastSeenAt = getShopSetting('license_last_seen_at').trim() || trialStartedAt;
-    const nowMs = Date.now();
-    const lastSeenMs = new Date(lastSeenAt).getTime();
-    if (!Number.isFinite(lastSeenMs) || nowMs > lastSeenMs) {
-      setShopSetting('license_last_seen_at', nowIso);
+
+    const baseTrialEndsMs = trialStartedMs + trialDays * 86_400_000;
+    const rawOfflineCode = (
+      getShopSetting('license_offline_token') || getShopSetting('license_activation_token')
+    ).trim();
+
+    const offlineCheck =
+      rawOfflineCode && publicKeyConfigured
+        ? verifyVendorLicenseCodeNode({
+            rawCode: rawOfflineCode,
+            publicKeyInput: vendorKeyInfo.gapub,
+            currentInstallId: installId,
+            currentEdition: edition,
+            nowUnix: effectiveNowUnix,
+          })
+        : null;
+
+    if (!enforcementActive) {
+      const remMs = baseTrialEndsMs - effectiveNowMs;
+      return {
+        enforcementActive: false,
+        status: 'unconfigured',
+        plan: 'TRIAL',
+        mode: 'none',
+        installId,
+        edition,
+        trialDays,
+        trialStartedAt: new Date(trialStartedMs).toISOString(),
+        trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+        daysRemaining: Math.max(0, Math.ceil(remMs / 86_400_000)),
+        hoursRemaining: Math.max(0, Math.ceil(remMs / 3_600_000)),
+        expiresAt: new Date(baseTrialEndsMs).toISOString(),
+        activatedAt,
+        remoteUrl: remoteInfo.url,
+        remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+        remoteStatus,
+        remoteMessage,
+        remoteLastCheckedAt,
+        clockTampered,
+        supportWhatsapp,
+        publicKeyConfigured,
+      };
     }
+
+    if (remoteStatus === 'suspended') {
+      return {
+        enforcementActive: true,
+        status: 'suspended',
+        plan: (['TRIAL', 'TRIAL_EXT', 'FULL', 'SUB'].includes(remotePlanRaw)
+          ? remotePlanRaw
+          : 'TRIAL') as LicensePlanKind,
+        mode: remoteInfo.url ? 'online_remote' : 'trial',
+        installId,
+        edition,
+        trialDays,
+        trialStartedAt: new Date(trialStartedMs).toISOString(),
+        trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+        daysRemaining: 0,
+        hoursRemaining: 0,
+        expiresAt: remoteExpiresAt,
+        activatedAt,
+        licenseNonce: offlineCheck?.ok ? offlineCheck.nonce : undefined,
+        remoteUrl: remoteInfo.url,
+        remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+        remoteStatus,
+        remoteMessage,
+        remoteLastCheckedAt,
+        clockTampered,
+        supportWhatsapp,
+        publicKeyConfigured,
+      };
+    }
+
+    if (offlineCheck?.ok && (offlineCheck.plan === 'FULL' || offlineCheck.plan === 'SUB')) {
+      const isLifetime = offlineCheck.plan === 'FULL' && offlineCheck.exp === 0;
+      const expMs = offlineCheck.exp > 0 ? offlineCheck.exp * 1000 : 0;
+      const remMs = isLifetime ? 0 : Math.max(0, expMs - effectiveNowMs);
+      const status: LicenseStatusKind =
+        offlineCheck.plan === 'FULL' ? 'licensed_full' : 'licensed_sub';
+      return {
+        enforcementActive: true,
+        status,
+        plan: offlineCheck.plan,
+        mode: remoteInfo.url && remoteStatus === 'active' ? 'combined' : 'offline_code',
+        installId,
+        edition,
+        trialDays,
+        trialStartedAt: new Date(trialStartedMs).toISOString(),
+        trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+        daysRemaining: isLifetime ? 9999 : Math.max(1, Math.ceil(remMs / 86_400_000)),
+        hoursRemaining: isLifetime ? 9999 * 24 : Math.max(1, Math.ceil(remMs / 3_600_000)),
+        expiresAt: offlineCheck.expiresAt,
+        activatedAt: activatedAt || offlineCheck.issuedAt,
+        licenseNonce: offlineCheck.nonce,
+        remoteUrl: remoteInfo.url,
+        remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+        remoteStatus,
+        remoteMessage,
+        remoteLastCheckedAt,
+        clockTampered,
+        supportWhatsapp,
+        publicKeyConfigured,
+      };
+    }
+
+    const remoteCheckedMs = remoteLastCheckedAt ? Date.parse(remoteLastCheckedAt) : NaN;
+    const remoteWithinGrace =
+      Boolean(remoteInfo.url) &&
+      Number.isFinite(remoteCheckedMs) &&
+      effectiveNowMs - remoteCheckedMs <= 7 * 86_400_000;
+    const remoteExpMs = remoteExpiresAt ? Date.parse(remoteExpiresAt) : NaN;
+    const remoteNotExpired =
+      !remoteExpiresAt || (Number.isFinite(remoteExpMs) && remoteExpMs > effectiveNowMs);
+
+    if (remoteInfo.url && remoteStatus === 'active' && remoteWithinGrace && remoteNotExpired) {
+      const resolvedPlan: LicensePlanKind = remotePlanRaw === 'SUB' ? 'SUB' : 'FULL';
+      const isLifetimeRemote = resolvedPlan === 'FULL' && !remoteExpiresAt;
+      const remMs =
+        !isLifetimeRemote && Number.isFinite(remoteExpMs)
+          ? Math.max(0, remoteExpMs - effectiveNowMs)
+          : 0;
+      return {
+        enforcementActive: true,
+        status: resolvedPlan === 'SUB' ? 'licensed_sub' : 'licensed_full',
+        plan: resolvedPlan,
+        mode: 'online_remote',
+        installId,
+        edition,
+        trialDays,
+        trialStartedAt: new Date(trialStartedMs).toISOString(),
+        trialEndsAt: new Date(baseTrialEndsMs).toISOString(),
+        daysRemaining:
+          isLifetimeRemote || !Number.isFinite(remoteExpMs)
+            ? 9999
+            : Math.max(1, Math.ceil(remMs / 86_400_000)),
+        hoursRemaining:
+          isLifetimeRemote || !Number.isFinite(remoteExpMs)
+            ? 9999 * 24
+            : Math.max(1, Math.ceil(remMs / 3_600_000)),
+        expiresAt: remoteExpiresAt,
+        activatedAt: activatedAt || remoteLastCheckedAt,
+        remoteUrl: remoteInfo.url,
+        remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+        remoteStatus,
+        remoteMessage,
+        remoteLastCheckedAt,
+        clockTampered,
+        supportWhatsapp,
+        publicKeyConfigured,
+      };
+    }
+
+    const extMs = offlineCheck?.ok && offlineCheck.plan === 'TRIAL_EXT' ? offlineCheck.exp * 1000 : 0;
+    const effectiveTrialEndsMs = Math.max(baseTrialEndsMs, extMs);
+    const hasTrialExt = extMs > baseTrialEndsMs;
+    const remMs = effectiveTrialEndsMs - effectiveNowMs;
+    const trialExpired = remoteStatus === 'expired' || clockTampered || remMs <= 0;
+
     return {
-      deviceId,
-      trialStartedAt,
+      enforcementActive: true,
+      status: trialExpired ? 'expired' : 'trial',
+      plan: hasTrialExt ? 'TRIAL_EXT' : 'TRIAL',
+      mode: remoteInfo.url
+        ? hasTrialExt
+          ? 'combined'
+          : 'trial'
+        : hasTrialExt
+          ? 'offline_code'
+          : 'trial',
+      installId,
+      edition,
       trialDays,
-      lastSeenAt: getShopSetting('license_last_seen_at').trim() || trialStartedAt,
-      activationToken: getShopSetting('license_activation_token').trim(),
-      activatedAt: getShopSetting('license_activated_at').trim(),
+      trialStartedAt: new Date(trialStartedMs).toISOString(),
+      trialEndsAt: new Date(effectiveTrialEndsMs).toISOString(),
+      daysRemaining: trialExpired ? 0 : Math.max(1, Math.ceil(remMs / 86_400_000)),
+      hoursRemaining: trialExpired ? 0 : Math.max(1, Math.ceil(remMs / 3_600_000)),
+      expiresAt: new Date(effectiveTrialEndsMs).toISOString(),
+      activatedAt: hasTrialExt ? activatedAt || (offlineCheck?.ok ? offlineCheck.issuedAt : '') || '' : activatedAt,
+      licenseNonce: offlineCheck?.ok ? offlineCheck.nonce : undefined,
+      remoteUrl: remoteInfo.url,
+      remoteUrlPinnedByEnv: remoteInfo.pinnedByEnv,
+      remoteStatus,
+      remoteMessage,
+      remoteLastCheckedAt,
+      clockTampered,
+      supportWhatsapp,
+      publicKeyConfigured,
     };
-  };
+  }
 
-  const getServerLicenseStatus = async () => {
-    const state = ensureServerLicenseInitialized();
-    const pub = getEffectiveLicensePublicKey();
-    return computeLicenseStatus({
-      deviceId: state.deviceId,
-      trialStartedAt: state.trialStartedAt,
-      lastSeenAt: state.lastSeenAt,
-      trialDays: state.trialDays,
-      activationToken: state.activationToken,
-      activatedAt: state.activatedAt,
-      publicKeyB64: pub.key,
-      publicKeySource: pub.source,
-      installId: getOrCreateInstallId(),
-      edition: getEffectiveVendorEdition(),
-    });
-  };
+  async function assertSafeOutboundLicenseUrlNode(rawUrl: string): Promise<URL> {
+    return assertPublicHttpUrl(rawUrl);
+  }
 
-  ensureServerLicenseInitialized();
+  async function syncRemoteLicenseStatusNode(): Promise<LicenseInfo> {
+    const remoteInfo = getEffectiveRemoteLicenseUrlInfo();
+    if (!remoteInfo.url) {
+      return evaluateServerLicenseState();
+    }
+
+    const installId = getOrCreateInstallId();
+    const edition = getEffectiveVendorEdition();
+    const nowIso = new Date().toISOString();
+
+    try {
+      let currentUrl = await assertSafeOutboundLicenseUrlNode(remoteInfo.url);
+      if (!currentUrl.pathname.toLowerCase().endsWith('.json')) {
+        currentUrl.searchParams.set('installId', installId);
+        currentUrl.searchParams.set('edition', edition);
+      }
+
+      let response: globalThis.Response | null = null;
+      for (let hop = 0; hop < 3; hop += 1) {
+        const res = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get('location');
+          if (!location) throw new Error('EMPTY_REDIRECT');
+          const nextUrl = new URL(location, currentUrl);
+          currentUrl = await assertSafeOutboundLicenseUrlNode(nextUrl.toString());
+          continue;
+        }
+        response = res;
+        break;
+      }
+
+      if (!response || !response.ok) {
+        throw new Error(`HTTP_${response?.status || 0}`);
+      }
+
+      const rawText = await response.text();
+      if (rawText.length > 512_000) {
+        throw new Error('REMOTE_PAYLOAD_TOO_LARGE');
+      }
+      const json = JSON.parse(rawText) as Record<string, unknown>;
+
+      let entry: Record<string, unknown> = json;
+      let defaultTrialDays = json.defaultTrialDays;
+
+      if (json.clients && typeof json.clients === 'object' && !Array.isArray(json.clients)) {
+        const clientsMap = json.clients as Record<string, unknown>;
+        const matched = (clientsMap[installId] ||
+          clientsMap['*'] ||
+          clientsMap['ALL'] ||
+          {}) as Record<string, unknown>;
+        entry = matched;
+      } else if (Array.isArray(json.licenses)) {
+        const arr = json.licenses as Array<Record<string, unknown>>;
+        const matched =
+          arr.find((r) => String(r?.installId || r?.id || '').trim().toUpperCase() === installId) ||
+          arr.find((r) => String(r?.installId || r?.id || '').trim() === '*');
+        entry = matched || {};
+      }
+
+      const serverTimeRaw =
+        (typeof entry.serverTime === 'string' && entry.serverTime) ||
+        (typeof json.serverTime === 'string' && json.serverTime) ||
+        response.headers.get('date') ||
+        '';
+      if (serverTimeRaw) {
+        const srvMs = Date.parse(serverTimeRaw);
+        const curLastSeen = Date.parse(
+          getShopSetting('license_trial_last_seen_at') ||
+            getShopSetting('license_trial_started_at') ||
+            '0'
+        );
+        if (Number.isFinite(srvMs) && (!Number.isFinite(curLastSeen) || srvMs > curLastSeen)) {
+          setShopSetting('license_trial_last_seen_at', new Date(srvMs).toISOString());
+        }
+      }
+
+      const nextStatusRaw = String(entry.status || 'trial').trim().toLowerCase();
+      const nextStatus = ['active', 'trial', 'suspended', 'expired'].includes(nextStatusRaw)
+        ? nextStatusRaw
+        : 'trial';
+      const nextPlan = String(entry.plan || 'TRIAL').trim().toUpperCase().slice(0, 24);
+      const nextExpiresAt =
+        typeof entry.expiresAt === 'string' ? entry.expiresAt.trim().slice(0, 48) : '';
+      const nextTrialDaysVal = entry.trialDays ?? defaultTrialDays;
+      const nextTrialDays =
+        nextTrialDaysVal !== undefined && nextTrialDaysVal !== null && String(nextTrialDaysVal).trim()
+          ? String(clampTrialDays(nextTrialDaysVal, 7))
+          : '';
+      const nextMessage =
+        typeof entry.message === 'string' ? entry.message.trim().slice(0, 240) : '';
+
+      const remoteCode =
+        typeof entry.licenseCode === 'string'
+          ? entry.licenseCode
+          : typeof entry.token === 'string'
+            ? entry.token
+            : '';
+      if (remoteCode.trim()) {
+        const check = verifyVendorLicenseCodeNode({
+          rawCode: remoteCode,
+          currentInstallId: installId,
+          currentEdition: edition,
+        });
+        if (check.ok) {
+          setShopSetting('license_offline_token', check.normalizedToken);
+          setShopSetting('license_activated_at', nowIso);
+        }
+      }
+
+      const tx = db.transaction(() => {
+        setShopSetting('license_remote_status', nextStatus);
+        setShopSetting('license_remote_plan', nextPlan);
+        setShopSetting('license_remote_expires_at', nextExpiresAt);
+        setShopSetting('license_remote_trial_days', nextTrialDays);
+        setShopSetting('license_remote_message', nextMessage);
+        setShopSetting('license_remote_last_checked_at', nowIso);
+        setShopSetting('license_remote_fail_count', '0');
+      });
+      tx();
+    } catch (err) {
+      const failCount = Number(getShopSetting('license_remote_fail_count') || '0') + 1;
+      const errMsg = err instanceof Error ? err.message : 'UNREACHABLE';
+      setShopSetting('license_remote_status', 'unreachable');
+      setShopSetting('license_remote_message', errMsg.slice(0, 180));
+      setShopSetting('license_remote_fail_count', String(failCount));
+    }
+
+    return evaluateServerLicenseState();
+  }
+
+  // Initialize install ID & trial state at boot
+  evaluateServerLicenseState();
 
   const hasPermissionForRoute = (
     method: string,
@@ -4517,6 +4998,7 @@ async function startServer() {
         (method === 'PUT' && routePath === '/settings') ||
         (routePath === '/auth/admin/update' && method === 'PUT') ||
         (routePath === '/auth/admin/vendor-settings' && method === 'PUT') ||
+        (routePath === '/auth/admin/vendor-config' && method === 'PUT') ||
         ((method === 'POST' || method === 'PUT' || method === 'DELETE') &&
           (routePath === '/branches' || routePath.startsWith('/branches/'))) ||
         (routePath === '/users' || routePath.startsWith('/users/')) ||
@@ -4559,27 +5041,15 @@ async function startServer() {
       }
     }
 
-    const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-    const isLicenseExemptWrite =
-      routePath.startsWith('/auth/') ||
-      routePath === '/license/activate' ||
-      routePath === '/license/public-key' ||
-      routePath === '/vendor/licenses' ||
-      routePath === '/sync/pull';
-
-    if (isWriteMethod && !isLicenseExemptWrite) {
-      void getServerLicenseStatus()
-        .then((lic) => {
-          if (lic.isReadOnly) {
-            res.status(402).json({ error: 'LICENSE_EXPIRED_READ_ONLY', license: lic });
-            return;
-          }
-          auditContextStorage.run(ctx, () => next());
-        })
-        .catch(() => {
-          auditContextStorage.run(ctx, () => next());
+    if (!isLicenseExemptApiRoute(method, routePath)) {
+      const lic = evaluateServerLicenseState();
+      if (lic.enforcementActive && (lic.status === 'expired' || lic.status === 'suspended')) {
+        res.status(402).json({
+          error: lic.status === 'suspended' ? 'LICENSE_SUSPENDED' : 'LICENSE_EXPIRED',
+          license: lic,
         });
-      return;
+        return;
+      }
     }
 
     auditContextStorage.run(ctx, () => next());
@@ -13420,11 +13890,107 @@ async function startServer() {
     }
   });
 
-  // --- Trial & License Verification Routes ---
-  app.get('/api/license/status', async (_req: Request, res: Response) => {
+  // --- Trial, Hybrid Licensing & Central Vendor Server Routes ---
+  app.put('/api/auth/admin/vendor-config', async (req: Request, res: Response) => {
+    const body = req.body as {
+      currentPassword?: string;
+      publicKey?: string;
+      edition?: string;
+      supportWhatsapp?: string;
+      remoteLicenseUrl?: string;
+      trialDays?: number;
+    };
+    const curPwd = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    if (isAdminConfigured() && !verifyAdminPassword(curPwd)) {
+      logSecurityEvent({
+        eventType: 'ADMIN_UPDATE_DENIED',
+        severity: 'high',
+        ipAddress: getClientIp(req),
+        userAgent: String(req.headers['user-agent'] || ''),
+        routePath: req.path,
+        username: getCurrentAudit().userName || 'Administrateur',
+        message: 'Mise à jour configuration Licence Éditeur refusée (mot de passe Admin invalide).',
+        blocked: true,
+      });
+      res.status(401).json({ error: 'INVALID_ADMIN_PASSWORD' });
+      return;
+    }
+
+    const vendorInfo = getEffectiveVendorPublicKeyInfo();
+    let normalizedPubKeyToSave: string | undefined;
+    if (!vendorInfo.pinnedByEnv && typeof body?.publicKey === 'string') {
+      const trimmedPub = body.publicKey.trim();
+      if (!trimmedPub) {
+        normalizedPubKeyToSave = '';
+      } else {
+        const parsed = normalizeVendorPublicKeySync(trimmedPub);
+        if (!parsed) {
+          res.status(400).json({ error: 'INVALID_VENDOR_PUBLIC_KEY' });
+          return;
+        }
+        normalizedPubKeyToSave = parsed.gapub;
+      }
+    }
+
+    const remoteInfo = getEffectiveRemoteLicenseUrlInfo();
+    let remoteUrlToSave: string | undefined;
+    if (!remoteInfo.pinnedByEnv && typeof body?.remoteLicenseUrl === 'string') {
+      const trimmedUrl = body.remoteLicenseUrl.trim().slice(0, 500);
+      if (!trimmedUrl) {
+        remoteUrlToSave = '';
+      } else {
+        try {
+          const validated = await assertSafeOutboundLicenseUrlNode(trimmedUrl);
+          remoteUrlToSave = validated.toString();
+        } catch {
+          res.status(400).json({ error: 'INVALID_REMOTE_LICENSE_URL' });
+          return;
+        }
+      }
+    }
+
+    const tx = db.transaction(() => {
+      if (normalizedPubKeyToSave !== undefined) {
+        setShopSetting('vendor_recovery_public_key', normalizedPubKeyToSave);
+      }
+      if (typeof body?.edition === 'string') {
+        setShopSetting('vendor_edition', sanitizeEditionLabel(body.edition));
+      }
+      if (typeof body?.supportWhatsapp === 'string') {
+        const cleanWa = body.supportWhatsapp.replace(/[^0-9+]/g, '').slice(0, 24);
+        setShopSetting('vendor_support_whatsapp', cleanWa);
+      }
+      if (remoteUrlToSave !== undefined) {
+        setShopSetting('license_remote_url', remoteUrlToSave);
+      }
+      if (body?.trialDays !== undefined && body?.trialDays !== null) {
+        setShopSetting('license_trial_days', String(clampTrialDays(body.trialDays, 7)));
+      }
+    });
+    tx();
+
+    logSecurityEvent({
+      eventType: 'ADMIN_SECURITY_UPDATED',
+      severity: 'low',
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || ''),
+      routePath: req.path,
+      username: getCurrentAudit().userName || 'Administrateur',
+      message: 'Configuration licence / essai éditeur mise à jour.',
+      blocked: false,
+    });
+
+    res.json({
+      ok: true,
+      auth: buildAuthStatusPayload(getCurrentAudit()),
+      license: evaluateServerLicenseState(),
+    });
+  });
+
+  app.get('/api/license/status', (_req: Request, res: Response) => {
     try {
-      const license = await getServerLicenseStatus();
-      res.json({ license });
+      const license = evaluateServerLicenseState();
+      res.json({ ok: true, license });
     } catch {
       res.status(500).json({ error: 'LICENSE_STATUS_ERROR' });
     }
@@ -13432,71 +13998,135 @@ async function startServer() {
 
   app.put('/api/license/public-key', (req: Request, res: Response) => {
     const body = req.body as { publicKeyB64?: string };
-    const nextKey = normalizePublicKeyInput(body?.publicKeyB64 || '');
-    if (!nextKey) {
+    const parsed = normalizeVendorPublicKeySync(body?.publicKeyB64 || '');
+    if (!parsed) {
       res.status(400).json({ error: 'INVALID_PUBLIC_KEY' });
       return;
     }
-    const existing = getEffectiveLicensePublicKey();
-    if (existing.source === 'env') {
+    const existing = getEffectiveVendorPublicKeyInfo();
+    if (existing.pinnedByEnv) {
       res.status(409).json({ error: 'PUBLIC_KEY_LOCKED_BY_ENV' });
       return;
     }
-    if (existing.key && existing.key !== nextKey) {
+    if (existing.gapub && existing.gapub !== parsed.gapub) {
       res.status(409).json({ error: 'PUBLIC_KEY_ALREADY_SET' });
       return;
     }
-    setShopSetting('license_public_key', nextKey);
-    res.json({ ok: true, publicKeyB64: nextKey });
+    setShopSetting('vendor_recovery_public_key', parsed.gapub);
+    res.json({ ok: true, publicKeyB64: parsed.gapub });
   });
 
-  app.post('/api/license/activate', async (req: Request, res: Response) => {
-    const body = req.body as { token?: string; publicKeyB64?: string };
-    const token = typeof body?.token === 'string' ? stripInvisibleChars(body.token) : '';
-    if (!token) {
-      res.status(400).json({ error: 'INVALID_LICENSE_FORMAT' });
+  app.post('/api/license/activate', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    const lockKeys = [`ip:${ip}`, `license:${ip}`];
+    const retryAfterSeconds = getActiveLockoutRemainingSec(lockKeys);
+    if (retryAfterSeconds > 0) {
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({ error: 'RATE_LIMITED_LOCKOUT', retryAfterSeconds });
       return;
     }
-    const state = ensureServerLicenseInitialized();
-    const existingPub = getEffectiveLicensePublicKey();
-    const candidatePub = existingPub.key || normalizePublicKeyInput(body?.publicKeyB64 || '');
+
+    const body = req.body as { licenseCode?: string; token?: string; publicKeyB64?: string };
+    const rawCode =
+      typeof body?.licenseCode === 'string'
+        ? body.licenseCode
+        : typeof body?.token === 'string'
+          ? body.token
+          : '';
+    const cleanedCode = stripInvisibleChars(rawCode);
+    if (!cleanedCode) {
+      recordFailedAuthAttempt(req, lockKeys, 'license:activate');
+      res.status(400).json({ error: 'LICENSE_INVALID_FORMAT' });
+      return;
+    }
+
+    const vendorInfo = getEffectiveVendorPublicKeyInfo();
+    const candidatePub = vendorInfo.gapub || String(body?.publicKeyB64 || '').trim();
     if (!candidatePub) {
-      res.status(400).json({ error: 'PUBLIC_KEY_NOT_CONFIGURED' });
+      res.status(400).json({ error: 'VENDOR_RECOVERY_NOT_CONFIGURED' });
       return;
     }
 
-    const now = new Date();
-    const lastSeenMs = new Date(state.lastSeenAt).getTime();
-    const effectiveNow = Number.isFinite(lastSeenMs) && lastSeenMs > now.getTime() ? new Date(lastSeenMs) : now;
-    const verification = await verifyLicenseToken(token, candidatePub, state.deviceId, effectiveNow, {
-      installId: getOrCreateInstallId(),
-      edition: getEffectiveVendorEdition(),
+    const installId = getOrCreateInstallId();
+    const edition = getEffectiveVendorEdition();
+    const currentLicense = evaluateServerLicenseState();
+    const lastSeenMs = Date.parse(
+      getShopSetting('license_trial_last_seen_at') || currentLicense.trialStartedAt
+    );
+    const nowMs = Date.now();
+    const effectiveNowUnix = Math.floor(
+      Math.max(nowMs, Number.isFinite(lastSeenMs) ? lastSeenMs : nowMs) / 1000
+    );
+
+    const verification = verifyVendorLicenseCodeNode({
+      rawCode: cleanedCode,
+      publicKeyInput: candidatePub,
+      currentInstallId: installId,
+      currentEdition: edition,
+      nowUnix: effectiveNowUnix,
     });
-    if (!verification.valid) {
-      res.status(400).json({ error: verification.reason || 'INVALID_LICENSE_SIGNATURE' });
+
+    if (verification.ok === false) {
+      recordFailedAuthAttempt(req, lockKeys, `license:${verification.reason}`);
+      res.status(400).json({ error: verification.apiError });
       return;
     }
 
-    setShopSetting('license_activation_token', token);
-    setShopSetting('license_activated_at', now.toISOString());
-    if (!existingPub.key && candidatePub) {
-      setShopSetting('license_public_key', candidatePub);
-    }
-    const license = await getServerLicenseStatus();
-    res.json({ ok: true, license });
+    clearFailedAuthAttempts(lockKeys);
+    const nowIso = new Date(nowMs).toISOString();
+    const normalizedPub = normalizeVendorPublicKeySync(candidatePub);
+    const tx = db.transaction(() => {
+      setShopSetting('license_offline_token', verification.normalizedToken);
+      setShopSetting('license_activation_token', verification.normalizedToken);
+      setShopSetting('license_activated_at', nowIso);
+      if (!vendorInfo.gapub && normalizedPub) {
+        setShopSetting('vendor_recovery_public_key', normalizedPub.gapub);
+      }
+      if (
+        getShopSetting('license_remote_status').trim().toLowerCase() === 'expired' &&
+        (verification.plan === 'FULL' || verification.plan === 'SUB')
+      ) {
+        setShopSetting('license_remote_status', '');
+      }
+    });
+    tx();
+
+    logSecurityEvent({
+      eventType: 'LICENSE_ACTIVATED',
+      severity: 'low',
+      ipAddress: ip,
+      userAgent: String(req.headers['user-agent'] || ''),
+      routePath: req.path,
+      username: getCurrentAudit().userName || 'Administrateur',
+      message: `Licence activée (${verification.plan} · nonce ${verification.nonce}).`,
+      blocked: false,
+    });
+
+    res.json({ ok: true, license: evaluateServerLicenseState() });
   });
 
-  app.post('/api/vendor/licenses', (req: Request, res: Response) => {
+  app.post('/api/license/sync-check', async (_req: Request, res: Response) => {
+    try {
+      const license = await syncRemoteLicenseStatusNode();
+      res.json({ ok: true, license });
+    } catch {
+      res.status(500).json({ error: 'LICENSE_SYNC_ERROR', license: evaluateServerLicenseState() });
+    }
+  });
+
+  const requireVendorMasterToken = (req: Request, res: Response): boolean => {
     const masterToken = (process.env.VENDOR_MASTER_TOKEN || '').trim();
     if (!masterToken) {
       res.status(503).json({ error: 'VENDOR_MASTER_TOKEN_NOT_CONFIGURED' });
-      return;
+      return false;
     }
     const authHeader = String(req.headers.authorization || '').trim();
     const bearer = authHeader.toLowerCase().startsWith('bearer ')
       ? authHeader.slice(7).trim()
       : '';
-    if (!bearer || !safeEqualStrings(bearer, masterToken)) {
+    const headerToken = String(req.headers['x-vendor-token'] || '').trim();
+    const candidate = bearer || headerToken;
+    if (!candidate || !safeEqualStrings(candidate, masterToken)) {
       logSecurityEvent({
         eventType: 'VENDOR_API_UNAUTHORIZED',
         severity: 'high',
@@ -13507,47 +14137,202 @@ async function startServer() {
         blocked: true,
       });
       res.status(401).json({ error: 'UNAUTHORIZED_VENDOR_TOKEN' });
+      return false;
+    }
+    return true;
+  };
+
+  interface VendorLicenseRow {
+    install_id: string;
+    client_name: string;
+    edition: string;
+    status: string;
+    plan: string;
+    expires_at: string;
+    trial_days: number;
+    license_code: string;
+    message: string;
+    notes: string;
+    created_at: string;
+    updated_at: string;
+  }
+
+  app.get('/api/license/check', (req: Request, res: Response) => {
+    const rawId = typeof req.query.installId === 'string' ? req.query.installId : '';
+    const installId = sanitizeInstallId(rawId);
+    if (!installId) {
+      res.status(400).json({ error: 'INVALID_INSTALL_ID' });
+      return;
+    }
+    const edition = sanitizeEditionLabel(
+      typeof req.query.edition === 'string' ? req.query.edition : getEnvEditionLabel()
+    );
+    const nowIso = new Date().toISOString();
+    let row = db
+      .prepare('SELECT * FROM vendor_licenses WHERE install_id = ?')
+      .get(installId) as VendorLicenseRow | undefined;
+
+    if (!row) {
+      const defDays = getEnvTrialDays();
+      const trialExpIso = new Date(Date.now() + defDays * 86_400_000).toISOString();
+      db.prepare(
+        `INSERT INTO vendor_licenses (
+          install_id, client_name, edition, status, plan, expires_at, trial_days,
+          license_code, message, notes, created_at, updated_at
+        ) VALUES (?, '', ?, 'trial', 'TRIAL', ?, ?, '', '', '', ?, ?)`
+      ).run(installId, edition, trialExpIso, defDays, nowIso, nowIso);
+      row = db
+        .prepare('SELECT * FROM vendor_licenses WHERE install_id = ?')
+        .get(installId) as VendorLicenseRow;
+    }
+
+    if (row.status === 'active' && row.expires_at) {
+      const expMs = Date.parse(row.expires_at);
+      if (Number.isFinite(expMs) && Date.now() >= expMs) {
+        db.prepare("UPDATE vendor_licenses SET status = 'expired', updated_at = ? WHERE install_id = ?").run(
+          nowIso,
+          installId
+        );
+        row = { ...row, status: 'expired', updated_at: nowIso };
+      }
+    }
+
+    res.json({
+      installId: row.install_id,
+      edition: row.edition,
+      status: row.status,
+      plan: row.plan,
+      expiresAt: row.expires_at,
+      trialDays: row.trial_days,
+      licenseCode: row.license_code,
+      message: row.message,
+      serverTime: nowIso,
+    });
+  });
+
+  app.get('/api/vendor/licenses', (req: Request, res: Response) => {
+    if (!requireVendorMasterToken(req, res)) return;
+    const rows = db
+      .prepare('SELECT * FROM vendor_licenses ORDER BY updated_at DESC LIMIT 500')
+      .all() as VendorLicenseRow[];
+    res.json({
+      ok: true,
+      licenses: rows.map((r) => ({
+        installId: r.install_id,
+        clientName: r.client_name,
+        edition: r.edition,
+        status: r.status,
+        plan: r.plan,
+        expiresAt: r.expires_at,
+        trialDays: r.trial_days,
+        licenseCode: r.license_code,
+        message: r.message,
+        notes: r.notes,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })),
+    });
+  });
+
+  app.post('/api/vendor/licenses', (req: Request, res: Response) => {
+    if (!requireVendorMasterToken(req, res)) return;
+
+    const body = req.body as Record<string, unknown>;
+    const rawId = String(body?.installId || body?.targetId || '');
+    const installId = sanitizeInstallId(rawId);
+    if (!installId) {
+      res.status(400).json({ error: 'INVALID_INSTALL_ID' });
       return;
     }
 
-    const body = req.body as Record<string, unknown>;
-    const installId = sanitizeInstallId(String(body?.installId || body?.targetId || ''));
-    const targetId = installId || String(body?.targetId || '*').trim().toUpperCase().slice(0, 32);
-    const edition = sanitizeEditionLabel(String(body?.edition || getEffectiveVendorEdition()));
-    const plan = String(body?.plan || 'FULL').trim().toUpperCase().slice(0, 24);
-    const status = String(body?.status || 'active').trim().toLowerCase().slice(0, 24);
-    const expiresAt = typeof body?.expiresAt === 'string' ? body.expiresAt.trim().slice(0, 40) : '';
-    const token = typeof body?.token === 'string' ? stripInvisibleChars(body.token).slice(0, 600) : '';
+    const clientName =
+      typeof body?.clientName === 'string' ? body.clientName.trim().slice(0, 120) : '';
+    const edition = sanitizeEditionLabel(
+      typeof body?.edition === 'string' ? body.edition : getEnvEditionLabel()
+    );
+    const statusRaw = String(body?.status || 'active').trim().toLowerCase();
+    const status = ['trial', 'active', 'suspended', 'expired'].includes(statusRaw)
+      ? statusRaw
+      : 'active';
+    const planRaw = String(body?.plan || 'FULL').trim().toUpperCase();
+    const plan = ['TRIAL', 'TRIAL_EXT', 'FULL', 'SUB'].includes(planRaw) ? planRaw : 'FULL';
+    const expiresAt = typeof body?.expiresAt === 'string' ? body.expiresAt.trim().slice(0, 48) : '';
+    const trialDays = clampTrialDays(body?.trialDays ?? getEnvTrialDays(), 7);
+    const rawLicCode =
+      typeof body?.licenseCode === 'string'
+        ? body.licenseCode
+        : typeof body?.token === 'string'
+          ? body.token
+          : '';
+    const licenseCode = stripInvisibleChars(rawLicCode).slice(0, 600);
+    const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 240) : '';
     const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 240) : '';
+    const nowIso = new Date().toISOString();
 
-    let registry: Array<Record<string, unknown>> = [];
-    try {
-      const existingRaw = getShopSetting('vendor_remote_registry');
-      if (existingRaw) {
-        const parsed = JSON.parse(existingRaw);
-        if (Array.isArray(parsed)) registry = parsed as Array<Record<string, unknown>>;
-      }
-    } catch {
-      registry = [];
-    }
+    const existing = db
+      .prepare('SELECT created_at FROM vendor_licenses WHERE install_id = ?')
+      .get(installId) as { created_at: string } | undefined;
+    const createdAt = existing?.created_at || nowIso;
 
-    const entry = {
-      id: targetId,
+    db.prepare(
+      `INSERT INTO vendor_licenses (
+        install_id, client_name, edition, status, plan, expires_at, trial_days,
+        license_code, message, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(install_id) DO UPDATE SET
+        client_name = excluded.client_name,
+        edition = excluded.edition,
+        status = excluded.status,
+        plan = excluded.plan,
+        expires_at = excluded.expires_at,
+        trial_days = excluded.trial_days,
+        license_code = excluded.license_code,
+        message = excluded.message,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at`
+    ).run(
+      installId,
+      clientName,
       edition,
-      plan,
       status,
-      expiresAt: expiresAt || null,
-      token,
+      plan,
+      expiresAt,
+      trialDays,
+      licenseCode,
+      message,
       notes,
-      updatedAt: new Date().toISOString(),
-    };
-    const nextRegistry = [
-      entry,
-      ...registry.filter((item) => String(item?.id || '').toUpperCase() !== targetId),
-    ].slice(0, 500);
-    setShopSetting('vendor_remote_registry', JSON.stringify(nextRegistry));
+      createdAt,
+      nowIso
+    );
 
-    res.json({ ok: true, count: nextRegistry.length, entry });
+    res.json({
+      ok: true,
+      entry: {
+        installId,
+        clientName,
+        edition,
+        status,
+        plan,
+        expiresAt,
+        trialDays,
+        licenseCode,
+        message,
+        notes,
+        createdAt,
+        updatedAt: nowIso,
+      },
+    });
+  });
+
+  app.delete('/api/vendor/licenses/:installId', (req: Request, res: Response) => {
+    if (!requireVendorMasterToken(req, res)) return;
+    const installId = sanitizeInstallId(String(req.params.installId || ''));
+    if (!installId) {
+      res.status(400).json({ error: 'INVALID_INSTALL_ID' });
+      return;
+    }
+    db.prepare('DELETE FROM vendor_licenses WHERE install_id = ?').run(installId);
+    res.json({ ok: true, installId });
   });
 
   if (process.env.NODE_ENV !== 'production') {

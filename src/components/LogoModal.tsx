@@ -27,7 +27,7 @@ import { Capacitor } from '@capacitor/core';
 import type {
   AuthSessionInfo,
   Language,
-  LicenseStatusInfo,
+  LicenseInfo,
   MetaAuthStatus,
   PrinterMode,
   PrinterPaperFormat,
@@ -117,8 +117,9 @@ interface LogoModalProps {
   metaStatus: MetaAuthStatus;
   authInfo?: AuthSessionInfo;
   warehouses?: Warehouse[];
-  licenseStatus?: LicenseStatusInfo | null;
+  licenseStatus?: LicenseInfo | null;
   onRefreshAuth?: () => Promise<void>;
+  onLicenseUpdated?: (next: LicenseInfo) => void;
   onRefreshMetaStatus: () => Promise<void>;
   onSyncCompleted?: () => Promise<void> | void;
   onNotify?: (message: string) => void;
@@ -191,6 +192,7 @@ export function LogoModal({
   warehouses = [],
   licenseStatus,
   onRefreshAuth,
+  onLicenseUpdated,
   onRefreshMetaStatus,
   onSyncCompleted,
   onNotify,
@@ -819,7 +821,12 @@ export function LogoModal({
                   />
                   <LicenseVendorCard
                     lang={lang}
+                    authInfo={authInfo}
                     licenseStatus={licenseStatus}
+                    showConfig={true}
+                    onRefreshAuth={onRefreshAuth}
+                    onLicenseUpdated={onLicenseUpdated}
+                    onNotify={onNotify}
                     onOpenLicenseModal={onOpenLicenseModal}
                     onOpenVendorStudio={onOpenVendorStudio}
                   />
@@ -836,6 +843,7 @@ export function LogoModal({
                   warehouses={warehouses}
                   licenseStatus={licenseStatus}
                   onRefreshAuth={onRefreshAuth || (async () => {})}
+                  onLicenseUpdated={onLicenseUpdated}
                   onNotify={onNotify}
                   onShowRecoveryKey={(k) => setIssuedRecoveryKey(k)}
                   onOpenLicenseModal={onOpenLicenseModal}
@@ -1335,7 +1343,9 @@ export function LogoModal({
           <div className="mb-5">
             <LicenseVendorCard
               lang={lang}
+              authInfo={authInfo}
               licenseStatus={licenseStatus}
+              showConfig={false}
               onOpenLicenseModal={onOpenLicenseModal}
               onOpenVendorStudio={onOpenVendorStudio}
             />

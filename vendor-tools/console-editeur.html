@@ -180,6 +180,7 @@
     input[type="text"],
     input[type="password"],
     input[type="number"],
+    input[type="date"],
     input[type="url"],
     select,
     textarea {
@@ -570,7 +571,7 @@
         </div>
       </div>
 
-      <div class="grid-2" style="margin-top: 10px;">
+      <div class="grid-3" style="margin-top: 10px;">
         <div>
           <label class="field-label" data-i18n="licDaysLabel">Durée en jours (0 = illimité / à vie pour FULL)</label>
           <input type="number" id="licDaysInput" class="mono" value="365" min="0" max="36500" />
@@ -582,6 +583,11 @@
             <button type="button" class="btn btn-sm lic-preset" data-days="365">+365j</button>
             <button type="button" class="btn btn-sm lic-preset" data-days="0" data-i18n="presetLifetime">Illimité (EXP=0)</button>
           </div>
+        </div>
+        <div>
+          <label class="field-label" data-i18n="licDateLabel">Date d'expiration exacte</label>
+          <input type="date" id="licExpiryDateInput" class="mono" />
+          <p class="hint" data-i18n="licDateHint">Synchronisée automatiquement avec le nombre de jours.</p>
         </div>
         <div>
           <label class="field-label" data-i18n="licNotesLabel">Note client / Référence (optionnel)</label>
@@ -614,8 +620,15 @@
     <!-- SECTION 4 : REGISTRE EN LIGNE (GIST / SERVEUR EXPRESS) -->
     <section class="card">
       <div class="card-head">
-        <h2 data-i18n="sec4Title">4. Registre en ligne (GitHub Gist / Serveur Express)</h2>
+        <h2 data-i18n="sec4Title">4. Contrôle à distance (GitHub Gist JSON & Serveur Central Express)</h2>
         <span id="regCountBadge" class="badge">0</span>
+      </div>
+
+      <div class="grid-3" style="margin-bottom: 10px;">
+        <div>
+          <label class="field-label" data-i18n="regDefaultTrialLabel">Essai gratuit par défaut Gist (jours)</label>
+          <input type="number" id="regDefaultTrialInput" class="mono" value="7" min="1" max="365" />
+        </div>
       </div>
 
       <div class="table-wrap">
@@ -635,8 +648,8 @@
       </div>
 
       <div style="margin-top: 12px;">
-        <label class="field-label" data-i18n="regJsonLabel">JSON Registre (GitHub Gist)</label>
-        <textarea id="regJsonOut" class="mono" style="min-height: 120px;" readonly></textarea>
+        <label class="field-label" data-i18n="regJsonLabel">JSON Registre (GitHub Gist — clients & licenses)</label>
+        <textarea id="regJsonOut" class="mono" style="min-height: 140px;" readonly></textarea>
         <div class="btn-row">
           <button type="button" id="btnCopyRegJson" class="btn" data-i18n="btnCopyJson">Copier JSON</button>
           <button type="button" id="btnDownloadRegJson" class="btn" data-i18n="btnDownloadJson">Télécharger registre.json</button>
@@ -645,7 +658,7 @@
       </div>
 
       <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
-        <h3 style="margin: 0 0 8px; font-size: 0.94rem; color: var(--accent-dark);" data-i18n="serverPushTitle">Publication directe vers le serveur Express (POST /api/vendor/licenses)</h3>
+        <h3 style="margin: 0 0 10px; font-size: 0.94rem; color: var(--accent-dark);" data-i18n="serverPushTitle">Gestion directe Serveur Central (/api/vendor/licenses)</h3>
         <div class="grid-2">
           <div>
             <label class="field-label" data-i18n="serverUrlLabel">URL du serveur de l'application</label>
@@ -656,8 +669,74 @@
             <input type="password" id="srvMasterTokenInput" class="mono" placeholder="Bearer token..." />
           </div>
         </div>
+
+        <div class="grid-3" style="margin-top: 10px;">
+          <div>
+            <label class="field-label" data-i18n="srvInstallLabel">ID Installation (* ou HEX)</label>
+            <input type="text" id="srvInstallIdInput" class="mono" placeholder="ABCD1234EF56" />
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvClientNameLabel">Nom boutique / client</label>
+            <input type="text" id="srvClientNameInput" placeholder="Boutique Atlas" />
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvStatusLabel">Statut distant</label>
+            <select id="srvStatusSelect">
+              <option value="active">active (Autorisé)</option>
+              <option value="trial">trial (Essai)</option>
+              <option value="suspended">suspended (Suspendu)</option>
+              <option value="expired">expired (Expiré)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvPlanLabel">Plan</label>
+            <select id="srvPlanSelect">
+              <option value="FULL">FULL</option>
+              <option value="SUB">SUB</option>
+              <option value="TRIAL">TRIAL</option>
+              <option value="TRIAL_EXT">TRIAL_EXT</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvTrialDaysLabel">Durée essai (jours)</label>
+            <input type="number" id="srvTrialDaysInput" class="mono" value="7" min="1" max="365" />
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvExpiresLabel">Date expiration (optionnel)</label>
+            <input type="date" id="srvExpiresDateInput" class="mono" />
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top: 10px;">
+          <div>
+            <label class="field-label" data-i18n="srvMessageLabel">Message affiché chez le client (optionnel)</label>
+            <input type="text" id="srvMessageInput" placeholder="Ex: Renouvellement en attente..." />
+          </div>
+          <div>
+            <label class="field-label" data-i18n="srvLicCodeLabel">Code LIC1 auto-poussé (optionnel)</label>
+            <input type="text" id="srvLicenseCodeInput" class="mono" placeholder="LIC1...." />
+          </div>
+        </div>
+
         <div class="btn-row">
-          <button type="button" id="btnPushServer" class="btn btn-primary" data-i18n="btnPushServer">Envoyer le dernier enregistrement au serveur</button>
+          <button type="button" id="btnLoadServer" class="btn" data-i18n="btnLoadServer">Charger la liste</button>
+          <button type="button" id="btnPushServer" class="btn btn-primary" data-i18n="btnPushServer">Publier / Mettre à jour</button>
+        </div>
+
+        <div class="table-wrap" id="srvTableWrap" style="display:none;">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="thInstall">ID Installation</th>
+                <th data-i18n="srvClientNameLabel">Client</th>
+                <th data-i18n="srvStatusLabel">Statut</th>
+                <th data-i18n="thPlan">Plan</th>
+                <th data-i18n="thExpires">Expiration</th>
+                <th data-i18n="thAction">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="srvTableBody"></tbody>
+          </table>
         </div>
       </div>
 
@@ -715,6 +794,8 @@
           planSub: 'SUB (Abonnement)',
           planTrialExt: 'TRIAL_EXT (Prolongation essai)',
           licDaysLabel: 'Durée en jours (0 = illimité / à vie pour FULL)',
+          licDateLabel: "Date d'expiration exacte",
+          licDateHint: 'Synchronisée automatiquement avec le nombre de jours.',
           presetLifetime: 'Illimité (EXP=0)',
           licNotesLabel: 'Note client / Référence (optionnel)',
           licWaLabel: 'WhatsApp client (optionnel)',
@@ -722,21 +803,35 @@
           lic1OutLabel: 'Clé de licence signée (LIC1...) :',
           btnCopyLic1: 'Copier LIC1',
           btnAddToReg: 'Ajouter au registre en ligne ci-dessous',
-          sec4Title: '4. Registre en ligne (GitHub Gist / Serveur Express)',
+          sec4Title: '4. Contrôle à distance (GitHub Gist JSON & Serveur Central Express)',
+          regDefaultTrialLabel: 'Essai gratuit par défaut Gist (jours)',
           thInstall: 'ID Installation',
           thEdition: 'Édition',
           thPlan: 'Plan',
           thExpires: 'Expiration',
           thNotes: 'Note',
           thAction: 'Actions',
-          regJsonLabel: 'JSON Registre (GitHub Gist)',
+          regJsonLabel: 'JSON Registre (GitHub Gist — clients & licenses)',
           btnCopyJson: 'Copier JSON',
           btnDownloadJson: 'Télécharger registre.json',
           btnClearReg: 'Vider la liste',
-          serverPushTitle: "Publication directe vers le serveur Express (POST /api/vendor/licenses)",
+          serverPushTitle: 'Gestion directe Serveur Central (/api/vendor/licenses)',
           serverUrlLabel: "URL du serveur de l'application",
           masterTokenLabel: 'Jeton VENDOR_MASTER_TOKEN (mémoire uniquement)',
-          btnPushServer: 'Envoyer le dernier enregistrement au serveur',
+          srvInstallLabel: 'ID Installation (* ou HEX)',
+          srvClientNameLabel: 'Client',
+          srvStatusLabel: 'Statut',
+          srvPlanLabel: 'Plan',
+          srvTrialDaysLabel: 'Essai (jours)',
+          srvExpiresLabel: 'Expiration (optionnel)',
+          srvMessageLabel: 'Message client (optionnel)',
+          srvLicCodeLabel: 'Code LIC1 auto-poussé (optionnel)',
+          btnLoadServer: 'Charger la liste',
+          btnPushServer: 'Publier / Mettre à jour',
+          btnEditRow: 'Éditer',
+          msgServerLoadOk: 'Liste des licences chargée depuis le serveur.',
+          msgServerDelOk: 'Enregistrement supprimé du serveur.',
+          msgNeedInstallId: "Saisissez un ID d'installation valide (8-16 hex ou *).",
           msgPairGenerated: 'Nouvelle paire ECDSA P-256 générée en mémoire. Exportez le fichier JSON et conservez-le en lieu sûr.',
           msgPairDerived: 'Clé publique GAPUB1... dérivée et vérifiée depuis votre clé privée.',
           msgPairTestOk: 'Test cryptographique réussi : signature GA-KEYPAIR-CHECK (64 octets IEEE P1363) vérifiée avec GAPUB1.',
@@ -808,6 +903,8 @@
           planSub: 'SUB (اشتراك)',
           planTrialExt: 'TRIAL_EXT (تمديد التجربة)',
           licDaysLabel: 'المدة بالأيام (0 = مدى الحياة لخطة FULL)',
+          licDateLabel: 'تاريخ الانتهاء المحدد',
+          licDateHint: 'يتزامن تلقائياً مع عدد الأيام.',
           presetLifetime: 'مدى الحياة (EXP=0)',
           licNotesLabel: 'ملاحظة العميل / مرجع (اختياري)',
           licWaLabel: 'واتساب العميل (اختياري)',
@@ -815,21 +912,35 @@
           lic1OutLabel: 'مفتاح الترخيص الموقّع (LIC1...) :',
           btnCopyLic1: 'نسخ LIC1',
           btnAddToReg: 'إضافة إلى السجل الإلكتروني أدناه',
-          sec4Title: '4. السجل الإلكتروني (GitHub Gist / خادم Express)',
+          sec4Title: '4. التحكم عن بُعد (GitHub Gist JSON وخادم Express المركزي)',
+          regDefaultTrialLabel: 'مدة التجربة الافتراضية في Gist (أيام)',
           thInstall: 'معرّف التثبيت',
           thEdition: 'الإصدار',
           thPlan: 'الخطة',
           thExpires: 'الانتهاء',
           thNotes: 'ملاحظة',
           thAction: 'إجراء',
-          regJsonLabel: 'ملف JSON للسجل (GitHub Gist)',
+          regJsonLabel: 'ملف JSON للسجل (GitHub Gist — clients & licenses)',
           btnCopyJson: 'نسخ JSON',
           btnDownloadJson: 'تنزيل registre.json',
           btnClearReg: 'إفراغ القائمة',
-          serverPushTitle: 'إرسال مباشر إلى خادم Express (POST /api/vendor/licenses)',
+          serverPushTitle: 'الإدارة المباشرة للخادم المركزي (/api/vendor/licenses)',
           serverUrlLabel: 'رابط خادم التطبيق',
           masterTokenLabel: 'رمز VENDOR_MASTER_TOKEN (في الذاكرة فقط)',
-          btnPushServer: 'إرسال آخر سجل إلى الخادم',
+          srvInstallLabel: 'معرّف التثبيت (* أو HEX)',
+          srvClientNameLabel: 'العميل',
+          srvStatusLabel: 'الحالة',
+          srvPlanLabel: 'الخطة',
+          srvTrialDaysLabel: 'أيام التجربة',
+          srvExpiresLabel: 'تاريخ الانتهاء (اختياري)',
+          srvMessageLabel: 'رسالة تظهر للعميل (اختياري)',
+          srvLicCodeLabel: 'رمز LIC1 يُدفع تلقائياً (اختياري)',
+          btnLoadServer: 'تحميل القائمة',
+          btnPushServer: 'نشر / تحديث',
+          btnEditRow: 'تعديل',
+          msgServerLoadOk: 'تم تحميل قائمة التراخيص من الخادم.',
+          msgServerDelOk: 'تم حذف السجل من الخادم.',
+          msgNeedInstallId: 'أدخل معرّف تثبيت صالحاً (8-16 hex أو *).',
           msgPairGenerated: 'تم توليد زوج مفاتيح ECDSA P-256 جديد في الذاكرة. قم بتصدير ملف JSON واحفظه في مكان آمن.',
           msgPairDerived: 'تم استخراج والتحقق من المفتاح العام GAPUB1... انطلاقاً من المفتاح الخاص.',
           msgPairTestOk: 'نجح الاختبار: تم توقيع GA-KEYPAIR-CHECK (64 بايت IEEE P1363) والتحقق منه بالمفتاح العام GAPUB1.',
@@ -1219,9 +1330,28 @@
           })(i, registryItems[i]);
         }
 
+        var defaultTrialEl = document.getElementById('regDefaultTrialInput');
+        var defTrialDays = Math.max(1, Math.min(365, Math.floor(Number(defaultTrialEl ? defaultTrialEl.value : 7) || 7)));
+        var clientsMap = {};
+        for (var j = 0; j < registryItems.length; j += 1) {
+          var rec = registryItems[j];
+          var keyId = String(rec.installId || rec.targetId || '*').trim().toUpperCase() || '*';
+          clientsMap[keyId] = {
+            status: rec.status || 'active',
+            plan: rec.plan || 'FULL',
+            expiresAt: rec.expiresAt || '',
+            trialDays: defTrialDays,
+            licenseCode: rec.licenseCode || rec.token || '',
+            message: rec.message || '',
+            notes: rec.notes || '',
+          };
+        }
+
         var payload = {
           version: 1,
+          defaultTrialDays: defTrialDays,
           updatedAt: new Date().toISOString(),
+          clients: clientsMap,
           licenses: registryItems,
         };
         jsonOut.value = JSON.stringify(payload, null, 2);
@@ -1425,10 +1555,47 @@
         else if (inp.value === '*') inp.value = '';
       });
 
+      function syncDatePickerFromDays() {
+        var days = Math.max(0, Math.floor(Number(document.getElementById('licDaysInput').value || 0)));
+        var dateEl = document.getElementById('licExpiryDateInput');
+        if (!dateEl) return;
+        if (days === 0) {
+          dateEl.value = '';
+          return;
+        }
+        var dt = new Date(Date.now() + days * 86400000);
+        dateEl.value = dt.toISOString().slice(0, 10);
+      }
+
+      function syncDaysFromDatePicker() {
+        var dateEl = document.getElementById('licExpiryDateInput');
+        if (!dateEl || !dateEl.value) {
+          document.getElementById('licDaysInput').value = '0';
+          return;
+        }
+        var targetMs = Date.parse(dateEl.value + 'T23:59:59Z');
+        if (!Number.isFinite(targetMs)) return;
+        var diffDays = Math.max(1, Math.ceil((targetMs - Date.now()) / 86400000));
+        document.getElementById('licDaysInput').value = String(diffDays);
+      }
+
+      document.getElementById('licDaysInput').addEventListener('input', syncDatePickerFromDays);
+      document.getElementById('licExpiryDateInput').addEventListener('change', syncDaysFromDatePicker);
+      document.getElementById('licPlanSelect').addEventListener('change', function (e) {
+        var planVal = String(e.target.value || 'FULL');
+        var daysEl = document.getElementById('licDaysInput');
+        if (planVal !== 'FULL' && Number(daysEl.value || 0) === 0) {
+          daysEl.value = '30';
+          syncDatePickerFromDays();
+        }
+      });
+      document.getElementById('regDefaultTrialInput').addEventListener('input', renderRegistry);
+
       var presetBtns = document.querySelectorAll('.lic-preset');
       for (var p = 0; p < presetBtns.length; p += 1) {
         presetBtns[p].addEventListener('click', function () {
           document.getElementById('licDaysInput').value = this.getAttribute('data-days') || '30';
+          syncDatePickerFromDays();
         });
       }
 
@@ -1514,6 +1681,7 @@
               status: 'active',
               expiresAt: expiresAtIso,
               issuedAt: new Date(issuedUnix * 1000).toISOString(),
+              licenseCode: token,
               token: token,
               notes: String(document.getElementById('licNotesInput').value || '').trim(),
             };
@@ -1536,6 +1704,13 @@
         if (!lastGeneratedLicRecord) return;
         registryItems.push(Object.assign({}, lastGeneratedLicRecord));
         renderRegistry();
+        document.getElementById('srvInstallIdInput').value = lastGeneratedLicRecord.installId || lastGeneratedLicRecord.targetId || '*';
+        document.getElementById('srvPlanSelect').value = lastGeneratedLicRecord.plan || 'FULL';
+        document.getElementById('srvStatusSelect').value = 'active';
+        document.getElementById('srvExpiresDateInput').value = lastGeneratedLicRecord.expiresAt
+          ? lastGeneratedLicRecord.expiresAt.slice(0, 10)
+          : '';
+        document.getElementById('srvLicenseCodeInput').value = lastGeneratedLicRecord.licenseCode || '';
         setStatus('sec3Status', 'ok', tr('msgAddedToReg'));
       });
 
@@ -1562,25 +1737,154 @@
         renderRegistry();
       });
 
-      document.getElementById('btnPushServer').addEventListener('click', function () {
-        clearStatus('sec4Status');
-        var record = registryItems.length > 0 ? registryItems[registryItems.length - 1] : lastGeneratedLicRecord;
-        if (!record) {
-          setStatus('sec4Status', 'err', tr('msgNeedRegItem'));
-          return;
-        }
+      function getServerAuthParams() {
         var baseUrl = String(document.getElementById('srvBaseUrlInput').value || '').trim().replace(/\/+$/, '');
         var token = String(document.getElementById('srvMasterTokenInput').value || '').trim();
-        if (!baseUrl || !token) {
+        return { baseUrl: baseUrl, token: token };
+      }
+
+      function renderServerRows(rows) {
+        var wrap = document.getElementById('srvTableWrap');
+        var tbody = document.getElementById('srvTableBody');
+        while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+        if (!Array.isArray(rows) || rows.length === 0) {
+          wrap.style.display = 'none';
+          return;
+        }
+        wrap.style.display = 'block';
+        for (var i = 0; i < rows.length; i += 1) {
+          (function (row) {
+            var trEl = document.createElement('tr');
+            var tdId = document.createElement('td');
+            tdId.className = 'mono';
+            tdId.textContent = row.installId || '';
+            var tdClient = document.createElement('td');
+            tdClient.textContent = row.clientName || '—';
+            var tdStatus = document.createElement('td');
+            tdStatus.className = 'mono';
+            tdStatus.textContent = row.status || 'trial';
+            var tdPlan = document.createElement('td');
+            tdPlan.className = 'mono';
+            tdPlan.textContent = row.plan || 'TRIAL';
+            var tdExp = document.createElement('td');
+            tdExp.textContent = row.expiresAt ? String(row.expiresAt).slice(0, 10) : tr('lifetimeLabel');
+
+            var tdActions = document.createElement('td');
+            tdActions.style.display = 'flex';
+            tdActions.style.gap = '6px';
+
+            var editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn btn-sm';
+            editBtn.textContent = tr('btnEditRow');
+            editBtn.addEventListener('click', function () {
+              document.getElementById('srvInstallIdInput').value = row.installId || '';
+              document.getElementById('srvClientNameInput').value = row.clientName || '';
+              document.getElementById('srvStatusSelect').value = row.status || 'trial';
+              document.getElementById('srvPlanSelect').value = row.plan || 'FULL';
+              document.getElementById('srvTrialDaysInput').value = String(row.trialDays || 7);
+              document.getElementById('srvExpiresDateInput').value = row.expiresAt ? String(row.expiresAt).slice(0, 10) : '';
+              document.getElementById('srvMessageInput').value = row.message || '';
+              document.getElementById('srvLicenseCodeInput').value = row.licenseCode || '';
+            });
+
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-sm btn-danger';
+            delBtn.textContent = tr('btnDelete');
+            delBtn.addEventListener('click', function () {
+              var params = getServerAuthParams();
+              if (!params.baseUrl || !params.token) {
+                setStatus('sec4Status', 'err', tr('msgServerNeedParams'));
+                return;
+              }
+              fetch(params.baseUrl + '/api/vendor/licenses/' + encodeURIComponent(row.installId), {
+                method: 'DELETE',
+                headers: { Authorization: 'Bearer ' + params.token },
+              })
+                .then(function (res) {
+                  if (!res.ok) throw new Error('HTTP_' + res.status);
+                  setStatus('sec4Status', 'ok', tr('msgServerDelOk'));
+                  loadServerLicensesList();
+                })
+                .catch(function (err) {
+                  setStatus('sec4Status', 'err', tr('msgServerPushErr') + String(err && err.message ? err.message : err));
+                });
+            });
+
+            tdActions.appendChild(editBtn);
+            tdActions.appendChild(delBtn);
+            trEl.appendChild(tdId);
+            trEl.appendChild(tdClient);
+            trEl.appendChild(tdStatus);
+            trEl.appendChild(tdPlan);
+            trEl.appendChild(tdExp);
+            trEl.appendChild(tdActions);
+            tbody.appendChild(trEl);
+          })(rows[i]);
+        }
+      }
+
+      function loadServerLicensesList() {
+        clearStatus('sec4Status');
+        var params = getServerAuthParams();
+        if (!params.baseUrl || !params.token) {
           setStatus('sec4Status', 'err', tr('msgServerNeedParams'));
           return;
         }
+        fetch(params.baseUrl + '/api/vendor/licenses', {
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + params.token },
+        })
+          .then(function (res) {
+            if (!res.ok) {
+              return res.text().then(function (txt) {
+                throw new Error(res.status + ' ' + txt);
+              });
+            }
+            return res.json();
+          })
+          .then(function (data) {
+            renderServerRows(data && data.licenses ? data.licenses : []);
+            setStatus('sec4Status', 'ok', tr('msgServerLoadOk'));
+          })
+          .catch(function (err) {
+            setStatus('sec4Status', 'err', tr('msgServerPushErr') + String(err && err.message ? err.message : err));
+          });
+      }
 
-        fetch(baseUrl + '/api/vendor/licenses', {
+      document.getElementById('btnLoadServer').addEventListener('click', loadServerLicensesList);
+
+      document.getElementById('btnPushServer').addEventListener('click', function () {
+        clearStatus('sec4Status');
+        var params = getServerAuthParams();
+        if (!params.baseUrl || !params.token) {
+          setStatus('sec4Status', 'err', tr('msgServerNeedParams'));
+          return;
+        }
+        var installId = String(document.getElementById('srvInstallIdInput').value || '').trim().toUpperCase();
+        if (!installId) {
+          setStatus('sec4Status', 'err', tr('msgNeedInstallId'));
+          return;
+        }
+        var expDate = String(document.getElementById('srvExpiresDateInput').value || '').trim();
+        var record = {
+          installId: installId,
+          clientName: String(document.getElementById('srvClientNameInput').value || '').trim(),
+          edition: sanitizeEdition(document.getElementById('licEditionInput').value),
+          status: String(document.getElementById('srvStatusSelect').value || 'active'),
+          plan: String(document.getElementById('srvPlanSelect').value || 'FULL'),
+          trialDays: Math.max(1, Math.min(365, Number(document.getElementById('srvTrialDaysInput').value || 7))),
+          expiresAt: expDate ? new Date(expDate + 'T23:59:59Z').toISOString() : '',
+          message: String(document.getElementById('srvMessageInput').value || '').trim(),
+          licenseCode: String(document.getElementById('srvLicenseCodeInput').value || '').trim(),
+        };
+
+        fetch(params.baseUrl + '/api/vendor/licenses', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: 'Bearer ' + token,
+            Authorization: 'Bearer ' + params.token,
           },
           body: JSON.stringify(record),
         })
@@ -1594,12 +1898,14 @@
           })
           .then(function () {
             setStatus('sec4Status', 'ok', tr('msgServerPushOk'));
+            loadServerLicensesList();
           })
           .catch(function (err) {
             setStatus('sec4Status', 'err', tr('msgServerPushErr') + String(err && err.message ? err.message : err));
           });
       });
 
+      syncDatePickerFromDays();
       setInterval(updateChCountdown, 1000);
       applyLanguage('fr');
     })();

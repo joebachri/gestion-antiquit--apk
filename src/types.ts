@@ -1313,6 +1313,7 @@ export interface AuthSessionInfo {
   vendorRecoveryFingerprint: string;
   vendorPublicKeyPinnedByEnv: boolean;
   vendorSupportWhatsapp: string;
+  license?: LicenseInfo;
 }
 
 export interface AppFullBackupPayload {
@@ -1440,4 +1441,40 @@ export interface LicenseStatusInfo {
   publicKeyB64: string;
   activatedAt: string;
 }
+
+export type LicensePlanKind = 'TRIAL' | 'TRIAL_EXT' | 'FULL' | 'SUB';
+
+export type LicenseStatusKind =
+  | 'trial'
+  | 'licensed_full'
+  | 'licensed_sub'
+  | 'expired'
+  | 'suspended'
+  | 'unconfigured';
+
+export interface LicenseInfo {
+  enforcementActive: boolean;
+  status: LicenseStatusKind;
+  plan: LicensePlanKind;
+  mode: 'none' | 'trial' | 'offline_code' | 'online_remote' | 'combined';
+  installId: string;
+  edition: string;
+  trialDays: number;
+  trialStartedAt: string;
+  trialEndsAt: string;
+  daysRemaining: number;
+  hoursRemaining: number;
+  expiresAt: string;
+  activatedAt: string;
+  licenseNonce?: string;
+  remoteUrl: string;
+  remoteUrlPinnedByEnv: boolean;
+  remoteStatus: '' | 'active' | 'trial' | 'suspended' | 'expired' | 'unreachable';
+  remoteMessage: string;
+  remoteLastCheckedAt: string;
+  clockTampered?: boolean;
+  supportWhatsapp?: string;
+  publicKeyConfigured: boolean;
+}
+
 
