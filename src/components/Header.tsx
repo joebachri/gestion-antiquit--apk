@@ -1,4 +1,4 @@
-import { AlertTriangle, Building2, Camera, Clock, ShieldCheck, Store, User } from 'lucide-react';
+import { AlertTriangle, Building2, Camera, Clock, RefreshCw, ShieldCheck, Store, User } from 'lucide-react';
 import type { AuthSessionInfo, Language, LicenseInfo } from '../types';
 import { translations } from '../i18n';
 import { AppAntiqueLogo } from './AppLogo';
@@ -9,10 +9,12 @@ interface HeaderProps {
   storeName?: string;
   authInfo?: AuthSessionInfo | null;
   license?: LicenseInfo | null;
+  syncActive?: boolean;
   onGoHome: () => void;
   onOpenLogoSettings: () => void;
   onOpenUserSwitcher?: () => void;
   onOpenLicenseGate?: () => void;
+  onOpenSyncCenter?: () => void;
 }
 
 export function Header({
@@ -21,10 +23,12 @@ export function Header({
   storeName,
   authInfo,
   license,
+  syncActive = false,
   onGoHome,
   onOpenLogoSettings,
   onOpenUserSwitcher,
   onOpenLicenseGate,
+  onOpenSyncCenter,
 }: HeaderProps) {
   const t = translations[lang];
   const cleanStoreName = (storeName || '').trim();
@@ -62,6 +66,26 @@ export function Header({
         </button>
 
         <div className="flex min-w-0 items-center gap-2">
+          {onOpenSyncCenter && (
+            <button
+              type="button"
+              onClick={onOpenSyncCenter}
+              title={t.syncCenterTitle}
+              aria-label={t.syncCenterLauncherLabel}
+              className={`relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                syncActive
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399]'
+              }`}
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">{t.syncCenterLauncherLabel}</span>
+              {syncActive && (
+                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+              )}
+            </button>
+          )}
+
           {showLicenseBadge && activeLicense && onOpenLicenseGate && (
             <button
               type="button"

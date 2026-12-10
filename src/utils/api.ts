@@ -28,6 +28,7 @@ import type {
   InventoryAdjustment,
   InventoryAdjustmentPayload,
   InventorySummary,
+  LanSyncStatus,
   Language,
   LicenseInfo,
   MetaAuthStatus,
@@ -57,6 +58,8 @@ import type {
   SupplierPayload,
   SupplierPurchasePayload,
   SupplierSummary,
+  SyncDeletionTombstone,
+  SyncMergeStats,
   Warehouse,
   WarehousePayload,
 } from '../types';
@@ -73,6 +76,7 @@ import {
   localAdminUnlock,
   localAdminUpdate,
   localActivateLicense,
+  localApplyMergedSyncState,
   localConvertBlToInvoice,
   localConvertCreditSlipsToInvoice,
   localCreateAdjustment,
@@ -125,6 +129,7 @@ import {
   localGetProductDigitalFileByQr,
   localGetSecurityOverview,
   localGetSettings,
+  localGetSyncTombstones,
   localImportProducts,
   localListAdjustments,
   localListBranches,
@@ -169,9 +174,14 @@ import {
   localUpdateVendorSettings,
   localUpdateWarehouse,
   localVendorRecover,
+  emitStorageDataMutated,
+  isStorageMutationMuted,
+  setStorageMutationMuted,
 } from './storage';
+import { parseBackupZip } from './backup';
 import { getExchangeRates, setExchangeRates } from './currency';
 import { buildDigitalFileFromQrSnapshot } from './qr';
+import { mergeAppPayloadsBidirectional } from './syncMerge';
 
 const isStaticHostedEnv = () => {
   if (typeof window !== 'undefined') {
@@ -225,6 +235,45 @@ export function setLicenseExpiredListener(
   }
 }
 
+let apiMutationMuteDepth = 0;
+
+export function isMutationSignalMuted(): boolean {
+  return apiMutationMuteDepth > 0 || isStorageMutationMuted();
+}
+
+export function setSyncMutationMuted(muted: boolean): void {
+  if (muted) {
+    apiMutationMuteDepth += 1;
+  } else {
+    apiMutationMuteDepth = Math.max(0, apiMutationMuteDepth - 1);
+  }
+  setStorageMutationMuted(muted);
+}
+
+export async function withSyncMutationMuted<T>(fn: () => Promise<T>): Promise<T> {
+  setSyncMutationMuted(true);
+  try {
+    return await fn();
+  } finally {
+    setSyncMutationMuted(false);
+  }
+}
+
+export function emitDataMutated(): void {
+  emitStorageDataMutated();
+}
+
+export function subscribeAnyDataMutated(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => {
+    if (!isMutationSignalMuted()) {
+      listener();
+    }
+  };
+  window.addEventListener('ga-data-mutated', handler);
+  return () => window.removeEventListener('ga-data-mutated', handler);
+}
+
 export async function apiFetch(input: string, init?: RequestInit): Promise<globalThis.Response> {
   const headers = new Headers(init?.headers || undefined);
   if (inMemoryAuthToken && !headers.has('Authorization')) {
@@ -254,6 +303,19 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<globa
     } catch {
       licenseExpiredListener?.();
     }
+  }
+  const method = (init?.method || 'GET').toUpperCase();
+  if (
+    res.ok &&
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    !input.startsWith('/api/sync/') &&
+    !input.startsWith('/api/auth/') &&
+    !input.startsWith('/api/license/') &&
+    !input.startsWith('/api/security/') &&
+    !isMutationSignalMuted()
+  ) {
+    emitDataMutated();
   }
   return res;
 }
@@ -2005,26 +2067,212 @@ export async function deleteShipmentApi(id: string): Promise<void> {
   await throwIfHttpError(res, 'SHIPMENT_DELETE_FAILED');
 }
 
-// --- Internet Multi-Device Sync ---
-export async function collectSyncSnapshotApi(): Promise<AppFullBackupPayload> {
+// --- Internet & Multi-Device Bidirectional Sync ---
+export async function getSyncLocalStateApi(): Promise<{
+  payload: AppFullBackupPayload;
+  tombstones: SyncDeletionTombstone[];
+}> {
   if (isNative()) {
-    return localExportFullBackupSnapshot();
+    const [payload, tombstones] = await Promise.all([
+      localExportFullBackupSnapshot(),
+      localGetSyncTombstones(),
+    ]);
+    return { payload, tombstones };
   }
   try {
-    const res = await apiFetch('/api/sync/collect', { cache: 'no-store' });
+    const res = await apiFetch('/api/sync/snapshot', { cache: 'no-store' });
     if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('HTTP error');
-    const data = (await res.json()) as { ok: boolean; snapshot: AppFullBackupPayload };
-    return data.snapshot;
+    const data = (await res.json()) as {
+      ok?: boolean;
+      payload: AppFullBackupPayload;
+      tombstones?: SyncDeletionTombstone[];
+    };
+    return {
+      payload: data.payload,
+      tombstones: Array.isArray(data.tombstones) ? data.tombstones : [],
+    };
   } catch (err) {
     if (err instanceof Error && err.message === 'AUTH_REQUIRED') throw err;
-    return localExportFullBackupSnapshot();
+    const [payload, tombstones] = await Promise.all([
+      localExportFullBackupSnapshot(),
+      localGetSyncTombstones(),
+    ]);
+    return { payload, tombstones };
   }
+}
+
+export async function applyMergedSyncStateApi(
+  payload: AppFullBackupPayload,
+  tombstones: SyncDeletionTombstone[]
+): Promise<{ ok: true; changedLocally?: boolean; settings?: ShopSettings }> {
+  return withSyncMutationMuted(async () => {
+    if (isNative()) {
+      const applied = await localApplyMergedSyncState(payload, tombstones);
+      return { ok: true, changedLocally: true, settings: applied.settings };
+    }
+    try {
+      const res = await apiFetch('/api/sync/apply-merged', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload, tombstones }),
+      });
+      if (res.status === 402) {
+        await throwIfHttpError(res, 'LICENSE_EXPIRED');
+      }
+      if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
+      if (!res.ok) throw new Error('HTTP error');
+      const data = (await res.json()) as {
+        ok: true;
+        changedLocally?: boolean;
+        settings?: ShopSettings;
+      };
+      try {
+        await localApplyMergedSyncState(payload, tombstones);
+      } catch {
+        // IndexedDB mirror is best-effort when server is active
+      }
+      return data;
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message === 'AUTH_REQUIRED' ||
+          err.message === 'LICENSE_EXPIRED' ||
+          err.message === 'LICENSE_SUSPENDED' ||
+          err.message === 'LICENSE_EXPIRED_READ_ONLY')
+      ) {
+        throw err;
+      }
+      const applied = await localApplyMergedSyncState(payload, tombstones);
+      return { ok: true, changedLocally: true, settings: applied.settings };
+    }
+  });
+}
+
+export async function mergeBackupZipApi(fileBytes: ArrayBuffer): Promise<{
+  ok: true;
+  manifest: AppFullBackupManifest;
+  settings: ShopSettings;
+  stats: SyncMergeStats;
+}> {
+  return withSyncMutationMuted(async () => {
+    const runLocalMerge = async () => {
+      const parsed = await parseBackupZip(fileBytes);
+      const [local, localTombstones] = await Promise.all([
+        localExportFullBackupSnapshot(),
+        localGetSyncTombstones(),
+      ]);
+      const { mergedPayload, tombstones, stats } = mergeAppPayloadsBidirectional(
+        local,
+        parsed,
+        localTombstones,
+        []
+      );
+      const applied = await localApplyMergedSyncState(mergedPayload, tombstones);
+      return {
+        ok: true as const,
+        manifest: mergedPayload.manifest,
+        settings: applied.settings,
+        stats,
+      };
+    };
+
+    if (isNative()) {
+      return runLocalMerge();
+    }
+
+    let res: globalThis.Response;
+    try {
+      res = await apiFetch('/api/backup/merge-zip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip' },
+        body: fileBytes,
+      });
+    } catch {
+      return runLocalMerge();
+    }
+
+    if (res.status === 402) {
+      await throwIfHttpError(res, 'LICENSE_EXPIRED');
+    }
+    if (res.status === 400) {
+      throw new Error('INVALID_BACKUP_ARCHIVE');
+    }
+    if (res.status === 403 || res.status === 401) {
+      throw new Error('ADMIN_REQUIRED');
+    }
+    if (!res.ok) {
+      throw new Error('BACKUP_RESTORE_FAILED');
+    }
+
+    const data = (await res.json()) as {
+      ok: true;
+      manifest: AppFullBackupManifest;
+      settings: ShopSettings;
+      stats: SyncMergeStats;
+    };
+    try {
+      const snapRes = await apiFetch('/api/sync/snapshot', { cache: 'no-store' });
+      if (snapRes.ok) {
+        const snapData = (await snapRes.json()) as {
+          payload: AppFullBackupPayload;
+          tombstones?: SyncDeletionTombstone[];
+        };
+        if (snapData?.payload) {
+          await localApplyMergedSyncState(snapData.payload, snapData.tombstones || []);
+        }
+      }
+    } catch {
+      // best-effort local mirror
+    }
+    return data;
+  });
+}
+
+export async function getLanSyncStatusApi(): Promise<LanSyncStatus> {
+  if (isNative()) {
+    return {
+      supported: false,
+      enabled: false,
+      running: false,
+      port: 3845,
+      actualPort: 0,
+      token: '',
+      ips: [],
+      urls: [],
+      pairUrls: [],
+    };
+  }
+  const res = await apiFetch('/api/sync/lan-status', { cache: 'no-store' });
+  await throwIfHttpError(res, 'LAN_STATUS_FAILED');
+  return (await res.json()) as LanSyncStatus;
+}
+
+export async function updateLanSyncConfigApi(config: {
+  enabled: boolean;
+  port?: number;
+  regenerateToken?: boolean;
+}): Promise<LanSyncStatus> {
+  if (isNative()) {
+    throw new Error('LAN_HOST_NOT_SUPPORTED');
+  }
+  const res = await apiFetch('/api/sync/lan-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  });
+  await throwIfHttpError(res, 'LAN_CONFIG_FAILED');
+  return (await res.json()) as LanSyncStatus;
+}
+
+export async function collectSyncSnapshotApi(): Promise<AppFullBackupPayload> {
+  const state = await getSyncLocalStateApi();
+  return state.payload;
 }
 
 export async function mergeSyncSnapshotApi(
   snapshot: AppFullBackupPayload
-): Promise<{ ok: true; snapshot: AppFullBackupPayload; settings?: ShopSettings }> {
+): Promise<{ ok: true; snapshot: AppFullBackupPayload; settings?: ShopSettings; stats?: SyncMergeStats }> {
   if (isNative()) {
     return localMergeSyncedSnapshot(snapshot);
   }
@@ -2039,10 +2287,18 @@ export async function mergeSyncSnapshotApi(
     }
     if (isAuthStatusError(res)) throw new Error('AUTH_REQUIRED');
     if (!res.ok) throw new Error('HTTP error');
-    return (await res.json()) as {
+    const data = (await res.json()) as {
       ok: true;
-      snapshot: AppFullBackupPayload;
+      snapshot?: AppFullBackupPayload;
+      payload?: AppFullBackupPayload;
       settings?: ShopSettings;
+      stats?: SyncMergeStats;
+    };
+    return {
+      ok: true,
+      snapshot: data.snapshot || data.payload || snapshot,
+      settings: data.settings,
+      stats: data.stats,
     };
   } catch (err) {
     if (

@@ -1,3 +1,5 @@
+import os from 'node:os';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,9 +12,11 @@ import Database from 'better-sqlite3';
 import * as XLSX from 'xlsx';
 import { localizeProduct, populateBilingualProductFields } from './src/utils/productTranslation.ts';
 import type {
+  AdminSecurityBackupRecord,
   AppFullBackupPayload,
   AppUserBackupRecord,
   Branch,
+  LanSyncStatus,
   LicenseInfo,
   LicensePlanKind,
   LicenseStatusKind,
@@ -24,6 +28,8 @@ import type {
   SecuritySeverity,
   ShippingMethod,
   ShippingStatus,
+  SyncDeletionTombstone,
+  SyncEnvelopePayload,
   TransferPaymentDetails,
   UserGender,
   UserPermissions,
@@ -42,6 +48,12 @@ import {
   parseBackupZip,
 } from './src/utils/backup.ts';
 import { mergeRecordsById } from './src/utils/mergeRecords.ts';
+import {
+  countPayloadRecords,
+  isLocalDeviceOnlySettingKey,
+  mergeAppPayloadsBidirectional,
+  pruneAndMergeTombstones,
+} from './src/utils/syncMerge.ts';
 import {
   buildVendorLicenseCanonicalMessage,
   clampTrialDays,
@@ -1455,6 +1467,104 @@ function getShopSetting(key: string): string {
 
 function setShopSetting(key: string, value: string): void {
   db.prepare('INSERT OR REPLACE INTO shop_settings (key, value) VALUES (?, ?)').run(key, value);
+}
+
+const LAN_PAIR_COOKIE_NAME = 'babsaida_lan_pair';
+
+function getServerTombstones(): SyncDeletionTombstone[] {
+  const raw = getShopSetting('sync_tombstones_json');
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return pruneAndMergeTombstones(parsed as SyncDeletionTombstone[], []);
+  } catch {
+    return [];
+  }
+}
+
+function saveServerTombstones(list: SyncDeletionTombstone[]): SyncDeletionTombstone[] {
+  const pruned = pruneAndMergeTombstones(list, []);
+  setShopSetting('sync_tombstones_json', JSON.stringify(pruned));
+  return pruned;
+}
+
+function appendServerTombstone(
+  entity: string,
+  id: string,
+  deletedAt = new Date().toISOString()
+): void {
+  const cleanEntity = String(entity || '').trim();
+  const cleanId = String(id || '').trim();
+  if (!cleanEntity || !cleanId) return;
+  const current = getServerTombstones();
+  current.push({ entity: cleanEntity, id: cleanId, deletedAt });
+  saveServerTombstones(current);
+}
+
+function parseCookieMap(cookieHeader: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (typeof cookieHeader !== 'string' || !cookieHeader.trim()) return result;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(rawVal);
+    } catch {
+      result[key] = rawVal;
+    }
+  }
+  return result;
+}
+
+function getOrCreateLanSyncToken(): string {
+  const existing = getShopSetting('lan_sync_token').trim();
+  if (existing.length >= 16) return existing;
+  const next = crypto.randomBytes(24).toString('base64url');
+  setShopSetting('lan_sync_token', next);
+  return next;
+}
+
+function isValidLanTokenCandidate(candidate: string): boolean {
+  const clean = String(candidate || '').trim();
+  if (!clean) return false;
+  const expected = getOrCreateLanSyncToken();
+  return safeEqualStrings(clean, expected);
+}
+
+function extractLanSyncHeaderToken(req: Request): string {
+  const raw = req.headers['x-sync-token'];
+  if (typeof raw === 'string') return raw.trim();
+  if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0].trim();
+  return '';
+}
+
+function extractLanPairCookie(req: Request): string {
+  const cookies = parseCookieMap(req.headers.cookie);
+  return (cookies[LAN_PAIR_COOKIE_NAME] || '').trim();
+}
+
+function getLanIpv4Addresses(): string[] {
+  const ifaces = os.networkInterfaces();
+  const candidates: string[] = [];
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      if (info.family === 'IPv4' && !info.internal && info.address && !info.address.startsWith('169.254.')) {
+        if (!candidates.includes(info.address)) {
+          candidates.push(info.address);
+        }
+      }
+    }
+  }
+  candidates.sort((a, b) => {
+    const score = (ip: string) => (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2);
+    return score(a) - score(b) || a.localeCompare(b);
+  });
+  return candidates;
 }
 
 function isAdminConfigured(): boolean {
@@ -4281,6 +4391,7 @@ async function startServer() {
     if (routePath.startsWith('/license/')) return true;
     if (routePath === '/vendor/licenses' || routePath.startsWith('/vendor/licenses/')) return true;
     if (routePath.startsWith('/auth/')) return true;
+    if (routePath.startsWith('/sync/')) return true;
     return false;
   };
 
@@ -4885,6 +4996,9 @@ async function startServer() {
     if (method === 'GET' && routePath === '/backup/export-zip') {
       return Boolean(perms.visibleSections?.settings);
     }
+    if (routePath === '/sync/lan-status' || routePath === '/sync/lan-config') {
+      return Boolean(perms.visibleSections?.settings);
+    }
     if (method === 'GET' && routePath.startsWith('/export/')) {
       return Boolean(
         perms.visibleSections?.reports ||
@@ -4894,6 +5008,106 @@ async function startServer() {
     }
     return true;
   };
+
+  let syncServerRevision = 1;
+  const syncSseClients = new Set<Response>();
+  const broadcastSyncRevision = () => {
+    syncServerRevision += 1;
+    const payload = JSON.stringify({
+      rev: syncServerRevision,
+      ts: new Date().toISOString(),
+    });
+    for (const client of syncSseClients) {
+      try {
+        client.write(`data: ${payload}\n\n`);
+      } catch {
+        syncSseClients.delete(client);
+      }
+    }
+  };
+
+  const mainServerPort = Number(process.env.PORT) || 3000;
+  let lanServerInstance: http.Server | null = null;
+  let lanServerActivePort = 0;
+  let lanServerLastError = '';
+
+  const clampLanPort = (raw: unknown): number => {
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n) || n < 1024 || n > 65535) return 3789;
+    if (n === mainServerPort) return n === 3789 ? 3790 : 3789;
+    return n;
+  };
+
+  const stopLanHttpServer = async (): Promise<void> => {
+    const existing = lanServerInstance;
+    lanServerInstance = null;
+    lanServerActivePort = 0;
+    if (!existing) return;
+    await new Promise<void>((resolve) => {
+      try {
+        existing.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  };
+
+  const startLanHttpServer = async (requestedPort: number): Promise<void> => {
+    const targetPort = clampLanPort(requestedPort);
+    if (lanServerInstance && lanServerInstance.listening && lanServerActivePort === targetPort) {
+      lanServerLastError = '';
+      return;
+    }
+    await stopLanHttpServer();
+    await new Promise<void>((resolve) => {
+      const server = http.createServer(app);
+      const onStartupError = (err: Error) => {
+        lanServerLastError = err.message || 'LAN_SERVER_ERROR';
+        lanServerInstance = null;
+        lanServerActivePort = 0;
+        resolve();
+      };
+      server.once('error', onStartupError);
+      server.listen(targetPort, '0.0.0.0', () => {
+        server.removeListener('error', onStartupError);
+        server.on('error', (err) => {
+          lanServerLastError = err.message || 'LAN_SERVER_ERROR';
+        });
+        lanServerInstance = server;
+        lanServerActivePort = targetPort;
+        lanServerLastError = '';
+        resolve();
+      });
+    });
+  };
+
+  const buildLanSyncStatusPayload = (): LanSyncStatus => {
+    const enabled = getShopSetting('lan_sync_enabled') === '1';
+    const port = lanServerActivePort || clampLanPort(getShopSetting('lan_sync_port') || 3789);
+    const token = getOrCreateLanSyncToken();
+    const ips = getLanIpv4Addresses();
+    const running = Boolean(lanServerInstance && lanServerInstance.listening);
+    return {
+      supported: true,
+      enabled,
+      running,
+      port,
+      actualPort: running ? lanServerActivePort : 0,
+      token,
+      ips,
+      urls: ips.map((ip) => `http://${ip}:${port}`),
+      pairUrls: ips.map((ip) => `http://${ip}:${port}/?lanPair=${encodeURIComponent(token)}`),
+      error: lanServerLastError || undefined,
+    };
+  };
+
+  const SYNC_TRANSPORT_ROUTES = new Set([
+    '/sync/ping',
+    '/sync/snapshot',
+    '/sync/apply-merged',
+    '/sync/merge',
+    '/sync/events',
+  ]);
 
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     const ip = getClientIp(req);
@@ -4928,19 +5142,41 @@ async function startServer() {
 
     const method = req.method.toUpperCase();
     const routePath = req.path || '/';
-    const isRemoteSyncRoute = routePath === '/sync/push' || routePath === '/sync/pull';
-    if (isRemoteSyncRoute) {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const isLegacySyncRoute = routePath === '/sync/push' || routePath === '/sync/pull';
+    const isSyncTransportRoute = SYNC_TRANSPORT_ROUTES.has(routePath);
+    const suppliedSyncToken = extractLanSyncHeaderToken(req);
+
+    if (isSyncTransportRoute && suppliedSyncToken && !isValidLanTokenCandidate(suppliedSyncToken)) {
+      res.status(401).json({ error: 'SYNC_INVALID_TOKEN' });
+      return;
+    }
+
+    const hasValidSyncHeaderToken =
+      isSyncTransportRoute && Boolean(suppliedSyncToken) && isValidLanTokenCandidate(suppliedSyncToken);
+    const hasValidLanCookie =
+      isSyncTransportRoute && isValidLanTokenCandidate(extractLanPairCookie(req));
+
+    if (isLegacySyncRoute || isSyncTransportRoute) {
+      if (originHeader && (isLegacySyncRoute || method === 'OPTIONS' || hasValidSyncHeaderToken)) {
+        res.setHeader('Access-Control-Allow-Origin', originHeader);
+        res.setHeader('Vary', 'Origin');
+      }
       if (method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sync-Token, Authorization');
         res.status(204).end();
         return;
       }
+      if (hasValidSyncHeaderToken) {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sync-Token, Authorization');
+      }
     }
-    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+
+    const bypassOriginCheck = isLegacySyncRoute || hasValidSyncHeaderToken;
     if (
-      !isRemoteSyncRoute &&
+      !bypassOriginCheck &&
       ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
       originHeader &&
       originHeader !== 'null'
@@ -4987,8 +5223,9 @@ async function startServer() {
     const ctx = resolveAuditContextForRequest(req);
     const multiUser = isMultiUserActive();
     const adminConf = isAdminConfigured();
+    const syncAuthorized = hasValidSyncHeaderToken || hasValidLanCookie;
 
-    if (!isPublicApiRoute(method, routePath)) {
+    if (!isPublicApiRoute(method, routePath) && !syncAuthorized) {
       if (multiUser && !ctx.authenticated) {
         res.status(401).json({ error: 'AUTH_REQUIRED' });
         return;
@@ -5003,7 +5240,7 @@ async function startServer() {
           (routePath === '/branches' || routePath.startsWith('/branches/'))) ||
         (routePath === '/users' || routePath.startsWith('/users/')) ||
         routePath.startsWith('/security/') ||
-        (method === 'POST' && routePath.startsWith('/backup/restore-zip'));
+        (method === 'POST' && (routePath.startsWith('/backup/restore-zip') || routePath === '/backup/merge-zip'));
 
       if (isAdminOnlyRoute || (method === 'PUT' && routePath === '/license/public-key')) {
         const hasAdminAccess = adminConf ? ctx.adminUnlocked : !multiUser || ctx.isAdmin;
@@ -5050,6 +5287,21 @@ async function startServer() {
         });
         return;
       }
+    }
+
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+      !routePath.startsWith('/sync/') &&
+      !routePath.startsWith('/auth/') &&
+      !routePath.startsWith('/license/') &&
+      !routePath.startsWith('/security/') &&
+      !routePath.startsWith('/backup/')
+    ) {
+      res.on('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 400) {
+          broadcastSyncRevision();
+        }
+      });
     }
 
     auditContextStorage.run(ctx, () => next());
@@ -6303,6 +6555,7 @@ async function startServer() {
       ).run(fallback.id, fallback.name, existing.id);
     });
     tx();
+    appendServerTombstone('branches', existing.id);
     res.json({ ok: true });
   });
 
@@ -6510,6 +6763,7 @@ async function startServer() {
       db.prepare('DELETE FROM app_users WHERE id = ?').run(req.params.id);
     });
     tx();
+    appendServerTombstone('users', req.params.id);
     res.json({ ok: true });
   });
 
@@ -7830,6 +8084,11 @@ async function startServer() {
     }
 
     const lineItems = parseInvoiceItemsJson(invoice);
+    const linkedInstrumentIds = (
+      db.prepare('SELECT id FROM payment_instruments WHERE invoice_id = ?').all(invoice.id) as Array<{
+        id: string;
+      }>
+    ).map((r) => r.id);
     const now = new Date().toISOString();
     const tx = db.transaction(() => {
       db.prepare('DELETE FROM sales_invoices WHERE id = ?').run(invoice.id);
@@ -7860,6 +8119,10 @@ async function startServer() {
     });
 
     tx();
+    appendServerTombstone('salesInvoices', invoice.id, now);
+    for (const instId of linkedInstrumentIds) {
+      appendServerTombstone('paymentInstruments', instId, now);
+    }
     res.json({ ok: true, summary: getInventorySummary() });
   });
 
@@ -8054,6 +8317,7 @@ async function startServer() {
       res.status(404).json({ error: 'Payment instrument not found' });
       return;
     }
+    appendServerTombstone('paymentInstruments', req.params.id);
     const allRows = db
       .prepare('SELECT * FROM payment_instruments ORDER BY due_date ASC, receipt_date DESC')
       .all() as PaymentInstrumentRow[];
@@ -8069,6 +8333,7 @@ async function startServer() {
       res.status(404).json({ error: 'Product not found' });
       return;
     }
+    appendServerTombstone('products', req.params.id);
     res.json({ ok: true, summary: getInventorySummary() });
   });
 
@@ -8544,12 +8809,24 @@ async function startServer() {
       passwordSalt: u.password_salt,
     }));
 
+    const adminPasswordHash = getShopSetting('admin_password_hash');
+    const adminPasswordSalt = getShopSetting('admin_password_salt');
+    const adminSecurity: AdminSecurityBackupRecord = {
+      adminConfigured: Boolean(adminPasswordHash && adminPasswordSalt),
+      adminPasswordHash,
+      adminPasswordSalt,
+      adminRecoveryQuestion: getShopSetting('admin_recovery_question'),
+      adminRecoveryAnswerHash: getShopSetting('admin_recovery_answer_hash'),
+      adminRecoveryAnswerSalt: getShopSetting('admin_recovery_answer_salt'),
+    };
+
     const baseData: Omit<AppFullBackupPayload, 'manifest'> = {
       products,
       productHistory,
       warehouses,
       branches,
       users,
+      adminSecurity,
       suppliers,
       customers,
       salesInvoices,
@@ -8575,7 +8852,11 @@ async function startServer() {
     };
   };
 
-  const restoreFullBackupToSqlite = (payload: AppFullBackupPayload) => {
+  const restoreFullBackupToSqlite = (
+    payload: AppFullBackupPayload,
+    options?: { restoreAdminSecurity?: boolean }
+  ) => {
+    const restoreAdminSecurity = options?.restoreAdminSecurity === true;
     const now = new Date().toISOString();
     const safeStr = (v: unknown, fallback = ''): string => {
       if (typeof v === 'string') return v;
@@ -8632,7 +8913,9 @@ async function startServer() {
     };
 
     const tx = db.transaction(() => {
-      db.prepare('DELETE FROM auth_sessions').run();
+      if (restoreAdminSecurity) {
+        db.prepare('DELETE FROM auth_sessions').run();
+      }
       db.prepare('DELETE FROM app_users').run();
       db.prepare('DELETE FROM branches').run();
       db.prepare('DELETE FROM shipping_slips').run();
@@ -8656,15 +8939,22 @@ async function startServer() {
       db.prepare('DELETE FROM products').run();
       db.prepare('DELETE FROM customers').run();
       db.prepare('DELETE FROM suppliers').run();
-      const preservedLicenseSettings = db
-        .prepare("SELECT key, value FROM shop_settings WHERE key LIKE 'license_%'")
+      const allShopSettingsBefore = db
+        .prepare('SELECT key, value FROM shop_settings')
         .all() as Array<{ key: string; value: string }>;
+      const preservedLocalSettings = allShopSettingsBefore.filter((row) =>
+        restoreAdminSecurity
+          ? row.key.startsWith('license_')
+          : isLocalDeviceOnlySettingKey(row.key)
+      );
       db.prepare('DELETE FROM warehouses').run();
       db.prepare('DELETE FROM shop_settings').run();
       db.prepare('DELETE FROM meta_connections').run();
-      const restoreLicStmt = db.prepare('INSERT OR REPLACE INTO shop_settings (key, value) VALUES (?, ?)');
-      for (const licRow of preservedLicenseSettings) {
-        restoreLicStmt.run(licRow.key, licRow.value);
+      const restorePreservedStmt = db.prepare(
+        'INSERT OR REPLACE INTO shop_settings (key, value) VALUES (?, ?)'
+      );
+      for (const pRow of preservedLocalSettings) {
+        restorePreservedStmt.run(pRow.key, pRow.value);
       }
 
       const usedWhIds = new Set<string>();
@@ -9327,6 +9617,7 @@ async function startServer() {
         if (!entry || typeof entry !== 'object') continue;
         const k = safeStr(entry.key).trim();
         if (!k || k.startsWith('license_')) continue;
+        if (!restoreAdminSecurity && isLocalDeviceOnlySettingKey(k)) continue;
         insertSetting.run(k, safeStr(entry.value));
       }
       const s = payload.settings;
@@ -9345,12 +9636,14 @@ async function startServer() {
         insertSetting.run('company_ice', safeStr(s.companyIce));
         insertSetting.run('company_if', safeStr(s.companyIf));
         insertSetting.run('company_cnss', safeStr(s.companyCnss));
-        insertSetting.run('printer_mode', safeStr(s.printerMode, 'pdf_system') || 'pdf_system');
-        insertSetting.run('printer_paper', safeStr(s.printerPaper, 'a4') || 'a4');
-        insertSetting.run('printer_name', safeStr(s.printerName));
-        insertSetting.run('printer_linked', s.printerLinked ? '1' : '0');
-        insertSetting.run('saved_printers_json', JSON.stringify(Array.isArray(s.savedPrinters) ? s.savedPrinters : []));
-        insertSetting.run('active_printer_id', safeStr(s.activePrinterId));
+        if (restoreAdminSecurity) {
+          insertSetting.run('printer_mode', safeStr(s.printerMode, 'pdf_system') || 'pdf_system');
+          insertSetting.run('printer_paper', safeStr(s.printerPaper, 'a4') || 'a4');
+          insertSetting.run('printer_name', safeStr(s.printerName));
+          insertSetting.run('printer_linked', s.printerLinked ? '1' : '0');
+          insertSetting.run('saved_printers_json', JSON.stringify(Array.isArray(s.savedPrinters) ? s.savedPrinters : []));
+          insertSetting.run('active_printer_id', safeStr(s.activePrinterId));
+        }
         insertSetting.run('public_app_url', safeStr(s.publicAppUrl));
         insertSetting.run('auto_backup_enabled', s.autoBackupEnabled !== false ? '1' : '0');
         insertSetting.run('auto_backup_time', normalizeBackupTime(safeStr(s.autoBackupTime)));
@@ -9390,13 +9683,28 @@ async function startServer() {
               : 9600
           )
         );
-        insertSetting.run('sync_enabled', s.syncEnabled ? '1' : '0');
-        insertSetting.run('sync_server_url', safeStr(s.syncServerUrl));
-        insertSetting.run('sync_workspace_id', safeStr(s.syncWorkspaceId));
-        insertSetting.run('sync_workspace_secret', safeStr(s.syncWorkspaceSecret));
-        insertSetting.run('sync_device_name', safeStr(s.syncDeviceName));
-        insertSetting.run('last_sync_at', safeStr(s.lastSyncAt));
-        insertSetting.run('auto_sync_enabled', s.autoSyncEnabled ? '1' : '0');
+        if (restoreAdminSecurity) {
+          insertSetting.run('sync_enabled', s.syncEnabled ? '1' : '0');
+          insertSetting.run('sync_server_url', safeStr(s.syncServerUrl));
+          insertSetting.run('sync_workspace_id', safeStr(s.syncWorkspaceId));
+          insertSetting.run('sync_workspace_secret', safeStr(s.syncWorkspaceSecret));
+          insertSetting.run('sync_device_name', safeStr(s.syncDeviceName));
+          insertSetting.run('last_sync_at', safeStr(s.lastSyncAt));
+          insertSetting.run('auto_sync_enabled', s.autoSyncEnabled ? '1' : '0');
+        }
+      }
+      if (restoreAdminSecurity && payload.adminSecurity && typeof payload.adminSecurity === 'object') {
+        const sec = payload.adminSecurity;
+        if (sec.adminPasswordHash && sec.adminPasswordSalt) {
+          insertSetting.run('admin_password_hash', safeStr(sec.adminPasswordHash));
+          insertSetting.run('admin_password_salt', safeStr(sec.adminPasswordSalt));
+          insertSetting.run('admin_recovery_question', safeStr(sec.adminRecoveryQuestion));
+          insertSetting.run('admin_recovery_answer_hash', safeStr(sec.adminRecoveryAnswerHash));
+          insertSetting.run('admin_recovery_answer_salt', safeStr(sec.adminRecoveryAnswerSalt));
+        }
+      }
+      for (const pRow of preservedLocalSettings) {
+        insertSetting.run(pRow.key, pRow.value);
       }
       insertSetting.run('seeded', '1');
 
@@ -9530,48 +9838,8 @@ async function startServer() {
     local: AppFullBackupPayload,
     remote: AppFullBackupPayload
   ): AppFullBackupPayload => {
-    const merged: Omit<AppFullBackupPayload, 'manifest'> = {
-      products: mergeRecordsById(local.products || [], remote.products || []),
-      productHistory: mergeRecordsById(local.productHistory || [], remote.productHistory || []),
-      warehouses: mergeRecordsById(local.warehouses || [], remote.warehouses || []),
-      branches: mergeRecordsById(local.branches || [], remote.branches || []),
-      users: mergeRecordsById(local.users || [], remote.users || []),
-      suppliers: mergeRecordsById(local.suppliers || [], remote.suppliers || []),
-      customers: mergeRecordsById(local.customers || [], remote.customers || []),
-      salesInvoices: mergeRecordsById(local.salesInvoices || [], remote.salesInvoices || []),
-      paymentInstruments: mergeRecordsById(local.paymentInstruments || [], remote.paymentInstruments || []),
-      inventoryAdjustments: mergeRecordsById(local.inventoryAdjustments || [], remote.inventoryAdjustments || []),
-      purchaseOrders: mergeRecordsById(local.purchaseOrders || [], remote.purchaseOrders || []),
-      entrySlips: mergeRecordsById(local.entrySlips || [], remote.entrySlips || []),
-      exitSlips: mergeRecordsById(local.exitSlips || [], remote.exitSlips || []),
-      cashVouchers: mergeRecordsById(local.cashVouchers || [], remote.cashVouchers || []),
-      creditSlips: mergeRecordsById(local.creditSlips || [], remote.creditSlips || []),
-      salesQuotes: mergeRecordsById(local.salesQuotes || [], remote.salesQuotes || []),
-      returnSlips: mergeRecordsById(local.returnSlips || [], remote.returnSlips || []),
-      shippingSlips: mergeRecordsById(local.shippingSlips || [], remote.shippingSlips || []),
-      settings: {
-        ...(remote.settings || local.settings),
-        ...(local.settings || {}),
-        syncEnabled: local.settings?.syncEnabled ?? remote.settings?.syncEnabled,
-        syncServerUrl: local.settings?.syncServerUrl || remote.settings?.syncServerUrl,
-        syncWorkspaceId: local.settings?.syncWorkspaceId || remote.settings?.syncWorkspaceId,
-        syncWorkspaceSecret: local.settings?.syncWorkspaceSecret || remote.settings?.syncWorkspaceSecret,
-        syncDeviceName: local.settings?.syncDeviceName || remote.settings?.syncDeviceName,
-        lastSyncAt: new Date().toISOString(),
-        autoSyncEnabled: local.settings?.autoSyncEnabled ?? remote.settings?.autoSyncEnabled,
-      },
-      rawShopSettings: (local.rawShopSettings && local.rawShopSettings.length > 0)
-        ? local.rawShopSettings
-        : remote.rawShopSettings,
-      metaConnections: (local.metaConnections && local.metaConnections.length > 0)
-        ? local.metaConnections
-        : remote.metaConnections,
-      uiPreferences: local.uiPreferences || remote.uiPreferences,
-    };
-    return {
-      manifest: createBackupManifest(merged),
-      ...merged,
-    };
+    const res = mergeAppPayloadsBidirectional(local, remote, [], []);
+    return res.mergedPayload;
   };
 
   const RESTORE_TMP_DIR = path.join(DATA_DIR, 'restore-tmp');
@@ -9662,7 +9930,8 @@ async function startServer() {
         return;
       }
       const payload = await parseBackupZip(new Uint8Array(fileBuf));
-      restoreFullBackupToSqlite(payload);
+      restoreFullBackupToSqlite(payload, { restoreAdminSecurity: true });
+      broadcastSyncRevision();
       res.json({
         ok: true,
         manifest: payload.manifest,
@@ -9710,7 +9979,8 @@ async function startServer() {
           return;
         }
         const payload = await parseBackupZip(zipBytes);
-        restoreFullBackupToSqlite(payload);
+        restoreFullBackupToSqlite(payload, { restoreAdminSecurity: true });
+        broadcastSyncRevision();
         res.json({
           ok: true,
           manifest: payload.manifest,
@@ -9725,6 +9995,64 @@ async function startServer() {
         }
         console.error('Failed to restore ZIP backup:', err);
         res.status(500).json({ error: msg || 'Failed to restore ZIP backup' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/backup/merge-zip',
+    express.raw({
+      type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+      limit: '250mb',
+    }),
+    async (req: Request, res: Response) => {
+      try {
+        let zipBytes: Uint8Array | null = null;
+        if (Buffer.isBuffer(req.body)) {
+          zipBytes = new Uint8Array(req.body);
+        } else if (
+          req.body &&
+          typeof req.body === 'object' &&
+          typeof (req.body as { archiveBase64?: unknown }).archiveBase64 === 'string'
+        ) {
+          zipBytes = new Uint8Array(
+            Buffer.from((req.body as { archiveBase64: string }).archiveBase64, 'base64')
+          );
+        }
+        if (!zipBytes || zipBytes.byteLength < 22) {
+          res.status(400).json({ error: 'INVALID_BACKUP_ARCHIVE' });
+          return;
+        }
+        const remotePayload = await parseBackupZip(zipBytes);
+        const localPayload = collectFullBackupPayload();
+        const localTombstones = getServerTombstones();
+        const mergeResult = mergeAppPayloadsBidirectional(
+          localPayload,
+          remotePayload,
+          localTombstones,
+          []
+        );
+        restoreFullBackupToSqlite(mergeResult.mergedPayload, { restoreAdminSecurity: false });
+        const savedTombstones = saveServerTombstones(mergeResult.tombstones);
+        const now = new Date().toISOString();
+        setShopSetting('last_sync_at', now);
+        broadcastSyncRevision();
+        res.json({
+          ok: true,
+          updatedAt: now,
+          stats: mergeResult.stats,
+          manifest: mergeResult.mergedPayload.manifest,
+          settings: buildSettingsPayload(),
+          tombstoneCount: savedTombstones.length,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg === 'INVALID_BACKUP_ARCHIVE') {
+          res.status(400).json({ error: 'INVALID_BACKUP_ARCHIVE' });
+          return;
+        }
+        console.error('Failed to merge ZIP backup:', err);
+        res.status(500).json({ error: msg || 'Failed to merge ZIP backup' });
       }
     }
   );
@@ -10800,6 +11128,7 @@ async function startServer() {
       res.status(404).json({ error: 'Customer not found' });
       return;
     }
+    appendServerTombstone('customers', req.params.id);
     res.json({ ok: true, summary: getCustomerSummary() });
   });
 
@@ -10994,6 +11323,10 @@ async function startServer() {
       return;
     }
 
+    const now = new Date().toISOString();
+    db.prepare('UPDATE customers SET updated_at = ? WHERE id = ?').run(now, req.params.id);
+    appendServerTombstone('customer_purchases', req.params.purchaseId, now);
+
     const updated = db
       .prepare('SELECT * FROM customers WHERE id = ?')
       .get(req.params.id) as CustomerRow;
@@ -11091,6 +11424,7 @@ async function startServer() {
 
     const now = new Date().toISOString();
     db.prepare('UPDATE customers SET updated_at = ? WHERE id = ?').run(now, req.params.id);
+    appendServerTombstone('customer_credit_transactions', req.params.txId, now);
 
     const updated = db
       .prepare('SELECT * FROM customers WHERE id = ?')
@@ -11252,6 +11586,10 @@ async function startServer() {
       res.status(404).json({ error: 'Gallery image not found' });
       return;
     }
+
+    const now = new Date().toISOString();
+    db.prepare('UPDATE customers SET updated_at = ? WHERE id = ?').run(now, req.params.id);
+    appendServerTombstone('customer_gallery', req.params.imageId, now);
 
     const updated = db
       .prepare('SELECT * FROM customers WHERE id = ?')
@@ -11673,6 +12011,7 @@ async function startServer() {
       );
     });
     tx();
+    appendServerTombstone('warehouses', req.params.id);
     res.json({ ok: true });
   });
 
@@ -11851,6 +12190,7 @@ async function startServer() {
       res.status(404).json({ error: 'Supplier not found' });
       return;
     }
+    appendServerTombstone('suppliers', req.params.id);
     res.json({ ok: true, summary: getSupplierSummary() });
   });
 
@@ -12036,6 +12376,9 @@ async function startServer() {
       res.status(404).json({ error: 'Purchase record not found' });
       return;
     }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE suppliers SET updated_at = ? WHERE id = ?').run(now, req.params.id);
+    appendServerTombstone('supplier_purchases', req.params.purchaseId, now);
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id) as SupplierRow;
     res.json({
       supplier: mapSuppliersWithPurchases([updated])[0],
@@ -12140,6 +12483,9 @@ async function startServer() {
       res.status(404).json({ error: 'Gallery item not found' });
       return;
     }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE suppliers SET updated_at = ? WHERE id = ?').run(now, req.params.id);
+    appendServerTombstone('supplier_gallery', req.params.imageId, now);
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id) as SupplierRow;
     res.json({
       supplier: mapSuppliersWithPurchases([updated])[0],
@@ -12330,6 +12676,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM inventory_adjustments WHERE id = ?').run(req.params.id);
+    appendServerTombstone('inventoryAdjustments', req.params.id);
     res.json({ ok: true });
   });
 
@@ -12509,8 +12856,18 @@ async function startServer() {
       res.status(404).json({ error: 'Purchase order not found' });
       return;
     }
+    const linkedInstrumentIds = (
+      db.prepare('SELECT id FROM payment_instruments WHERE invoice_id = ?').all(req.params.id) as Array<{
+        id: string;
+      }>
+    ).map((r) => r.id);
     db.prepare('DELETE FROM purchase_orders WHERE id = ?').run(req.params.id);
     db.prepare('DELETE FROM payment_instruments WHERE invoice_id = ?').run(req.params.id);
+    const now = new Date().toISOString();
+    appendServerTombstone('purchaseOrders', req.params.id, now);
+    for (const instId of linkedInstrumentIds) {
+      appendServerTombstone('paymentInstruments', instId, now);
+    }
     res.json({ ok: true });
   });
 
@@ -12639,6 +12996,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM entry_slips WHERE id = ?').run(req.params.id);
+    appendServerTombstone('entrySlips', req.params.id);
     res.json({ ok: true });
   });
 
@@ -12843,6 +13201,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM exit_slips WHERE id = ?').run(req.params.id);
+    appendServerTombstone('exitSlips', req.params.id);
     res.json({ ok: true });
   });
 
@@ -12940,6 +13299,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM cash_vouchers WHERE id = ?').run(req.params.id);
+    appendServerTombstone('cashVouchers', req.params.id);
     res.json({ ok: true });
   });
 
@@ -13274,6 +13634,11 @@ async function startServer() {
       return;
     }
     const items = safeParseJsonArray<{ productId: string; quantity: number; returnedQuantity?: number }>(slip.items_json);
+    const linkedCreditTxIds = (
+      db.prepare('SELECT id FROM customer_credit_transactions WHERE reference = ?').all(slip.bcrt_number) as Array<{
+        id: string;
+      }>
+    ).map((r) => r.id);
     const now = new Date().toISOString();
     const tx = db.transaction(() => {
       db.prepare('DELETE FROM credit_slips WHERE id = ?').run(slip.id);
@@ -13290,6 +13655,10 @@ async function startServer() {
       }
     });
     tx();
+    appendServerTombstone('creditSlips', slip.id, now);
+    for (const txId of linkedCreditTxIds) {
+      appendServerTombstone('customer_credit_transactions', txId, now);
+    }
     res.json({ ok: true, summary: getInventorySummary() });
   });
 
@@ -13405,6 +13774,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM sales_quotes WHERE id = ?').run(req.params.id);
+    appendServerTombstone('salesQuotes', req.params.id);
     res.json({ ok: true });
   });
 
@@ -13615,6 +13985,7 @@ async function startServer() {
       return;
     }
     db.prepare('DELETE FROM return_slips WHERE id = ?').run(req.params.id);
+    appendServerTombstone('returnSlips', req.params.id);
     res.json({ ok: true });
   });
 
@@ -13750,27 +14121,196 @@ async function startServer() {
       res.status(404).json({ error: 'Shipment not found' });
       return;
     }
+    appendServerTombstone('shippingSlips', req.params.id);
     res.json({ ok: true });
   });
 
-  // --- Internet Multi-Device Sync Routes ---
-  app.get('/api/sync/collect', (_req: Request, res: Response) => {
-    const snapshot = collectFullBackupPayload();
-    res.json({ ok: true, snapshot });
+  // --- Multi-Device Bidirectional Sync, SSE & Shop LAN Server Routes ---
+  app.get('/api/sync/ping', (_req: Request, res: Response) => {
+    const payload = collectFullBackupPayload();
+    const nowIso = new Date().toISOString();
+    res.json({
+      ok: true,
+      rev: syncServerRevision,
+      revision: syncServerRevision,
+      ts: nowIso,
+      serverTime: nowIso,
+      deviceLabel: getShopSetting('sync_device_name').trim() || os.hostname() || 'PC Boutique',
+      storeName: getShopSetting('store_name'),
+      totalProducts: payload.products?.length || 0,
+      records: countPayloadRecords(payload),
+    });
   });
 
-  app.post('/api/sync/merge', (req: Request, res: Response) => {
-    const body = req.body as { snapshot?: AppFullBackupPayload };
-    if (!body?.snapshot || typeof body.snapshot !== 'object') {
+  app.get('/api/sync/snapshot', (_req: Request, res: Response) => {
+    const payload = collectFullBackupPayload();
+    const tombstones = getServerTombstones();
+    const envelope: SyncEnvelopePayload = {
+      format: 'gestion-antiquites-sync',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      deviceId: getOrCreateInstallId(),
+      deviceLabel: getShopSetting('sync_device_name').trim() || os.hostname() || 'PC Boutique',
+      payload,
+      tombstones,
+    };
+    res.json(envelope);
+  });
+
+  app.post('/api/sync/apply-merged', (req: Request, res: Response) => {
+    const body = req.body as {
+      payload?: AppFullBackupPayload;
+      tombstones?: SyncDeletionTombstone[];
+    };
+    if (!body?.payload || typeof body.payload !== 'object') {
       res.status(400).json({ error: 'INVALID_SYNC_SNAPSHOT' });
       return;
     }
-    const local = collectFullBackupPayload();
-    const merged = mergeBackupPayloads(local, body.snapshot);
-    restoreFullBackupToSqlite(merged);
+    restoreFullBackupToSqlite(body.payload, { restoreAdminSecurity: false });
+    const mergedTombstones = pruneAndMergeTombstones(
+      getServerTombstones(),
+      Array.isArray(body.tombstones) ? body.tombstones : []
+    );
+    saveServerTombstones(mergedTombstones);
     const now = new Date().toISOString();
     setShopSetting('last_sync_at', now);
-    res.json({ ok: true, updatedAt: now, snapshot: collectFullBackupPayload(), settings: buildSettingsPayload() });
+    broadcastSyncRevision();
+    res.json({
+      ok: true,
+      updatedAt: now,
+      rev: syncServerRevision,
+      settings: buildSettingsPayload(),
+    });
+  });
+
+  app.get('/api/sync/collect', (_req: Request, res: Response) => {
+    const snapshot = collectFullBackupPayload();
+    res.json({ ok: true, snapshot, tombstones: getServerTombstones(), rev: syncServerRevision });
+  });
+
+  app.post('/api/sync/merge', (req: Request, res: Response) => {
+    const body = req.body as {
+      format?: string;
+      payload?: AppFullBackupPayload;
+      tombstones?: SyncDeletionTombstone[];
+      envelope?: SyncEnvelopePayload;
+      snapshot?: AppFullBackupPayload;
+    };
+    const remoteEnvelope =
+      body?.format === 'gestion-antiquites-sync' && body.payload
+        ? (body as SyncEnvelopePayload)
+        : body?.envelope?.payload
+          ? body.envelope
+          : null;
+    const remotePayload = remoteEnvelope?.payload || body?.snapshot;
+    if (!remotePayload || typeof remotePayload !== 'object') {
+      res.status(400).json({ error: 'INVALID_SYNC_SNAPSHOT' });
+      return;
+    }
+    const remoteTombstones = Array.isArray(remoteEnvelope?.tombstones)
+      ? remoteEnvelope!.tombstones
+      : Array.isArray(body?.tombstones)
+        ? body.tombstones
+        : [];
+    const localPayload = collectFullBackupPayload();
+    const localTombstones = getServerTombstones();
+    const mergeResult = mergeAppPayloadsBidirectional(
+      localPayload,
+      remotePayload,
+      localTombstones,
+      remoteTombstones
+    );
+    restoreFullBackupToSqlite(mergeResult.mergedPayload, { restoreAdminSecurity: false });
+    const savedTombstones = saveServerTombstones(mergeResult.tombstones);
+    const now = new Date().toISOString();
+    setShopSetting('last_sync_at', now);
+    broadcastSyncRevision();
+    const freshSnapshot = collectFullBackupPayload();
+    const responseEnvelope: SyncEnvelopePayload = {
+      format: 'gestion-antiquites-sync',
+      version: 1,
+      exportedAt: now,
+      deviceId: getOrCreateInstallId(),
+      deviceLabel: getShopSetting('sync_device_name').trim() || os.hostname() || 'PC Boutique',
+      payload: freshSnapshot,
+      tombstones: savedTombstones,
+    };
+    res.json({
+      ok: true,
+      updatedAt: now,
+      rev: syncServerRevision,
+      stats: mergeResult.stats,
+      payload: freshSnapshot,
+      tombstones: savedTombstones,
+      envelope: responseEnvelope,
+      snapshot: freshSnapshot,
+      settings: buildSettingsPayload(),
+    });
+  });
+
+  app.get('/api/sync/events', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    syncSseClients.add(res);
+    res.write(`data: ${JSON.stringify({ connected: true, rev: syncServerRevision })}\n\n`);
+
+    const keepAliveTimer = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepAliveTimer);
+        syncSseClients.delete(res);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAliveTimer);
+      syncSseClients.delete(res);
+    });
+  });
+
+  app.get('/api/sync/lan-status', (_req: Request, res: Response) => {
+    res.json(buildLanSyncStatusPayload());
+  });
+
+  app.post('/api/sync/lan-config', async (req: Request, res: Response) => {
+    const body = req.body as {
+      enabled?: boolean;
+      port?: number;
+      deviceLabel?: string;
+      regenerateToken?: boolean;
+    };
+    if (typeof body?.deviceLabel === 'string') {
+      setShopSetting('sync_device_name', body.deviceLabel.trim().slice(0, 64));
+    }
+    if (body?.regenerateToken === true) {
+      setShopSetting('lan_sync_token', crypto.randomBytes(24).toString('base64url'));
+    } else {
+      getOrCreateLanSyncToken();
+    }
+    const targetPort =
+      body?.port !== undefined
+        ? clampLanPort(body.port)
+        : clampLanPort(getShopSetting('lan_sync_port') || 3789);
+    setShopSetting('lan_sync_port', String(targetPort));
+
+    const nextEnabled =
+      typeof body?.enabled === 'boolean'
+        ? body.enabled
+        : getShopSetting('lan_sync_enabled') === '1';
+    setShopSetting('lan_sync_enabled', nextEnabled ? '1' : '0');
+
+    if (nextEnabled) {
+      await startLanHttpServer(targetPort);
+    } else {
+      await stopLanHttpServer();
+    }
+
+    res.json(buildLanSyncStatusPayload());
   });
 
   app.post('/api/sync/push', (req: Request, res: Response) => {
@@ -14335,6 +14875,22 @@ async function startServer() {
     res.json({ ok: true, installId });
   });
 
+  app.get('/', (req: Request, res: Response, next: NextFunction) => {
+    const rawPair = typeof req.query.lanPair === 'string' ? req.query.lanPair.trim() : '';
+    if (!rawPair) {
+      next();
+      return;
+    }
+    if (isValidLanTokenCandidate(rawPair)) {
+      const secureFlag = req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+      res.setHeader(
+        'Set-Cookie',
+        `${LAN_PAIR_COOKIE_NAME}=${encodeURIComponent(rawPair)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureFlag}`
+      );
+    }
+    res.redirect(302, '/');
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -14427,6 +14983,11 @@ async function startServer() {
   setTimeout(() => {
     void runServerAutoBackupIfDue();
   }, 5000);
+
+  if (getShopSetting('lan_sync_enabled') === '1') {
+    const savedLanPort = clampLanPort(getShopSetting('lan_sync_port') || 3789);
+    await startLanHttpServer(savedLanPort);
+  }
 
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST?.trim() || '0.0.0.0';

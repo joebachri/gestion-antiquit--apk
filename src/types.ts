@@ -1316,6 +1316,28 @@ export interface AuthSessionInfo {
   license?: LicenseInfo;
 }
 
+export interface AdminSecurityBackupRecord {
+  adminConfigured?: boolean;
+  adminPasswordHash?: string;
+  adminPasswordSalt?: string;
+  adminRecoveryQuestion?: string;
+  adminRecoveryAnswerHash?: string;
+  adminRecoveryAnswerSalt?: string;
+}
+
+export interface SyncDeletionTombstone {
+  entity: string;
+  id: string;
+  deletedAt: string;
+}
+
+export interface SyncMergeStats {
+  added: number;
+  updated: number;
+  deleted: number;
+  totalRecords: number;
+}
+
 export interface AppFullBackupPayload {
   manifest: AppFullBackupManifest;
   products: Product[];
@@ -1336,6 +1358,7 @@ export interface AppFullBackupPayload {
   shippingSlips?: ShippingSlip[];
   branches?: Branch[];
   users?: AppUserBackupRecord[];
+  adminSecurity?: AdminSecurityBackupRecord;
   settings: ShopSettings;
   rawShopSettings: Array<{ key: string; value: string }>;
   metaConnections?: BackupMetaConnectionRecord[];
@@ -1343,6 +1366,29 @@ export interface AppFullBackupPayload {
     lang?: Language;
     theme?: 'light' | 'dark';
   };
+}
+
+export interface SyncEnvelopePayload {
+  format: 'gestion-antiquites-sync';
+  version: 1;
+  exportedAt: string;
+  deviceId: string;
+  deviceLabel: string;
+  payload: AppFullBackupPayload;
+  tombstones: SyncDeletionTombstone[];
+}
+
+export interface LanSyncStatus {
+  supported: boolean;
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  actualPort: number;
+  token: string;
+  ips: string[];
+  urls: string[];
+  pairUrls: string[];
+  error?: string;
 }
 
 export type SecuritySeverity = 'low' | 'medium' | 'high' | 'critical';

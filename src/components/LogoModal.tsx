@@ -7,7 +7,6 @@ import {
   Camera,
   Check,
   Clock,
-  Copy,
   Download,
   FolderOpen,
   Languages,
@@ -41,14 +40,13 @@ import { convertFromMad, SUPPORTED_CURRENCIES } from '../utils/currency';
 import { normalizeBackupTime } from '../utils/backup';
 import {
   clearSavedBackupDirectory,
-  copyTextWithFallback,
   getCapacitorBackupFolder,
   getSavedBackupDirectoryInfo,
   pickBackupDirectory,
   setCapacitorBackupFolder,
   supportsDirectoryPicker,
 } from '../utils/download';
-import { generateRandomSyncCredentials, performCloudSync } from '../utils/sync';
+import { loadSyncConfig } from '../utils/cloudSync';
 import {
   ApiError,
   lockAdminApi,
@@ -127,6 +125,7 @@ interface LogoModalProps {
   onOpenLicenseModal?: () => void;
   onOpenVendorStudio?: () => void;
   onOpenDownloadsModal?: () => void;
+  onOpenSyncCenter?: () => void;
   initialTab?: 'general' | 'branches' | 'users' | 'security' | 'sync';
   onToggleLanguage?: () => void;
   onToggleTheme?: () => void;
@@ -194,12 +193,12 @@ export function LogoModal({
   onRefreshAuth,
   onLicenseUpdated,
   onRefreshMetaStatus,
-  onSyncCompleted,
   onNotify,
   onOpenGuide,
   onOpenLicenseModal,
   onOpenVendorStudio,
   onOpenDownloadsModal,
+  onOpenSyncCenter,
   initialTab = 'general',
   onToggleLanguage,
   onToggleTheme,
@@ -266,16 +265,10 @@ export function LogoModal({
   const [restoreError, setRestoreError] = useState('');
   const [backupFolderInfo, setBackupFolderInfo] = useState<{ name: string; nativePath?: string } | null>(null);
   const [capacitorFolderInput, setCapacitorFolderInput] = useState(() => getCapacitorBackupFolder());
-  const [draftSyncEnabled, setDraftSyncEnabled] = useState(syncEnabled);
-  const [draftAutoSyncEnabled, setDraftAutoSyncEnabled] = useState(autoSyncEnabled);
-  const [draftSyncServerUrl, setDraftSyncServerUrl] = useState(syncServerUrl);
-  const [draftSyncWorkspaceId, setDraftSyncWorkspaceId] = useState(syncWorkspaceId);
-  const [draftSyncWorkspaceSecret, setDraftSyncWorkspaceSecret] = useState(syncWorkspaceSecret);
-  const [draftSyncDeviceName, setDraftSyncDeviceName] = useState(syncDeviceName);
-  const [draftLastSyncAt, setDraftLastSyncAt] = useState(lastSyncAt);
-  const [syncingNow, setSyncingNow] = useState(false);
   const [saving, setSaving] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const liveSyncConfig = loadSyncConfig();
+  const isMultiSyncActive = liveSyncConfig.mode !== 'off' || Boolean(syncEnabled);
 
   useEffect(() => {
     if (isOpen) {
@@ -326,13 +319,6 @@ export function LogoModal({
       });
       setPendingRestoreFile(null);
       setRestoreError('');
-      setDraftSyncEnabled(Boolean(syncEnabled));
-      setDraftAutoSyncEnabled(autoSyncEnabled !== false);
-      setDraftSyncServerUrl(syncServerUrl || '');
-      setDraftSyncWorkspaceId(syncWorkspaceId || '');
-      setDraftSyncWorkspaceSecret(syncWorkspaceSecret || '');
-      setDraftSyncDeviceName(syncDeviceName || '');
-      setDraftLastSyncAt(lastSyncAt || '');
       setCapacitorFolderInput(getCapacitorBackupFolder());
       void getSavedBackupDirectoryInfo().then((info) => setBackupFolderInfo(info));
     }
@@ -432,13 +418,13 @@ export function LogoModal({
     scannerSoundBeep: draftScanner.scannerSoundBeep,
     scannerContinuousScan: draftScanner.scannerContinuousScan,
     scannerSerialBaudRate: draftScanner.scannerSerialBaudRate,
-    syncEnabled: draftSyncEnabled,
-    syncServerUrl: draftSyncServerUrl.trim().replace(/\/+$/, ''),
-    syncWorkspaceId: draftSyncWorkspaceId.trim(),
-    syncWorkspaceSecret: draftSyncWorkspaceSecret.trim(),
-    syncDeviceName: draftSyncDeviceName.trim(),
-    autoSyncEnabled: draftAutoSyncEnabled,
-    lastSyncAt: draftLastSyncAt,
+    syncEnabled: Boolean(syncEnabled),
+    syncServerUrl: (syncServerUrl || '').trim().replace(/\/+$/, ''),
+    syncWorkspaceId: (syncWorkspaceId || '').trim(),
+    syncWorkspaceSecret: (syncWorkspaceSecret || '').trim(),
+    syncDeviceName: (syncDeviceName || '').trim(),
+    autoSyncEnabled: autoSyncEnabled !== false,
+    lastSyncAt: lastSyncAt || '',
     ...overrides,
   });
 
@@ -851,187 +837,61 @@ export function LogoModal({
                 />
               ) : activeTab === 'sync' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-4 dark:border-[#1E3A2D] dark:bg-[#091611]">
-                    <div className="mb-3 flex items-start justify-between gap-2">
-                      <div>
+                  <div className="rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
                         <h3 className="flex items-center gap-2 text-sm font-bold text-[#115E3B] dark:text-[#34D399]">
                           <RefreshCw className="h-4 w-4 shrink-0" />
-                          <span>{t.syncSectionTitle}</span>
+                          <span>{t.syncCenterTitle}</span>
                         </h3>
                         <p className="mt-1 text-xs leading-relaxed text-[#335947] dark:text-[#9EC0AE]">
-                          {t.syncSectionSubtitle}
+                          {t.syncCenterSubtitle}
                         </p>
                       </div>
+                      <span
+                        className={`rounded-xl border px-2.5 py-1 text-xs font-bold ${
+                          isMultiSyncActive
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'border-[#DCE7E0] bg-white text-[#335947] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#9EC0AE]'
+                        }`}
+                      >
+                        {isMultiSyncActive ? t.syncStatusActive : t.syncStatusInactive}
+                      </span>
                     </div>
 
-                    <div className="space-y-3">
-                      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#DCE7E0] bg-white px-3 py-2 text-xs font-semibold text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]">
-                        <span>{t.syncEnableToggle}</span>
-                        <input
-                          type="checkbox"
-                          checked={draftSyncEnabled}
-                          onChange={(e) => setDraftSyncEnabled(e.target.checked)}
-                          className="h-4 w-4 accent-[#115E3B] dark:accent-[#10B981]"
-                        />
-                      </label>
-
-                      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#DCE7E0] bg-white px-3 py-2 text-xs font-semibold text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]">
-                        <span>{t.syncAutoToggle}</span>
-                        <input
-                          type="checkbox"
-                          checked={draftAutoSyncEnabled}
-                          disabled={!draftSyncEnabled}
-                          onChange={(e) => setDraftAutoSyncEnabled(e.target.checked)}
-                          className="h-4 w-4 accent-[#115E3B] dark:accent-[#10B981]"
-                        />
-                      </label>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                          {t.syncServerUrlLabel}
-                        </label>
-                        <input
-                          type="url"
-                          dir="ltr"
-                          value={draftSyncServerUrl}
-                          onChange={(e) => setDraftSyncServerUrl(e.target.value)}
-                          placeholder={t.syncServerUrlPlaceholder}
-                          className="min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                            {t.syncWorkspaceIdLabel}
-                          </label>
-                          <input
-                            type="text"
-                            dir="ltr"
-                            value={draftSyncWorkspaceId}
-                            onChange={(e) => setDraftSyncWorkspaceId(e.target.value)}
-                            placeholder="GA-XXXXXX-XXXX"
-                            className="font-mono-code min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                            {t.syncWorkspaceSecretLabel}
-                          </label>
-                          <input
-                            type="text"
-                            dir="ltr"
-                            value={draftSyncWorkspaceSecret}
-                            onChange={(e) => setDraftSyncWorkspaceSecret(e.target.value)}
-                            placeholder="SEC-..."
-                            className="font-mono-code min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const creds = generateRandomSyncCredentials();
-                            setDraftSyncWorkspaceId(creds.workspaceId);
-                            setDraftSyncWorkspaceSecret(creds.workspaceSecret);
-                            if (!draftSyncServerUrl.trim() && typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
-                              setDraftSyncServerUrl(window.location.origin);
-                            }
-                          }}
-                          className="min-h-[38px] rounded-xl border border-[#115E3B]/30 bg-white px-3 text-xs font-semibold text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#10B981]/35 dark:bg-[#0F2119] dark:text-[#34D399]"
-                        >
-                          {t.syncGenerateWorkspaceBtn}
-                        </button>
-                        {draftSyncWorkspaceId && draftSyncWorkspaceSecret && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const bundle = `URL: ${draftSyncServerUrl}\nID: ${draftSyncWorkspaceId}\nSecret: ${draftSyncWorkspaceSecret}`;
-                              void copyTextWithFallback(bundle).then((ok) => {
-                                if (ok) onNotify?.(t.copySuccessToast);
-                              });
-                            }}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs font-semibold text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#9EC0AE]"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>{t.copyButtonLabel}</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                          {t.syncDeviceNameLabel}
-                        </label>
-                        <input
-                          type="text"
-                          value={draftSyncDeviceName}
-                          onChange={(e) => setDraftSyncDeviceName(e.target.value)}
-                          placeholder="PC Bureau / Android / iPhone"
-                          className="min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-sm text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                        />
-                      </div>
-
-                      <p className="text-[11px] text-[#335947] dark:text-[#9EC0AE]">
-                        {t.syncLastSyncLabel}{' '}
-                        <span className="font-semibold">
-                          {draftLastSyncAt
-                            ? new Date(draftLastSyncAt).toLocaleString(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
-                                dateStyle: 'short',
-                                timeStyle: 'short',
-                              })
-                            : t.backupNeverRun}
+                    <div className="mt-4 grid grid-cols-1 gap-2 rounded-xl border border-[#DCE7E0] bg-white p-3.5 text-xs dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#335947] dark:text-[#9EC0AE]">{t.syncDeviceLabel}:</span>
+                        <span className="font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
+                          {liveSyncConfig.deviceLabel}
                         </span>
-                      </p>
-
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setSaving(true);
-                            try {
-                              await onSave(buildSettingsPayload());
-                              onNotify?.(t.settingsSavedToast);
-                            } finally {
-                              setSaving(false);
-                            }
-                          }}
-                          disabled={saving || syncingNow}
-                          className="min-h-[44px] flex-1 rounded-xl border border-[#DCE7E0] bg-white px-4 text-xs font-semibold text-[#0B1F16] hover:bg-[#ECF7F1] disabled:opacity-60 dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
-                        >
-                          {t.saveSettings}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={syncingNow || saving}
-                          onClick={async () => {
-                            setSyncingNow(true);
-                            try {
-                              const payload = buildSettingsPayload({ syncEnabled: true });
-                              setDraftSyncEnabled(true);
-                              await onSave(payload);
-                              const result = await performCloudSync(payload, 'manual');
-                              if (result.ok) {
-                                if (result.updatedAt) setDraftLastSyncAt(result.updatedAt);
-                                if (result.settings) await onSave(result.settings);
-                                await onSyncCompleted?.();
-                                onNotify?.(t.syncSuccessToast);
-                              } else {
-                                onNotify?.(`${t.syncErrorToast} (${result.error || ''})`);
-                              }
-                            } finally {
-                              setSyncingNow(false);
-                            }
-                          }}
-                          className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#115E3B] px-4 text-xs font-semibold text-white hover:bg-[#0D4A2E] disabled:opacity-60 dark:bg-[#10B981] dark:text-[#052E1C]"
-                        >
-                          <RefreshCw className={`h-4 w-4 ${syncingNow ? 'animate-spin' : ''}`} />
-                          <span>{syncingNow ? t.syncSyncingLabel : t.syncNowButton}</span>
-                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#335947] dark:text-[#9EC0AE]">{t.syncLastSyncLabel}</span>
+                        <span className="font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
+                          {liveSyncConfig.lastSyncAt
+                            ? new Date(liveSyncConfig.lastSyncAt).toLocaleString(
+                                lang === 'ar' ? 'ar-MA' : 'fr-FR',
+                                { dateStyle: 'short', timeStyle: 'short' }
+                              )
+                            : t.syncNeverSynced}
+                        </span>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenSyncCenter) {
+                          onClose();
+                          onOpenSyncCenter();
+                        }
+                      }}
+                      className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#115E3B] px-5 text-sm font-bold text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                      <span>{t.syncQuickCardOpenBtn}</span>
+                    </button>
                   </div>
                 </div>
               ) : activeTab === 'general' ? (
@@ -1351,31 +1211,38 @@ export function LogoModal({
             />
           </div>
 
-          {/* Quick-access card for Internet Multi-Device Sync (#4) inside Boutique & Logo tab */}
+          {/* Quick-access card for Multi-Device Sync inside Boutique & Logo tab */}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#115E3B]/25 bg-[#ECF7F1]/55 p-4 dark:border-[#10B981]/30 dark:bg-[#0C2118]">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <RefreshCw className="h-4 w-4 shrink-0 text-[#115E3B] dark:text-[#34D399]" />
                 <span className="text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                  {t.syncSectionTitle}
+                  {t.syncCenterTitle}
                 </span>
                 <span
                   className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
-                    draftSyncEnabled
+                    isMultiSyncActive
                       ? 'border-[#115E3B]/30 bg-[#115E3B]/10 text-[#115E3B] dark:border-[#10B981]/40 dark:bg-[#10B981]/15 dark:text-[#34D399]'
                       : 'border-[#DCE7E0] bg-white text-[#335947] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#9EC0AE]'
                   }`}
                 >
-                  {draftSyncEnabled ? t.syncQuickCardBadgeActive : t.syncQuickCardBadgeInactive}
+                  {isMultiSyncActive ? t.syncStatusActive : t.syncStatusInactive}
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#335947] dark:text-[#9EC0AE]">
-                {t.syncSectionSubtitle}
+                {t.syncCenterSubtitle}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setActiveTab('sync')}
+              onClick={() => {
+                if (onOpenSyncCenter) {
+                  onClose();
+                  onOpenSyncCenter();
+                } else {
+                  setActiveTab('sync');
+                }
+              }}
               className="min-h-[40px] shrink-0 rounded-xl bg-[#115E3B] px-3.5 text-xs font-semibold text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]"
             >
               {t.syncQuickCardOpenBtn}

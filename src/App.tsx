@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -169,6 +170,7 @@ import {
   syncRemoteLicenseApi,
   updatePaymentInstrumentApi,
   updateShipmentApi,
+  withSyncMutationMuted,
 } from './utils/api';
 import { computeCustomerCreditStats, formatCreditLimitAlertMessage } from './utils/creditWallet';
 import { downloadZipToDownloads, saveOrShareBlob } from './utils/download';
@@ -211,7 +213,13 @@ import { ShippingModal } from './components/ShippingModal';
 import { LicenseGateModal } from './components/LicenseGateModal';
 import { VendorLicenseStudioModal } from './components/VendorLicenseStudioModal';
 import { AppDownloadsModal } from './components/AppDownloadsModal';
-import { performCloudSync } from './utils/sync';
+import { SyncCenterModal } from './components/SyncCenterModal';
+import {
+  loadSyncConfig,
+  performMultiDeviceSync,
+  subscribeAnyDataMutated,
+  type SyncConfig,
+} from './utils/cloudSync';
 import {
   normalizeScannerConfig,
   playScanTone,
@@ -344,6 +352,10 @@ export default function App() {
   const [vendorStudioOpen, setVendorStudioOpen] = useState(false);
   const lastSilentLicenseSyncRef = useRef<number>(0);
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
+  const [syncCenterOpen, setSyncCenterOpen] = useState(false);
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(() => loadSyncConfig());
+  const sseLastRevRef = useRef<number | null>(null);
+  const sseRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [logoInitialTab, setLogoInitialTab] = useState<'general' | 'branches' | 'users' | 'security' | 'sync'>('general');
   const [guideOpen, setGuideOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
@@ -882,41 +894,126 @@ export default function App() {
     supplierSearch,
   ]);
 
-  const scheduleAutoSync = useCallback(() => {
-    if (!settings.syncEnabled || settings.autoSyncEnabled === false) return;
-    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
-    autoSyncTimerRef.current = setTimeout(() => {
-      void performCloudSync(undefined, 'auto').then(async (res) => {
-        if (res.ok) {
-          await refreshAllBusinessData();
-        }
-      });
-    }, 4000);
-  }, [refreshAllBusinessData, settings.autoSyncEnabled, settings.syncEnabled]);
+  const applySyncedBusinessRefresh = useCallback(async () => {
+    await withSyncMutationMuted(async () => {
+      await Promise.all([refreshAllBusinessData(), refreshAuthStatus()]);
+    });
+  }, [refreshAllBusinessData, refreshAuthStatus]);
 
   useEffect(() => {
-    if (!settingsLoaded || clientPortalMode) return;
-    if (!settings.syncEnabled || settings.autoSyncEnabled === false) return;
-    if (!settings.syncServerUrl || !settings.syncWorkspaceId || !settings.syncWorkspaceSecret) return;
+    const onSyncCfgChanged = () => {
+      setSyncConfig(loadSyncConfig());
+    };
+    window.addEventListener('ga-sync-config-changed', onSyncCfgChanged);
+    return () => {
+      window.removeEventListener('ga-sync-config-changed', onSyncCfgChanged);
+    };
+  }, []);
 
-    const timer = setInterval(() => {
-      void performCloudSync(undefined, 'auto').then(async (res) => {
-        if (res.ok) {
-          await refreshAllBusinessData();
+  const canRunAutoSync = Boolean(
+    settingsLoaded &&
+      !clientPortalMode &&
+      (!authInfo?.multiUserActive || authInfo.activeUser || authInfo.adminUnlocked)
+  );
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!canRunAutoSync || syncConfig.mode === 'off' || !syncConfig.autoSync) return;
+    if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = setTimeout(() => {
+      void performMultiDeviceSync(undefined, 'auto').then(async (res) => {
+        if (res.ok && res.changedLocally) {
+          await applySyncedBusinessRefresh();
         }
       });
-    }, 90_000);
-    return () => clearInterval(timer);
+    }, 2500);
+  }, [applySyncedBusinessRefresh, canRunAutoSync, syncConfig.autoSync, syncConfig.mode]);
+
+  useEffect(() => {
+    if (!canRunAutoSync || syncConfig.mode === 'off' || !syncConfig.autoSync) return;
+
+    const runAutoCycle = () => {
+      void performMultiDeviceSync(undefined, 'auto').then(async (res) => {
+        if (res.ok && res.changedLocally) {
+          await applySyncedBusinessRefresh();
+        }
+      });
+    };
+
+    const startupTimer = setTimeout(runAutoCycle, 1500);
+    const intervalMs = Math.max(15, syncConfig.syncIntervalSec || 45) * 1000;
+    const periodicTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        runAutoCycle();
+      }
+    }, intervalMs);
+
+    let mutationTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeMutated = subscribeAnyDataMutated(() => {
+      if (mutationTimer) clearTimeout(mutationTimer);
+      mutationTimer = setTimeout(runAutoCycle, 2500);
+    });
+
+    const onOnline = () => runAutoCycle();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runAutoCycle();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearTimeout(startupTimer);
+      clearInterval(periodicTimer);
+      if (mutationTimer) clearTimeout(mutationTimer);
+      unsubscribeMutated();
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [
-    clientPortalMode,
-    refreshAllBusinessData,
-    settings.autoSyncEnabled,
-    settings.syncEnabled,
-    settings.syncServerUrl,
-    settings.syncWorkspaceId,
-    settings.syncWorkspaceSecret,
-    settingsLoaded,
+    applySyncedBusinessRefresh,
+    canRunAutoSync,
+    syncConfig.autoSync,
+    syncConfig.mode,
+    syncConfig.syncIntervalSec,
   ]);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform() || !settingsLoaded || clientPortalMode) return;
+    if (typeof EventSource === 'undefined') return;
+
+    const es = new EventSource('/api/sync/events');
+    es.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(evt.data) as { connected?: boolean; rev?: number };
+        if (typeof parsed?.rev !== 'number') return;
+        if (parsed.connected) {
+          if (sseLastRevRef.current === null) {
+            sseLastRevRef.current = parsed.rev;
+          }
+          return;
+        }
+        if (sseLastRevRef.current === null || parsed.rev > sseLastRevRef.current) {
+          sseLastRevRef.current = parsed.rev;
+          if (sseRefreshTimerRef.current) clearTimeout(sseRefreshTimerRef.current);
+          sseRefreshTimerRef.current = setTimeout(() => {
+            void applySyncedBusinessRefresh();
+          }, 300);
+        }
+      } catch {
+        // ignore malformed SSE heartbeat
+      }
+    };
+
+    return () => {
+      es.close();
+      if (sseRefreshTimerRef.current) {
+        clearTimeout(sseRefreshTimerRef.current);
+        sseRefreshTimerRef.current = null;
+      }
+    };
+  }, [applySyncedBusinessRefresh, clientPortalMode, settingsLoaded]);
 
   useEffect(() => {
     if (activeTab === 'inventory' && !effectivePermissions.visibleSections.inventory) {
@@ -2366,6 +2463,7 @@ export default function App() {
         storeName={settings.storeName}
         authInfo={authInfo}
         license={licenseStatus}
+        syncActive={syncConfig.mode !== 'off'}
         onGoHome={() => setActiveTab('home')}
         onOpenLogoSettings={() => {
           setLogoInitialTab('general');
@@ -2373,6 +2471,9 @@ export default function App() {
         }}
         onOpenUserSwitcher={() => setUserSwitcherOpen(true)}
         onOpenLicenseGate={() => setLicenseModalOpen(true)}
+        onOpenSyncCenter={
+          effectivePermissions.visibleSections.settings ? () => setSyncCenterOpen(true) : undefined
+        }
       />
 
       {licenseStatus &&
@@ -2468,6 +2569,7 @@ export default function App() {
             onOpenAdjustments={() => setAdjustmentsModalOpen(true)}
             onOpenReports={() => openReportsHub({ reportType: 'inventory' })}
             onOpenCalculator={() => setCalculatorOpen(true)}
+            onOpenSyncCenter={() => setSyncCenterOpen(true)}
             onOpenDownloads={() => setDownloadsModalOpen(true)}
             onOpenSettings={() => {
               setLogoInitialTab('general');
@@ -3602,6 +3704,10 @@ export default function App() {
         onOpenLicenseModal={() => setLicenseModalOpen(true)}
         onOpenVendorStudio={() => setVendorStudioOpen(true)}
         onOpenDownloadsModal={() => setDownloadsModalOpen(true)}
+        onOpenSyncCenter={() => {
+          setLogoModalOpen(false);
+          setSyncCenterOpen(true);
+        }}
         initialTab={logoInitialTab}
         onToggleLanguage={() => handleChangeLang(lang === 'fr' ? 'ar' : 'fr')}
         onToggleTheme={() => setIsDark((d) => !d)}
@@ -3614,6 +3720,14 @@ export default function App() {
           setLogoInitialTab('general');
         }}
         onSave={handleSaveSettings}
+      />
+
+      <SyncCenterModal
+        isOpen={syncCenterOpen}
+        lang={lang}
+        onClose={() => setSyncCenterOpen(false)}
+        onSyncApplied={applySyncedBusinessRefresh}
+        onNotify={showToast}
       />
 
       <InitialSetupModal

@@ -7,6 +7,7 @@ import {
   Printer,
   QrCode,
   Receipt,
+  RefreshCw,
   Send,
   Settings,
   ShoppingCart,
@@ -42,6 +43,7 @@ interface LauncherHomeProps {
   onOpenAdjustments: () => void;
   onOpenReports: () => void;
   onOpenCalculator: () => void;
+  onOpenSyncCenter?: () => void;
   onOpenDownloads?: () => void;
   onOpenSettings: () => void;
 }
@@ -80,6 +82,7 @@ export function LauncherHome({
   onOpenAdjustments,
   onOpenReports,
   onOpenCalculator,
+  onOpenSyncCenter,
   onOpenDownloads,
   onOpenSettings,
 }: LauncherHomeProps) {
@@ -225,6 +228,20 @@ export function LauncherHome({
         'border-[#475569]/20 bg-[#F1F5F9] text-[#334155] dark:border-[#94A3B8]/25 dark:bg-[#18222B] dark:text-[#E2E8F0]',
       onClick: onOpenCalculator,
     },
+    ...(onOpenSyncCenter
+      ? [
+          {
+            id: 'sync-center',
+            sectionKey: 'settings' as AppSectionKey,
+            label: t.syncCenterLauncherLabel,
+            subtitle: t.syncCenterLauncherSubtitle,
+            icon: RefreshCw,
+            toneClass:
+              'border-[#115E3B]/25 bg-[#ECF7F1] text-[#115E3B] dark:border-[#10B981]/30 dark:bg-[#0D271C] dark:text-[#34D399]',
+            onClick: onOpenSyncCenter,
+          },
+        ]
+      : []),
     ...(onOpenDownloads
       ? [
           {

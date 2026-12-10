@@ -1,5 +1,6 @@
 import type {
   AdjustmentType,
+  AdminSecurityBackupRecord,
   AppFullBackupManifest,
   AppFullBackupPayload,
   AppUser,
@@ -74,6 +75,8 @@ import type {
   SupplierPurchase,
   SupplierPurchasePayload,
   SupplierSummary,
+  SyncDeletionTombstone,
+  SyncMergeStats,
   UserGender,
   UserPermissions,
   Warehouse,
@@ -92,7 +95,11 @@ import {
   getYYMM,
 } from './docNumbers';
 import { extractPrefixLetter } from './image';
-import { mergeRecordsById } from './mergeRecords';
+import {
+  isLocalDeviceOnlySettingKey,
+  mergeAppPayloadsBidirectional,
+  pruneAndMergeTombstones,
+} from './syncMerge';
 import {
   clampTrialDays,
   createVendorRecoveryChallenge,
@@ -228,11 +235,37 @@ function getFromStore<T>(db: IDBDatabase, storeName: string, key: string): Promi
   });
 }
 
+let storageMutationMuteDepth = 0;
+
+export function setStorageMutationMuted(muted: boolean): void {
+  if (muted) {
+    storageMutationMuteDepth += 1;
+  } else {
+    storageMutationMuteDepth = Math.max(0, storageMutationMuteDepth - 1);
+  }
+}
+
+export function isStorageMutationMuted(): boolean {
+  return storageMutationMuteDepth > 0;
+}
+
+export function emitStorageDataMutated(): void {
+  if (storageMutationMuteDepth > 0) return;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('ga-data-mutated'));
+  }
+}
+
 function putInStore<T>(db: IDBDatabase, storeName: string, value: T): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).put(value);
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      if (storeName !== STORE_SETTINGS) {
+        emitStorageDataMutated();
+      }
+      resolve();
+    };
     tx.onerror = () => reject(tx.error);
   });
 }
@@ -241,9 +274,82 @@ function deleteFromStore(db: IDBDatabase, storeName: string, key: string): Promi
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).delete(key);
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      if (storeName !== STORE_SETTINGS) {
+        emitStorageDataMutated();
+      }
+      resolve();
+    };
     tx.onerror = () => reject(tx.error);
   });
+}
+
+const SYNC_TOMBSTONES_LOCAL_KEY = 'babsaida_sync_tombstones_v1';
+
+async function readLocalTombstonesFromDb(db: IDBDatabase): Promise<SyncDeletionTombstone[]> {
+  let dbList: SyncDeletionTombstone[] = [];
+  let lsList: SyncDeletionTombstone[] = [];
+  try {
+    const rec = await getFromStore<{ key: string; value: string }>(
+      db,
+      STORE_SETTINGS,
+      'sync_tombstones_json'
+    );
+    if (rec?.value) {
+      const parsed = JSON.parse(rec.value);
+      if (Array.isArray(parsed)) dbList = parsed as SyncDeletionTombstone[];
+    }
+  } catch {
+    // ignore malformed json
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(SYNC_TOMBSTONES_LOCAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) lsList = parsed as SyncDeletionTombstone[];
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return pruneAndMergeTombstones(dbList, lsList);
+}
+
+async function saveLocalTombstonesToDb(
+  db: IDBDatabase,
+  tombstones: SyncDeletionTombstone[]
+): Promise<SyncDeletionTombstone[]> {
+  const pruned = pruneAndMergeTombstones(tombstones, []);
+  const serialized = JSON.stringify(pruned);
+  await putInStore(db, STORE_SETTINGS, { key: 'sync_tombstones_json', value: serialized });
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(SYNC_TOMBSTONES_LOCAL_KEY, serialized);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return pruned;
+}
+
+async function appendLocalTombstone(
+  db: IDBDatabase,
+  entity: string,
+  id: string
+): Promise<void> {
+  const cleanId = (id || '').trim();
+  if (!cleanId) return;
+  const current = await readLocalTombstonesFromDb(db);
+  await saveLocalTombstonesToDb(db, [
+    ...current,
+    { entity, id: cleanId, deletedAt: new Date().toISOString() },
+  ]);
+}
+
+export async function localGetSyncTombstones(): Promise<SyncDeletionTombstone[]> {
+  const db = await openDb();
+  return readLocalTombstonesFromDb(db);
 }
 
 const LOCAL_LICENSE_ANCHOR_KEY = 'ga_lic_anchor_v1';
@@ -1755,6 +1861,7 @@ export async function localImportProducts(
 export async function localDeleteProduct(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_PRODUCTS, id);
+  await appendLocalTombstone(db, 'products', id);
 }
 
 export async function localGetSettings(): Promise<ShopSettings> {
@@ -2452,6 +2559,7 @@ export async function localUpdateCustomer(id: string, payload: CustomerPayload):
 export async function localDeleteCustomer(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_CUSTOMERS, id);
+  await appendLocalTombstone(db, 'customers', id);
 }
 
 export async function localAddPurchase(
@@ -2551,6 +2659,7 @@ export async function localDeletePurchase(
     gallery: existing.gallery || [],
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await appendLocalTombstone(db, 'customer_purchases', purchaseId);
   return updated;
 }
 
@@ -2597,6 +2706,7 @@ export async function localDeleteCustomerCreditTransaction(
     creditTransactions: (existing.creditTransactions || []).filter((tx) => tx.id !== txId),
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await appendLocalTombstone(db, 'customer_credit_transactions', txId);
   return updated;
 }
 
@@ -2647,6 +2757,7 @@ export async function localDeleteCustomerGalleryImage(
     gallery: (existing.gallery || []).filter((img) => img.id !== imageId),
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await appendLocalTombstone(db, 'customer_gallery', imageId);
   return updated;
 }
 
@@ -3317,6 +3428,7 @@ export async function localDeletePosSale(invoiceId: string): Promise<void> {
   const inv = await getFromStore<PosInvoice>(db, STORE_INVOICES, invoiceId);
   if (!inv) return;
   await deleteFromStore(db, STORE_INVOICES, invoiceId);
+  await appendLocalTombstone(db, 'salesInvoices', invoiceId);
   const items: PosInvoiceItem[] =
     Array.isArray(inv.items) && inv.items.length > 0
       ? inv.items
@@ -3358,6 +3470,7 @@ export async function localDeletePosSale(invoiceId: string): Promise<void> {
   for (const inst of allInst) {
     if (inst.invoiceId === invoiceId) {
       await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, inst.id);
+      await appendLocalTombstone(db, 'paymentInstruments', inst.id);
     }
   }
 }
@@ -3493,6 +3606,7 @@ export async function localDeletePaymentInstrument(
 ): Promise<{ summary: PaymentPortfolioSummary }> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, id);
+  await appendLocalTombstone(db, 'paymentInstruments', id);
   const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
   return { summary: computeLocalPortfolioSummary(all) };
 }
@@ -3584,6 +3698,7 @@ export async function localUpdateWarehouse(id: string, payload: WarehousePayload
 export async function localDeleteWarehouse(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_WAREHOUSES, id);
+  await appendLocalTombstone(db, 'warehouses', id);
   const defWh = await ensureDefaultLocalWarehouse(db);
   const allProducts = await getAllFromStore<Product>(db, STORE_PRODUCTS);
   for (const prod of allProducts) {
@@ -3709,6 +3824,7 @@ export async function localUpdateSupplier(id: string, payload: SupplierPayload):
 export async function localDeleteSupplier(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_SUPPLIERS, id);
+  await appendLocalTombstone(db, 'suppliers', id);
 }
 
 export async function localAddSupplierPurchase(
@@ -3800,6 +3916,7 @@ export async function localDeleteSupplierPurchase(
     gallery: existing.gallery || [],
   };
   await putInStore(db, STORE_SUPPLIERS, updated);
+  await appendLocalTombstone(db, 'supplier_purchases', purchaseId);
   return updated;
 }
 
@@ -3850,6 +3967,7 @@ export async function localDeleteSupplierGalleryImage(
     gallery: (existing.gallery || []).filter((img) => img.id !== imageId),
   };
   await putInStore(db, STORE_SUPPLIERS, updated);
+  await appendLocalTombstone(db, 'supplier_gallery', imageId);
   return updated;
 }
 
@@ -3987,6 +4105,7 @@ export async function localCreateAdjustment(
 export async function localDeleteAdjustment(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_ADJUSTMENTS, id);
+  await appendLocalTombstone(db, 'inventoryAdjustments', id);
 }
 
 export async function localExportFullBackupSnapshot(options?: {
@@ -4048,6 +4167,19 @@ export async function localExportFullBackupSnapshot(options?: {
     localGetSettings(),
   ]);
   const rawShopSettings = rawShopSettingsAll.filter((entry) => !entry.key.startsWith('license_'));
+  const rawSettingsMap = new Map<string, string>();
+  for (const row of rawShopSettingsAll) {
+    rawSettingsMap.set(row.key, row.value ?? '');
+  }
+  const adminHash = rawSettingsMap.get('admin_password_hash') || '';
+  const adminSecurity: AdminSecurityBackupRecord = {
+    adminConfigured: Boolean(adminHash),
+    adminPasswordHash: adminHash || undefined,
+    adminPasswordSalt: rawSettingsMap.get('admin_password_salt') || undefined,
+    adminRecoveryQuestion: rawSettingsMap.get('admin_recovery_question') || undefined,
+    adminRecoveryAnswerHash: rawSettingsMap.get('admin_recovery_answer_hash') || undefined,
+    adminRecoveryAnswerSalt: rawSettingsMap.get('admin_recovery_answer_salt') || undefined,
+  };
 
   const normalizedProducts = products.map(normalizeProductRecord);
   const baseData: Omit<AppFullBackupPayload, 'manifest'> = {
@@ -4056,6 +4188,7 @@ export async function localExportFullBackupSnapshot(options?: {
     warehouses,
     branches,
     users,
+    adminSecurity,
     suppliers,
     customers,
     salesInvoices,
@@ -4097,19 +4230,25 @@ export async function localExportFullBackupZip(options?: {
   };
 }
 
-export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload): Promise<{
+export async function localApplyFullBackupSnapshot(
+  payload: AppFullBackupPayload,
+  options?: { restoreAdminSecurity?: boolean }
+): Promise<{
   ok: true;
   manifest: AppFullBackupManifest;
   settings: ShopSettings;
   uiPreferences?: { lang?: Language; theme?: 'light' | 'dark' };
 }> {
+  const restoreAdminSecurity = options?.restoreAdminSecurity !== false;
   const db = await openWritableDb();
   const existingSettingsRows = await getAllFromStore<{ key: string; value: string }>(
     db,
     STORE_SETTINGS
   );
-  const preservedLicenseRows = existingSettingsRows.filter((entry) =>
-    entry.key.startsWith('license_')
+  const preservedRows = existingSettingsRows.filter((entry) =>
+    restoreAdminSecurity
+      ? entry.key.startsWith('license_')
+      : isLocalDeviceOnlySettingKey(entry.key)
   );
 
   const storeNames = [
@@ -4225,12 +4364,40 @@ export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload
 
     const settingsStore = tx.objectStore(STORE_SETTINGS);
     for (const entry of payload.rawShopSettings || []) {
-      if (!entry.key.startsWith('license_')) {
+      const shouldSkip = restoreAdminSecurity
+        ? entry.key.startsWith('license_')
+        : isLocalDeviceOnlySettingKey(entry.key);
+      if (!shouldSkip) {
         settingsStore.put({ key: entry.key, value: entry.value ?? '' });
       }
     }
-    for (const licEntry of preservedLicenseRows) {
-      settingsStore.put({ key: licEntry.key, value: licEntry.value ?? '' });
+    if (restoreAdminSecurity && payload.adminSecurity?.adminConfigured && payload.adminSecurity.adminPasswordHash) {
+      settingsStore.put({
+        key: 'admin_password_hash',
+        value: payload.adminSecurity.adminPasswordHash,
+      });
+      settingsStore.put({
+        key: 'admin_password_salt',
+        value: payload.adminSecurity.adminPasswordSalt ?? '',
+      });
+      if (payload.adminSecurity.adminRecoveryQuestion !== undefined) {
+        settingsStore.put({
+          key: 'admin_recovery_question',
+          value: payload.adminSecurity.adminRecoveryQuestion ?? '',
+        });
+      }
+      if (payload.adminSecurity.adminRecoveryAnswerHash !== undefined) {
+        settingsStore.put({
+          key: 'admin_recovery_answer_hash',
+          value: payload.adminSecurity.adminRecoveryAnswerHash ?? '',
+        });
+      }
+      if (payload.adminSecurity.adminRecoveryAnswerSalt !== undefined) {
+        settingsStore.put({
+          key: 'admin_recovery_answer_salt',
+          value: payload.adminSecurity.adminRecoveryAnswerSalt ?? '',
+        });
+      }
     }
     const s = payload.settings;
     if (s) {
@@ -4248,12 +4415,14 @@ export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload
       settingsStore.put({ key: 'companyIce', value: s.companyIce ?? '' });
       settingsStore.put({ key: 'companyIf', value: s.companyIf ?? '' });
       settingsStore.put({ key: 'companyCnss', value: s.companyCnss ?? '' });
-      settingsStore.put({ key: 'printerMode', value: s.printerMode || 'pdf_system' });
-      settingsStore.put({ key: 'printerPaper', value: s.printerPaper || 'a4' });
-      settingsStore.put({ key: 'printerName', value: s.printerName ?? '' });
-      settingsStore.put({ key: 'printerLinked', value: s.printerLinked ? '1' : '0' });
-      settingsStore.put({ key: 'savedPrinters', value: JSON.stringify(s.savedPrinters || []) });
-      settingsStore.put({ key: 'activePrinterId', value: s.activePrinterId ?? '' });
+      if (restoreAdminSecurity) {
+        settingsStore.put({ key: 'printerMode', value: s.printerMode || 'pdf_system' });
+        settingsStore.put({ key: 'printerPaper', value: s.printerPaper || 'a4' });
+        settingsStore.put({ key: 'printerName', value: s.printerName ?? '' });
+        settingsStore.put({ key: 'printerLinked', value: s.printerLinked ? '1' : '0' });
+        settingsStore.put({ key: 'savedPrinters', value: JSON.stringify(s.savedPrinters || []) });
+        settingsStore.put({ key: 'activePrinterId', value: s.activePrinterId ?? '' });
+      }
       settingsStore.put({ key: 'publicAppUrl', value: s.publicAppUrl ?? '' });
       settingsStore.put({
         key: 'autoBackupEnabled',
@@ -4315,13 +4484,18 @@ export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload
         key: 'scannerSerialBaudRate',
         value: String(s.scannerSerialBaudRate || 9600),
       });
-      settingsStore.put({ key: 'syncEnabled', value: s.syncEnabled ? '1' : '0' });
-      settingsStore.put({ key: 'syncServerUrl', value: s.syncServerUrl ?? '' });
-      settingsStore.put({ key: 'syncWorkspaceId', value: s.syncWorkspaceId ?? '' });
-      settingsStore.put({ key: 'syncWorkspaceSecret', value: s.syncWorkspaceSecret ?? '' });
-      settingsStore.put({ key: 'syncDeviceName', value: s.syncDeviceName ?? '' });
-      settingsStore.put({ key: 'lastSyncAt', value: s.lastSyncAt ?? '' });
-      settingsStore.put({ key: 'autoSyncEnabled', value: s.autoSyncEnabled ? '1' : '0' });
+      if (restoreAdminSecurity) {
+        settingsStore.put({ key: 'syncEnabled', value: s.syncEnabled ? '1' : '0' });
+        settingsStore.put({ key: 'syncServerUrl', value: s.syncServerUrl ?? '' });
+        settingsStore.put({ key: 'syncWorkspaceId', value: s.syncWorkspaceId ?? '' });
+        settingsStore.put({ key: 'syncWorkspaceSecret', value: s.syncWorkspaceSecret ?? '' });
+        settingsStore.put({ key: 'syncDeviceName', value: s.syncDeviceName ?? '' });
+        settingsStore.put({ key: 'lastSyncAt', value: s.lastSyncAt ?? '' });
+        settingsStore.put({ key: 'autoSyncEnabled', value: s.autoSyncEnabled ? '1' : '0' });
+      }
+    }
+    for (const preserved of preservedRows) {
+      settingsStore.put({ key: preserved.key, value: preserved.value ?? '' });
     }
     settingsStore.put({ key: 'seeded', value: '1' });
 
@@ -4338,55 +4512,47 @@ export async function localApplyFullBackupSnapshot(payload: AppFullBackupPayload
   };
 }
 
+export async function localApplyMergedSyncState(
+  mergedPayload: AppFullBackupPayload,
+  tombstones: SyncDeletionTombstone[]
+): Promise<{
+  ok: true;
+  settings: ShopSettings;
+  tombstones: SyncDeletionTombstone[];
+}> {
+  setStorageMutationMuted(true);
+  try {
+    const db = await openWritableDb();
+    const applied = await localApplyFullBackupSnapshot(mergedPayload, {
+      restoreAdminSecurity: false,
+    });
+    const prunedTombstones = await saveLocalTombstonesToDb(db, tombstones);
+    return {
+      ok: true,
+      settings: applied.settings,
+      tombstones: prunedTombstones,
+    };
+  } finally {
+    setStorageMutationMuted(false);
+  }
+}
+
 export async function localMergeSyncedSnapshot(remote: AppFullBackupPayload): Promise<{
   ok: true;
   snapshot: AppFullBackupPayload;
   settings: ShopSettings;
+  stats?: SyncMergeStats;
 }> {
   const local = await localExportFullBackupSnapshot();
-  const now = new Date().toISOString();
-  const baseMerged: Omit<AppFullBackupPayload, 'manifest'> = {
-    products: mergeRecordsById(local.products || [], remote.products || []),
-    productHistory: mergeRecordsById(local.productHistory || [], remote.productHistory || []),
-    warehouses: mergeRecordsById(local.warehouses || [], remote.warehouses || []),
-    branches: mergeRecordsById(local.branches || [], remote.branches || []),
-    users: mergeRecordsById(local.users || [], remote.users || []),
-    suppliers: mergeRecordsById(local.suppliers || [], remote.suppliers || []),
-    customers: mergeRecordsById(local.customers || [], remote.customers || []),
-    salesInvoices: mergeRecordsById(local.salesInvoices || [], remote.salesInvoices || []),
-    paymentInstruments: mergeRecordsById(local.paymentInstruments || [], remote.paymentInstruments || []),
-    inventoryAdjustments: mergeRecordsById(local.inventoryAdjustments || [], remote.inventoryAdjustments || []),
-    purchaseOrders: mergeRecordsById(local.purchaseOrders || [], remote.purchaseOrders || []),
-    entrySlips: mergeRecordsById(local.entrySlips || [], remote.entrySlips || []),
-    exitSlips: mergeRecordsById(local.exitSlips || [], remote.exitSlips || []),
-    cashVouchers: mergeRecordsById(local.cashVouchers || [], remote.cashVouchers || []),
-    creditSlips: mergeRecordsById(local.creditSlips || [], remote.creditSlips || []),
-    salesQuotes: mergeRecordsById(local.salesQuotes || [], remote.salesQuotes || []),
-    returnSlips: mergeRecordsById(local.returnSlips || [], remote.returnSlips || []),
-    shippingSlips: mergeRecordsById(local.shippingSlips || [], remote.shippingSlips || []),
-    settings: {
-      ...(remote.settings || local.settings),
-      ...(local.settings || {}),
-      syncEnabled: local.settings.syncEnabled,
-      syncServerUrl: local.settings.syncServerUrl,
-      syncWorkspaceId: local.settings.syncWorkspaceId,
-      syncWorkspaceSecret: local.settings.syncWorkspaceSecret,
-      syncDeviceName: local.settings.syncDeviceName,
-      autoSyncEnabled: local.settings.autoSyncEnabled,
-      lastSyncAt: now,
-    },
-    rawShopSettings:
-      local.rawShopSettings && local.rawShopSettings.length > 0
-        ? local.rawShopSettings
-        : remote.rawShopSettings,
-    uiPreferences: local.uiPreferences || remote.uiPreferences,
-  };
-  const mergedSnapshot: AppFullBackupPayload = {
-    manifest: createBackupManifest(baseMerged),
-    ...baseMerged,
-  };
-  const applied = await localApplyFullBackupSnapshot(mergedSnapshot);
-  return { ok: true, snapshot: mergedSnapshot, settings: applied.settings };
+  const localTombstones = await localGetSyncTombstones();
+  const { mergedPayload, tombstones, stats } = mergeAppPayloadsBidirectional(
+    local,
+    remote,
+    localTombstones,
+    []
+  );
+  const applied = await localApplyMergedSyncState(mergedPayload, tombstones);
+  return { ok: true, snapshot: mergedPayload, settings: applied.settings, stats };
 }
 
 export async function localRestoreFullBackupZip(
@@ -4499,10 +4665,12 @@ export async function localCreatePurchaseOrder(
 export async function localDeletePurchaseOrder(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_PURCHASE_ORDERS, id);
+  await appendLocalTombstone(db, 'purchaseOrders', id);
   const allInst = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
   for (const inst of allInst) {
     if (inst.invoiceId === id) {
       await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, inst.id);
+      await appendLocalTombstone(db, 'paymentInstruments', inst.id);
     }
   }
 }
@@ -4573,6 +4741,7 @@ export async function localCreateEntrySlip(
 export async function localDeleteEntrySlip(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_ENTRY_SLIPS, id);
+  await appendLocalTombstone(db, 'entrySlips', id);
 }
 
 export async function localListExitSlips(): Promise<{ exitSlips: ExitSlip[] }> {
@@ -4643,6 +4812,7 @@ export async function localCreateExitSlip(
 export async function localDeleteExitSlip(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_EXIT_SLIPS, id);
+  await appendLocalTombstone(db, 'exitSlips', id);
 }
 
 export async function localListCashVouchers(): Promise<{ cashVouchers: CashVoucher[] }> {
@@ -4693,6 +4863,7 @@ export async function localCreateCashVoucher(
 export async function localDeleteCashVoucher(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_CASH_VOUCHERS, id);
+  await appendLocalTombstone(db, 'cashVouchers', id);
 }
 
 export async function localListCreditSlips(): Promise<{ creditSlips: CreditSlip[] }> {
@@ -4919,6 +5090,7 @@ export async function localDeleteCreditSlip(id: string): Promise<void> {
     }
   }
   await deleteFromStore(db, STORE_CREDIT_SLIPS, id);
+  await appendLocalTombstone(db, 'creditSlips', id);
 }
 
 export async function localListSalesQuotes(): Promise<{ salesQuotes: SalesQuote[] }> {
@@ -4985,6 +5157,7 @@ export async function localCreateSalesQuote(
 export async function localDeleteSalesQuote(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_SALES_QUOTES, id);
+  await appendLocalTombstone(db, 'salesQuotes', id);
 }
 
 export async function localListReturnSlips(): Promise<{ returnSlips: ReturnSlip[] }> {
@@ -5125,6 +5298,7 @@ export async function localCreateReturnSlip(
 export async function localDeleteReturnSlip(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_RETURN_SLIPS, id);
+  await appendLocalTombstone(db, 'returnSlips', id);
 }
 
 // --- Local Shipments (Expédition) ---
@@ -5218,6 +5392,7 @@ export async function localUpdateShipment(
 export async function localDeleteShipment(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_SHIPMENTS, id);
+  await appendLocalTombstone(db, 'shippingSlips', id);
 }
 
 // --- Local Multi-Branch, Multi-User & Admin Protection (Capacitor / Offline fallback) ---
@@ -5952,6 +6127,7 @@ export async function localDeleteBranch(id: string): Promise<void> {
   const all = await getAllFromStore<Branch>(db, STORE_BRANCHES);
   if (all.length <= 1) throw new Error('CANNOT_DELETE_LAST_BRANCH');
   await deleteFromStore(db, STORE_BRANCHES, id);
+  await appendLocalTombstone(db, 'branches', id);
   await ensureDefaultLocalBranch(db);
 }
 
@@ -6036,6 +6212,7 @@ export async function localUpdateUser(id: string, payload: AppUserPayload): Prom
 export async function localDeleteUser(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_USERS, id);
+  await appendLocalTombstone(db, 'users', id);
 }
 
 const DEFAULT_LOCAL_SECURITY_POLICY: SecurityPolicy = {
