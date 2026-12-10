@@ -2525,7 +2525,7 @@ export default function App() {
         storeName={settings.storeName}
         authInfo={authInfo}
         license={licenseStatus}
-        syncActive={syncConfig.mode !== 'off'}
+        syncActive={syncConfig.mode !== 'off' || Boolean(settings.syncEnabled)}
         onGoHome={() => setActiveTab('home')}
         onOpenLogoSettings={() => {
           setLogoInitialTab('general');
@@ -2631,9 +2631,6 @@ export default function App() {
             onOpenAdjustments={() => setAdjustmentsModalOpen(true)}
             onOpenReports={() => openReportsHub({ reportType: 'inventory' })}
             onOpenCalculator={() => setCalculatorOpen(true)}
-            onOpenSyncCenter={() => setSyncCenterOpen(true)}
-            onOpenDownloads={() => setDownloadsModalOpen(true)}
-            onOpenGuide={() => setGuideOpen(true)}
             onOpenSettings={() => {
               setLogoInitialTab('general');
               setLogoModalOpen(true);

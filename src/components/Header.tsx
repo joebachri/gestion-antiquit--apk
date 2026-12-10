@@ -70,19 +70,24 @@ export function Header({
             <button
               type="button"
               onClick={onOpenSyncCenter}
-              title={t.syncCenterTitle}
-              aria-label={t.syncCenterLauncherLabel}
-              className={`relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              title={`${t.syncCenterTitle} (${syncActive ? 'ON' : 'OFF'})`}
+              aria-label={`${t.syncCenterLauncherLabel} (${syncActive ? 'ON' : 'OFF'})`}
+              className={`relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition-colors ${
                 syncActive
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300'
-                  : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399]'
+                  ? 'border-emerald-400/70 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-600/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/70'
+                  : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399] dark:hover:bg-[#162E23]'
               }`}
             >
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">{t.syncCenterLauncherLabel}</span>
-              {syncActive && (
-                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
-              )}
+              <span>{t.syncHeaderLabel}</span>
+              <span
+                aria-hidden="true"
+                className={`ms-0.5 h-2.5 w-2.5 shrink-0 rounded-full transition-all ${
+                  syncActive
+                    ? 'animate-pulse bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)] dark:bg-emerald-400 dark:shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                    : 'bg-slate-400/80 dark:bg-slate-400'
+                }`}
+              />
             </button>
           )}
 
