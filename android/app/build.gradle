@@ -1,8 +1,9 @@
 apply plugin: 'com.android.application'
 
+def rawAndroidVersionCode = System.getenv("ANDROID_VERSION_CODE")
 def ciRunNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("APP_VERSION_CODE") ?: "1").toInteger()
-def computedVersionCode = Math.max(2, 100 + ciRunNumber)
-def computedVersionName = System.getenv("APP_VERSION_NAME") ?: "1.0.${ciRunNumber}"
+def computedVersionCode = rawAndroidVersionCode ? Math.max(2, rawAndroidVersionCode.toInteger()) : Math.max(2, 100 + ciRunNumber)
+def computedVersionName = System.getenv("ANDROID_VERSION_NAME") ?: System.getenv("APP_VERSION_NAME") ?: "1.0.${ciRunNumber}"
 def customKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 def customKeystoreFile = customKeystorePath ? file(customKeystorePath) : null
 def hasCustomSigning = customKeystoreFile != null && customKeystoreFile.exists()

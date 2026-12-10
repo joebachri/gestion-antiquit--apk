@@ -12,10 +12,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: "mac-release-${{ github.ref }}"
+  cancel-in-progress: true
+
 jobs:
   build-macos:
     name: Build Mac DMG (Apple Silicon & Intel)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout repository
@@ -29,8 +33,17 @@ jobs:
       - name: Install root dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Resolve release environment & sync Mac version
+        env:
+          TAG_PREFIX: 'mac-v'
+          UPDATE_MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL || '' }}
+        run: node .github/scripts/resolve-release-env.cjs --sync-pc
+
       - name: Build web assets
         env:
+          APP_VERSION: ${{ env.APP_VERSION }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
           VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
           VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
           APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
@@ -46,6 +59,8 @@ jobs:
         working-directory: gestion-antiquite-pc
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          APP_VERSION: ${{ env.APP_VERSION }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
           VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
           APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
           LICENSE_TRIAL_DAYS: ${{ vars.LICENSE_TRIAL_DAYS || '7' }}
@@ -61,19 +76,29 @@ jobs:
             gestion-antiquite-pc/release/*.zip
 
       - name: Publish Mac DMG to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: mac-latest
-          name: Gestion Antiquités — Mac (.dmg)
-          make_latest: false
-          body: |
-            Installation sur Mac (macOS) :
-            - `gestion-antiquite-Mac-1.0.0-arm64.dmg` : Mac récent (puces Apple Silicon M1, M2, M3, M4).
-            - `gestion-antiquite-Mac-1.0.0-x64.dmg` : Mac Intel.
-
-            Si macOS affiche un avertissement de sécurité à la première ouverture : faites **Clic droit** > **Ouvrir** sur l'application (ou autorisez dans **Réglages Système** > **Confidentialité et sécurité**).
-          files: |
-            gestion-antiquite-pc/release/*.dmg
-            gestion-antiquite-pc/release/*.zip
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: mac-latest
+          RELEASE_TITLE: "Gestion Antiquités — Mac (.dmg) v${{ env.APP_VERSION }}"
+        run: |
+          shopt -s nullglob
+          FILES=(gestion-antiquite-pc/release/*.dmg gestion-antiquite-pc/release/*.zip)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No .dmg or .zip files found in gestion-antiquite-pc/release/" >&2
+            exit 1
+          fi
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/mac-release-notes.md"
+          printf '%s\n' \
+            "Installation sur Mac (macOS) — Version ${APP_VERSION} :" \
+            "- \`gestion-antiquite-Mac-${APP_VERSION}-arm64.dmg\` : Mac récent (puces Apple Silicon M1, M2, M3, M4)." \
+            "- \`gestion-antiquite-Mac-${APP_VERSION}-x64.dmg\` : Mac Intel." \
+            "" \
+            "Si macOS affiche un avertissement de sécurité à la première ouverture : faites **Clic droit** > **Ouvrir** sur l'application (ou autorisez dans **Réglages Système** > **Confidentialité et sécurité**)." \
+            > "$NOTES_FILE"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+            gh release upload "$TAG_NAME" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG_NAME" "${FILES[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+          fi

@@ -1,12 +1,6 @@
 name: Build & Publish iPhone (Web App & .mobileconfig)
 
 on:
-  push:
-    branches:
-      - main
-      - master
-    tags:
-      - 'iphone-v*'
   workflow_dispatch:
 
 permissions:

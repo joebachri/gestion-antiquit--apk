@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Shield,
   Smartphone,
+  Sparkles,
   Store,
   Sun,
   Upload,
@@ -64,6 +65,11 @@ import { LicenseVendorCard } from './LicenseVendorCard';
 import { MetaAccountCard } from './MetaAccountCard';
 import { PrinterSettingsCard } from './PrinterSettingsCard';
 import { VendorRecoverySettingsCard } from './VendorRecoverySettingsCard';
+import {
+  checkForAppUpdate,
+  getLocalAppVersion,
+  type AppUpdateCheckResult,
+} from '../utils/appUpdater';
 
 interface LogoModalProps {
   isOpen: boolean;
@@ -125,6 +131,7 @@ interface LogoModalProps {
   onOpenLicenseModal?: () => void;
   onOpenVendorStudio?: () => void;
   onOpenDownloadsModal?: () => void;
+  onOpenUpdateModal?: (info: AppUpdateCheckResult) => void;
   onOpenSyncCenter?: () => void;
   initialTab?: 'general' | 'branches' | 'users' | 'security' | 'sync';
   onToggleLanguage?: () => void;
@@ -198,6 +205,7 @@ export function LogoModal({
   onOpenLicenseModal,
   onOpenVendorStudio,
   onOpenDownloadsModal,
+  onOpenUpdateModal,
   onOpenSyncCenter,
   initialTab = 'general',
   onToggleLanguage,
@@ -267,6 +275,12 @@ export function LogoModal({
   const [capacitorFolderInput, setCapacitorFolderInput] = useState(() => getCapacitorBackupFolder());
   const [saving, setSaving] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [localAppVersion, setLocalAppVersion] = useState('1.0.0');
+  const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
+  const [manualUpdateFeedback, setManualUpdateFeedback] = useState<{
+    tone: 'success' | 'warning' | 'neutral';
+    message: string;
+  } | null>(null);
   const liveSyncConfig = loadSyncConfig();
   const isMultiSyncActive = liveSyncConfig.mode !== 'off' || Boolean(syncEnabled);
 
@@ -321,6 +335,10 @@ export function LogoModal({
       setRestoreError('');
       setCapacitorFolderInput(getCapacitorBackupFolder());
       void getSavedBackupDirectoryInfo().then((info) => setBackupFolderInfo(info));
+      setManualUpdateFeedback(null);
+      void getLocalAppVersion()
+        .then((ver) => setLocalAppVersion(ver))
+        .catch(() => {});
     }
   }, [
     isOpen,
@@ -1275,6 +1293,102 @@ export function LogoModal({
               </button>
             </div>
           )}
+
+          {/* Online Updates Check Card */}
+          <div className="mb-5 space-y-3 rounded-2xl border border-[#DCE7E0] bg-white p-4 dark:border-[#1E3A2D] dark:bg-[#0B1C14]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#115E3B] dark:text-[#34D399]" />
+                  <span className="text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                    {t.appUpdateSectionTitle}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#335947] dark:text-[#9EC0AE]">
+                  {t.appUpdateSectionHint}
+                </p>
+                <p className="mt-1.5 text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
+                  {t.appUpdateCurrentVersionLabel}{' '}
+                  <span dir="ltr" className="font-mono-code tabular-nums font-bold text-[#115E3B] dark:text-[#34D399]">
+                    v{localAppVersion}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingAppUpdate}
+                onClick={() => {
+                  setCheckingAppUpdate(true);
+                  setManualUpdateFeedback(null);
+                  void checkForAppUpdate({
+                    force: true,
+                    shopPublicAppUrl: draftPublicAppUrl || publicAppUrl,
+                  })
+                    .then((res) => {
+                      if (res.status === 'available') {
+                        if (onOpenUpdateModal) {
+                          onClose();
+                          onOpenUpdateModal(res);
+                        } else {
+                          setManualUpdateFeedback({
+                            tone: 'success',
+                            message: t.appUpdateStatusAvailableToast.replace(
+                              '{version}',
+                              res.latestVersion
+                            ),
+                          });
+                        }
+                      } else if (res.status === 'up_to_date') {
+                        setManualUpdateFeedback({
+                          tone: 'success',
+                          message: t.appUpdateStatusUpToDate.replace('{version}', res.currentVersion),
+                        });
+                      } else if (res.status === 'offline') {
+                        setManualUpdateFeedback({
+                          tone: 'warning',
+                          message: t.appUpdateStatusOffline,
+                        });
+                      } else if (res.status === 'not_configured') {
+                        setManualUpdateFeedback({
+                          tone: 'neutral',
+                          message: t.appUpdateStatusNotConfigured,
+                        });
+                      } else {
+                        setManualUpdateFeedback({
+                          tone: 'warning',
+                          message: t.appUpdateStatusError,
+                        });
+                      }
+                    })
+                    .finally(() => {
+                      setCheckingAppUpdate(false);
+                    });
+                }}
+                className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-3.5 text-xs font-semibold text-[#115E3B] transition-colors hover:bg-[#DCF0E4] disabled:opacity-60 dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 shrink-0 ${checkingAppUpdate ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {checkingAppUpdate ? t.appUpdateCheckingBtn : t.appUpdateCheckBtn}
+                </span>
+              </button>
+            </div>
+
+            {manualUpdateFeedback && (
+              <div
+                className={`rounded-xl border p-3 text-xs font-medium leading-relaxed ${
+                  manualUpdateFeedback.tone === 'success'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700/60 dark:bg-emerald-950/35 dark:text-emerald-200'
+                    : manualUpdateFeedback.tone === 'warning'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200'
+                    : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#335947] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]'
+                }`}
+              >
+                {manualUpdateFeedback.message}
+              </div>
+            )}
+          </div>
 
           <div className="mb-5 flex flex-col items-center rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-5 dark:border-[#1E3A2D] dark:bg-[#091611]">
             <div className="mb-4 flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-[#DCE7E0] bg-white p-2 dark:border-[#1E3A2D] dark:bg-[#102119]">

@@ -3,7 +3,7 @@ const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require('electron');
 
 const APP_DISPLAY_NAME = 'gestion antiquite PC';
 app.setName(APP_DISPLAY_NAME);
@@ -136,6 +136,20 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
+
+    ipcMain.handle('get-app-version', () => app.getVersion());
+    ipcMain.handle('open-external-url', async (_event, rawUrl) => {
+      try {
+        const parsed = new URL(String(rawUrl || '').trim());
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+          return false;
+        }
+        await shell.openExternal(parsed.toString());
+        return true;
+      } catch {
+        return false;
+      }
+    });
 
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       const allowed = ['media', 'mediaKeySystem', 'clipboard-read', 'clipboard-sanitized-write'];

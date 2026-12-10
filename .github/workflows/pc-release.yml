@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: "pc-release-${{ github.ref }}"
+  cancel-in-progress: true
+
 jobs:
   build-windows-pc:
     name: Build Windows EXE (gestion antiquite PC)
@@ -29,8 +33,18 @@ jobs:
       - name: Install root dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Resolve release environment & sync PC version
+        shell: bash
+        env:
+          TAG_PREFIX: 'pc-v'
+          UPDATE_MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL || '' }}
+        run: node .github/scripts/resolve-release-env.cjs --sync-pc
+
       - name: Build web assets
         env:
+          APP_VERSION: ${{ env.APP_VERSION }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
           VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
           VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
           APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
@@ -45,6 +59,8 @@ jobs:
       - name: Package Windows EXE (Setup & Portable)
         working-directory: gestion-antiquite-pc
         env:
+          APP_VERSION: ${{ env.APP_VERSION }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
           VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
           APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
           LICENSE_TRIAL_DAYS: ${{ vars.LICENSE_TRIAL_DAYS || '7' }}
@@ -59,16 +75,27 @@ jobs:
             gestion-antiquite-pc/release/*.exe
 
       - name: Publish Windows EXE to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: pc-latest
-          name: gestion antiquite PC — Windows (.exe)
-          make_latest: false
-          body: |
-            Installation sur PC Windows (64-bit) :
-            - `gestion-antiquite-PC-Setup-1.0.0.exe` : Installateur Windows complet avec raccourci Bureau / Menu Démarrer.
-            - `gestion-antiquite-PC-Portable-1.0.0.exe` : Version portable directe sans installation.
-          files: |
-            gestion-antiquite-pc/release/*.exe
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: pc-latest
+          RELEASE_TITLE: "gestion antiquite PC — Windows (.exe) v${{ env.APP_VERSION }}"
+        run: |
+          shopt -s nullglob
+          FILES=(gestion-antiquite-pc/release/*.exe)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No .exe files found in gestion-antiquite-pc/release/" >&2
+            exit 1
+          fi
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/pc-release-notes.md"
+          printf '%s\n' \
+            "Installation sur PC Windows (64-bit) — Version ${APP_VERSION} :" \
+            "- \`gestion-antiquite-PC-Setup-${APP_VERSION}.exe\` : Installateur Windows complet avec raccourci Bureau / Menu Démarrer." \
+            "- \`gestion-antiquite-PC-Portable-${APP_VERSION}.exe\` : Version portable directe sans installation." \
+            > "$NOTES_FILE"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+            gh release upload "$TAG_NAME" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG_NAME" "${FILES[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+          fi

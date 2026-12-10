@@ -1,12 +1,23 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const rootPkgPath = path.resolve(__dirname, 'package.json');
+  const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8')) as {version?: string};
+
+  const appVersion = (process.env.APP_VERSION || rootPkg.version || '1.0.0').trim() || '1.0.0';
+  const androidVersionCode = String(
+    Math.max(0, Number.parseInt(process.env.ANDROID_VERSION_CODE || '0', 10) || 0)
+  );
+  const updateManifestUrl = (process.env.UPDATE_MANIFEST_URL || '').trim();
+
   const rawAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
   const defaultPublicAppUrl = rawAppUrl
-    ? rawAppUrl.replace(/^(https?:\/\/)ais-dev-/i, '$1ais-pre-')
+    ? rawAppUrl.replace(/^(https?:\/\/)ais-dev-/i, '$1ais-pre-').replace(/\/+$/, '')
     : '';
 
   const rawBasePath = (process.env.VITE_BASE_PATH || '/').trim();
@@ -33,8 +44,26 @@ export default defineConfig(() => {
 
   return {
     base,
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      VitePWA({
+        registerType: 'prompt',
+        injectRegister: false,
+        manifest: false,
+        includeAssets: ['app-icon.svg', 'app-icon-192.png'],
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/api\//, /^\/guide-utilisateur\//],
+          cleanupOutdatedCaches: true,
+        },
+      }),
+    ],
     define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __ANDROID_VERSION_CODE__: JSON.stringify(androidVersionCode),
+      __UPDATE_MANIFEST_URL__: JSON.stringify(updateManifestUrl),
       __DEFAULT_PUBLIC_APP_URL__: JSON.stringify(defaultPublicAppUrl),
       __DEFAULT_VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),
       __VENDOR_RECOVERY_PUBLIC_KEY__: JSON.stringify(defaultVendorPubKey),

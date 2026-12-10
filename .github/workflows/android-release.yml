@@ -45,8 +45,17 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Resolve release environment
+        env:
+          TAG_PREFIX: 'v'
+          UPDATE_MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL || '' }}
+        run: node .github/scripts/resolve-release-env.cjs
+
       - name: Build web assets
         env:
+          APP_VERSION: ${{ env.APP_VERSION }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
           VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
           VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
           APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
@@ -85,6 +94,8 @@ jobs:
         working-directory: android
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          ANDROID_VERSION_NAME: ${{ env.APP_VERSION }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -115,18 +126,27 @@ jobs:
           path: release/*.apk
 
       - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Gestion Antiquités — Android APK
-          body: |
-            Installation et mise à jour directe sur Android (Build #${{ github.run_number }}) :
-            - Téléchargez `gestion-antiquites.apk` (ou `gestion-antiquites-debug.apk`) ci-dessous et ouvrez-le sur votre téléphone Android.
-            - Conservez la même signature de compilation (cache keystore ou secret `ANDROID_KEYSTORE_BASE64`) pour permettre la mise à jour par-dessus une version déjà installée sans désinstaller l'application.
-          make_latest: true
-          files: |
-            release/gestion-antiquites.apk
-            release/gestion-antiquites-debug.apk
-            release/app-debug.apk
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: latest
+          RELEASE_TITLE: "Gestion Antiquités — Android APK v${{ env.APP_VERSION }}"
+        run: |
+          shopt -s nullglob
+          FILES=(release/*.apk)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No .apk files found in release/" >&2
+            exit 1
+          fi
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/android-release-notes.md"
+          printf '%s\n' \
+            "Installation et mise à jour directe sur Android (Build #${GITHUB_RUN_NUMBER}, v${APP_VERSION}) :" \
+            "- Téléchargez \`gestion-antiquites.apk\` (ou \`gestion-antiquites-debug.apk\`) ci-dessous et ouvrez-le sur votre téléphone Android." \
+            "- Conservez la même signature de compilation (cache keystore ou secret \`ANDROID_KEYSTORE_BASE64\`) pour permettre la mise à jour par-dessus une version déjà installée sans désinstaller l'application." \
+            > "$NOTES_FILE"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release upload "$TAG_NAME" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG_NAME" "${FILES[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest
+          fi

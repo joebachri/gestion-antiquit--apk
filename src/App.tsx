@@ -213,7 +213,15 @@ import { ShippingModal } from './components/ShippingModal';
 import { LicenseGateModal } from './components/LicenseGateModal';
 import { VendorLicenseStudioModal } from './components/VendorLicenseStudioModal';
 import { AppDownloadsModal } from './components/AppDownloadsModal';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { SyncCenterModal } from './components/SyncCenterModal';
+import {
+  applyPwaUpdateNow,
+  checkForAppUpdate,
+  dismissUpdateVersionForSession,
+  isUpdateVersionDismissed,
+  type AppUpdateCheckResult,
+} from './utils/appUpdater';
 import {
   loadSyncConfig,
   performMultiDeviceSync,
@@ -352,6 +360,10 @@ export default function App() {
   const [vendorStudioOpen, setVendorStudioOpen] = useState(false);
   const lastSilentLicenseSyncRef = useRef<number>(0);
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
+  const [appUpdateInfo, setAppUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [applyingPwaUpdate, setApplyingPwaUpdate] = useState(false);
+  const startupUpdateCheckedRef = useRef(false);
   const [syncCenterOpen, setSyncCenterOpen] = useState(false);
   const [syncConfig, setSyncConfig] = useState<SyncConfig>(() => loadSyncConfig());
   const sseLastRevRef = useRef<number | null>(null);
@@ -737,6 +749,56 @@ export default function App() {
       window.removeEventListener('online', onOnline);
     };
   }, [licenseStatus?.remoteUrl]);
+
+  useEffect(() => {
+    if (!settingsLoaded || clientPortalMode || startupUpdateCheckedRef.current) return;
+    startupUpdateCheckedRef.current = true;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void checkForAppUpdate({
+        shopPublicAppUrl: settings.publicAppUrl,
+        signal: controller.signal,
+      }).then((res) => {
+        if (res.status === 'available' && !isUpdateVersionDismissed(res.latestVersion)) {
+          setAppUpdateInfo(res);
+          setUpdateModalOpen(true);
+        }
+      });
+    }, 2500);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [clientPortalMode, settings.publicAppUrl, settingsLoaded]);
+
+  useEffect(() => {
+    if (clientPortalMode) return;
+    const onPwaReady = () => {
+      void checkForAppUpdate({
+        force: true,
+        shopPublicAppUrl: settings.publicAppUrl,
+      }).then((res) => {
+        if (res.status === 'available' || res.pwaWaitingRefresh) {
+          const nextRes: AppUpdateCheckResult = {
+            ...res,
+            status: 'available',
+            pwaWaitingRefresh: true,
+          };
+          if (!isUpdateVersionDismissed(nextRes.latestVersion)) {
+            setAppUpdateInfo(nextRes);
+            setUpdateModalOpen(true);
+          }
+        }
+      });
+    };
+
+    window.addEventListener('app-pwa-update-ready', onPwaReady);
+    return () => {
+      window.removeEventListener('app-pwa-update-ready', onPwaReady);
+    };
+  }, [clientPortalMode, settings.publicAppUrl]);
 
   useEffect(() => {
     void fetchSettings();
@@ -3704,6 +3766,10 @@ export default function App() {
         onOpenLicenseModal={() => setLicenseModalOpen(true)}
         onOpenVendorStudio={() => setVendorStudioOpen(true)}
         onOpenDownloadsModal={() => setDownloadsModalOpen(true)}
+        onOpenUpdateModal={(info) => {
+          setAppUpdateInfo(info);
+          setUpdateModalOpen(true);
+        }}
         onOpenSyncCenter={() => {
           setLogoModalOpen(false);
           setSyncCenterOpen(true);
@@ -4198,6 +4264,31 @@ export default function App() {
           setLogoModalOpen(true);
         }}
         onNotify={(msg) => showToast(msg)}
+      />
+
+      <AppUpdateModal
+        isOpen={updateModalOpen}
+        lang={lang}
+        info={appUpdateInfo}
+        applyingPwaUpdate={applyingPwaUpdate}
+        onApplyPwaUpdate={async () => {
+          setApplyingPwaUpdate(true);
+          try {
+            const applied = await applyPwaUpdateNow();
+            if (!applied && typeof window !== 'undefined') {
+              window.location.reload();
+            }
+          } finally {
+            setApplyingPwaUpdate(false);
+          }
+        }}
+        onDismiss={() => {
+          if (appUpdateInfo?.mandatory) return;
+          if (appUpdateInfo?.latestVersion) {
+            dismissUpdateVersionForSession(appUpdateInfo.latestVersion);
+          }
+          setUpdateModalOpen(false);
+        }}
       />
 
       {/* Global Confirmation & Credit Alert Toast */}

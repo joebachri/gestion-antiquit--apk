@@ -1585,6 +1585,45 @@ export const translations = {
     syncErrServerToken: 'Jeton de synchronisation refusé par le serveur distant.',
     syncErrServerUrl: 'URL du serveur de synchronisation invalide ou inaccessible.',
     syncErrGeneric: 'Erreur lors de la synchronisation.',
+    appUpdateModalTitle: 'Mise à jour disponible',
+    appUpdateMandatoryBadge: 'Mise à jour recommandée',
+    appUpdateVersionBadge: 'Version {current} → {latest}',
+    appUpdateNewVersionOnly: 'Nouvelle version prête ({latest})',
+    appUpdatePlatformWindowsDesc:
+      'Une nouvelle version pour PC Windows est prête. Après téléchargement, lancez simplement l’installateur sans désinstaller : vos données restent intactes.',
+    appUpdatePlatformMacDesc:
+      'Une nouvelle version pour Mac (.dmg) est disponible. Ouvrez l’image disque et remplacez l’application dans Applications sans supprimer vos données.',
+    appUpdatePlatformAndroidDesc:
+      'Une mise à jour Android APK est disponible. Téléchargez et installez le fichier APK par-dessus votre version actuelle sans désinstaller.',
+    appUpdatePlatformIosPwaDesc:
+      'Une nouvelle version de l’application iPhone / Web est prête. Appuyez sur « Actualiser maintenant » pour charger les derniers écrans.',
+    appUpdatePlatformWebDesc:
+      'Une mise à jour de l’application web est disponible. Actualisez maintenant pour appliquer les dernières améliorations.',
+    appUpdateNotesTitle: 'Nouveautés de cette version',
+    appUpdateDataSafeBanner:
+      'Vos produits, factures, clients, fournisseurs et réglages restent 100 % préservés après la mise à jour.',
+    appUpdateApplyPwaBtn: 'Actualiser maintenant',
+    appUpdateApplyingPwaBtn: 'Mise à jour en cours…',
+    appUpdateDownloadExeBtn: 'Télécharger l’installateur Windows (.exe)',
+    appUpdateDownloadDmgBtn: 'Télécharger pour Mac (.dmg)',
+    appUpdateDownloadApkBtn: 'Télécharger la mise à jour Android (.apk)',
+    appUpdateDownloadSecondaryPrefix: 'Alternative :',
+    appUpdateReleaseNotesLink: 'Voir tous les fichiers sur GitHub Releases',
+    appUpdateLaterBtn: 'Plus tard',
+    appUpdateSectionTitle: 'Mises à jour en ligne',
+    appUpdateSectionHint:
+      'Vérifiez manuellement si une version plus récente est disponible pour cet appareil.',
+    appUpdateCurrentVersionLabel: 'Version actuelle :',
+    appUpdateCheckBtn: 'Vérifier les mises à jour',
+    appUpdateCheckingBtn: 'Vérification…',
+    appUpdateStatusUpToDate: 'Votre application est à jour (v{version}).',
+    appUpdateStatusOffline:
+      'Vous êtes actuellement hors ligne. Reconnectez-vous à Internet pour vérifier les mises à jour.',
+    appUpdateStatusNotConfigured:
+      'Aucune URL publique de mise à jour n’est configurée sur cette installation locale. Renseignez l’URL publique ci-dessous ou publiez via GitHub Pages.',
+    appUpdateStatusError:
+      'Impossible de contacter le serveur de mises à jour pour le moment.',
+    appUpdateStatusAvailableToast: 'Nouvelle mise à jour disponible : v{version}',
   },
   ar: {
     brandName: 'إدارة التحف',
@@ -3160,6 +3199,45 @@ export const translations = {
     syncErrServerToken: 'تم رفض رمز المزامنة من الخادم البعيد.',
     syncErrServerUrl: 'رابط خادم المزامنة غير صالح أو غير قابل للوصول.',
     syncErrGeneric: 'حدث خطأ أثناء المزامنة.',
+    appUpdateModalTitle: 'تحديث جديد متاح',
+    appUpdateMandatoryBadge: 'تحديث موصى به',
+    appUpdateVersionBadge: 'الإصدار {current} ← {latest}',
+    appUpdateNewVersionOnly: 'إصدار جديد جاهز ({latest})',
+    appUpdatePlatformWindowsDesc:
+      'يتوفر إصدار جديد لحاسوب Windows. بعد التحميل، شغّل المثبّت مباشرة دون إلغاء التثبيت — تبقى جميع بياناتك محفوظة.',
+    appUpdatePlatformMacDesc:
+      'يتوفر إصدار جديد لأجهزة Mac (.dmg). افتح ملف التثبيت واستبدل التطبيق داخل مجلد التطبيقات دون حذف بياناتك.',
+    appUpdatePlatformAndroidDesc:
+      'يتوفر تحديث جديد لتطبيق Android APK. حمّل الملف وثبّته مباشرة فوق النسخة الحالية دون إلغاء التطبيق.',
+    appUpdatePlatformIosPwaDesc:
+      'تتوفر نسخة محدثة من تطبيق iPhone / الويب. اضغط على «تحديث الآن» لتحميل آخر التحسينات فوراً.',
+    appUpdatePlatformWebDesc:
+      'يتوفر تحديث جديد لتطبيق الويب. اضغط على «تحديث الآن» لتطبيق آخر التحسينات.',
+    appUpdateNotesTitle: 'ما الجديد في هذا الإصدار',
+    appUpdateDataSafeBanner:
+      'تبقى جميع المنتجات والفواتير والعملاء والموردون والإعدادات محفوظة بنسبة 100% بعد التحديث.',
+    appUpdateApplyPwaBtn: 'تحديث الآن',
+    appUpdateApplyingPwaBtn: 'جارٍ التحديث…',
+    appUpdateDownloadExeBtn: 'تحميل مثبّت Windows (.exe)',
+    appUpdateDownloadDmgBtn: 'تحميل نسخة Mac (.dmg)',
+    appUpdateDownloadApkBtn: 'تحميل تحديث Android (.apk)',
+    appUpdateDownloadSecondaryPrefix: 'خيار بديل:',
+    appUpdateReleaseNotesLink: 'عرض جميع الملفات على GitHub Releases',
+    appUpdateLaterBtn: 'لاحقاً',
+    appUpdateSectionTitle: 'التحديثات عبر الإنترنت',
+    appUpdateSectionHint:
+      'تحقق يدوياً من توفر إصدار أحدث متوافق مع هذا الجهاز.',
+    appUpdateCurrentVersionLabel: 'الإصدار الحالي:',
+    appUpdateCheckBtn: 'التحقق من التحديثات',
+    appUpdateCheckingBtn: 'جارٍ التحقق…',
+    appUpdateStatusUpToDate: 'تطبيقك محدث بأحدث إصدار (v{version}).',
+    appUpdateStatusOffline:
+      'أنت غير متصل بالإنترنت حالياً. أعد الاتصال للتحقق من التحديثات.',
+    appUpdateStatusNotConfigured:
+      'لم يتم إعداد رابط التحديثات العام في هذا التثبيت المحلي. أدخل الرابط العام أدناه أو انشر عبر GitHub Pages.',
+    appUpdateStatusError:
+      'تعذر الاتصال بخادم التحديثات في الوقت الحالي.',
+    appUpdateStatusAvailableToast: 'يتوفر تحديث جديد: v{version}',
   },
 } as const;
 

@@ -1,0 +1,306 @@
+name: Build & Publish iPhone PWA & Version Manifest
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'iphone-v*'
+      - 'web-v*'
+  workflow_dispatch:
+    inputs:
+      update_notes_fr:
+        description: 'Notes de mise à jour (Français)'
+        required: false
+        default: ''
+      update_notes_ar:
+        description: 'ملاحظات التحديث (العربية)'
+        required: false
+        default: ''
+      mandatory:
+        description: 'Mise à jour obligatoire'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-iphone-pwa:
+    name: Build iPhone PWA, version.json & .mobileconfig
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve release environment & manifest URL
+        id: release_env
+        env:
+          TAG_PREFIX: 'iphone-v'
+          UPDATE_MANIFEST_URL: ${{ vars.UPDATE_MANIFEST_URL || '' }}
+        run: node .github/scripts/resolve-release-env.cjs
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build static web assets for GitHub Pages & iPhone PWA
+        env:
+          VITE_BASE_PATH: ${{ env.PAGES_BASE }}
+          VITE_STATIC_MODE: "true"
+          VITE_STATIC_OFFLINE_MODE: "true"
+          APP_VERSION: ${{ env.APP_VERSION }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          UPDATE_MANIFEST_URL: ${{ env.UPDATE_MANIFEST_URL }}
+          VITE_LICENSE_PUBLIC_KEY: ${{ vars.VITE_LICENSE_PUBLIC_KEY || secrets.VITE_LICENSE_PUBLIC_KEY }}
+          VENDOR_RECOVERY_PUBLIC_KEY: ${{ vars.VENDOR_RECOVERY_PUBLIC_KEY || secrets.VENDOR_RECOVERY_PUBLIC_KEY }}
+          APP_EDITION_LABEL: ${{ vars.APP_EDITION_LABEL || 'ALPHA' }}
+          LICENSE_TRIAL_DAYS: ${{ vars.LICENSE_TRIAL_DAYS || '7' }}
+          LICENSE_REMOTE_URL: ${{ vars.LICENSE_REMOTE_URL || secrets.LICENSE_REMOTE_URL }}
+        run: npm run build
+
+      - name: Generate dist/version.json online update manifest
+        env:
+          APP_VERSION: ${{ env.APP_VERSION }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          PAGES_URL: ${{ env.PAGES_URL }}
+          UPDATE_NOTES_FR: ${{ inputs.update_notes_fr || vars.UPDATE_NOTES_FR || '' }}
+          UPDATE_NOTES_AR: ${{ inputs.update_notes_ar || vars.UPDATE_NOTES_AR || '' }}
+          UPDATE_MANDATORY: ${{ inputs.mandatory || vars.UPDATE_MANDATORY || 'false' }}
+        run: |
+          node << 'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const appVersion = (process.env.APP_VERSION || '1.0.0').trim();
+          const androidVersionCode = Number.parseInt(process.env.ANDROID_VERSION_CODE || '1001', 10) || 1001;
+          const repo = (process.env.GITHUB_REPOSITORY || 'joebachri/Gestion-alpha-').trim();
+          const pagesUrl = (process.env.PAGES_URL || '').trim();
+          const releaseBase = `https://github.com/${repo}/releases/download`;
+          const releasesPage = `https://github.com/${repo}/releases`;
+
+          let notesFr = (process.env.UPDATE_NOTES_FR || '').trim();
+          let notesAr = (process.env.UPDATE_NOTES_AR || '').trim();
+          let mandatory = String(process.env.UPDATE_MANDATORY || '').toLowerCase() === 'true';
+
+          const notesFile = path.join(process.cwd(), 'RELEASE_NOTES.json');
+          if (fs.existsSync(notesFile)) {
+            try {
+              const parsed = JSON.parse(fs.readFileSync(notesFile, 'utf8'));
+              if (!notesFr && typeof parsed.notesFr === 'string') notesFr = parsed.notesFr.trim();
+              if (!notesAr && typeof parsed.notesAr === 'string') notesAr = parsed.notesAr.trim();
+              if (!mandatory && typeof parsed.mandatory === 'boolean') mandatory = parsed.mandatory;
+            } catch {
+              // ignore malformed RELEASE_NOTES.json
+            }
+          }
+
+          const manifest = {
+            schemaVersion: 1,
+            generatedAt: new Date().toISOString(),
+            releasePageUrl: releasesPage,
+            latestVersion: appVersion,
+            notesFr: notesFr || undefined,
+            notesAr: notesAr || undefined,
+            mandatory,
+            platforms: {
+              windows_pc: {
+                version: appVersion,
+                downloadUrl: `${releaseBase}/pc-latest/gestion-antiquite-PC-Setup-${appVersion}.exe`,
+                secondaryDownloadUrl: `${releaseBase}/pc-latest/gestion-antiquite-PC-Portable-${appVersion}.exe`,
+                secondaryLabel: 'Portable (.exe)',
+                releasePageUrl: `https://github.com/${repo}/releases/tag/pc-latest`,
+              },
+              mac_desktop: {
+                version: appVersion,
+                downloadUrl: `${releaseBase}/mac-latest/gestion-antiquite-Mac-${appVersion}-arm64.dmg`,
+                secondaryDownloadUrl: `${releaseBase}/mac-latest/gestion-antiquite-Mac-${appVersion}-x64.dmg`,
+                secondaryLabel: 'Mac Intel (x64 .dmg)',
+                releasePageUrl: `https://github.com/${repo}/releases/tag/mac-latest`,
+              },
+              android_apk: {
+                version: appVersion,
+                versionCode: androidVersionCode,
+                downloadUrl: `${releaseBase}/latest/gestion-antiquites.apk`,
+                releasePageUrl: `https://github.com/${repo}/releases/tag/latest`,
+              },
+              ios_pwa: {
+                version: appVersion,
+                downloadUrl: pagesUrl,
+                secondaryDownloadUrl: `${releaseBase}/iphone-latest/Gestion-Antiquites-iPhone.mobileconfig`,
+                secondaryLabel: 'Profil iOS (.mobileconfig)',
+                releasePageUrl: `https://github.com/${repo}/releases/tag/iphone-latest`,
+              },
+              web: {
+                version: appVersion,
+                downloadUrl: pagesUrl,
+                releasePageUrl: releasesPage,
+              },
+            },
+          };
+
+          fs.writeFileSync(
+            path.join(process.cwd(), 'dist', 'version.json'),
+            `${JSON.stringify(manifest, null, 2)}\n`,
+            'utf8'
+          );
+          EOF
+
+      - name: Prepare GitHub Pages SPA fallback (.nojekyll & 404.html)
+        run: |
+          touch dist/.nojekyll
+          cp dist/index.html dist/404.html
+
+      - name: Generate Gestion-Antiquites-iPhone.mobileconfig
+        env:
+          PAGES_URL: ${{ env.PAGES_URL }}
+        run: |
+          mkdir -p release
+          node << 'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const pagesUrl = process.env.PAGES_URL;
+          const iconPath = path.join(process.cwd(), 'public', 'app-icon-192.png');
+          const iconBase64 = fs.existsSync(iconPath)
+            ? fs.readFileSync(iconPath).toString('base64').replace(/(.{76})/g, '$1\n\t\t\t')
+            : '';
+
+          const iconEntry = iconBase64
+            ? `\n\t\t\t<key>Icon</key>\n\t\t\t<data>\n\t\t\t${iconBase64}\n\t\t\t</data>`
+            : '';
+
+          const mobileconfig = `<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          \t<key>PayloadContent</key>
+          \t<array>
+          \t\t<dict>
+          \t\t\t<key>FullScreen</key>
+          \t\t\t<true/>${iconEntry}
+          \t\t\t<key>IgnoreManifestScope</key>
+          \t\t\t<false/>
+          \t\t\t<key>IsRemovable</key>
+          \t\t\t<true/>
+          \t\t\t<key>Label</key>
+          \t\t\t<string>Gestion Antiquités</string>
+          \t\t\t<key>PayloadDescription</key>
+          \t\t\t<string>Raccourci plein écran vers Gestion Antiquités</string>
+          \t\t\t<key>PayloadDisplayName</key>
+          \t\t\t<string>Gestion Antiquités</string>
+          \t\t\t<key>PayloadIdentifier</key>
+          \t\t\t<string>com.gestionantiquites.iphone.webclip</string>
+          \t\t\t<key>PayloadType</key>
+          \t\t\t<string>com.apple.webClip.managed</string>
+          \t\t\t<key>PayloadUUID</key>
+          \t\t\t<string>8C4A5F21-7D3B-4E9A-9B12-100000000002</string>
+          \t\t\t<key>PayloadVersion</key>
+          \t\t\t<integer>1</integer>
+          \t\t\t<key>Precomposed</key>
+          \t\t\t<true/>
+          \t\t\t<key>URL</key>
+          \t\t\t<string>${pagesUrl}</string>
+          \t\t</dict>
+          \t</array>
+          \t<key>PayloadDescription</key>
+          \t<string>Installe l'application web Gestion Antiquités sur l'écran d'accueil de votre iPhone.</string>
+          \t<key>PayloadDisplayName</key>
+          \t<string>Gestion Antiquités (iPhone)</string>
+          \t<key>PayloadIdentifier</key>
+          \t<string>com.gestionantiquites.iphone.profile</string>
+          \t<key>PayloadOrganization</key>
+          \t<string>Gestion Antiquités</string>
+          \t<key>PayloadRemovalDisallowed</key>
+          \t<false/>
+          \t<key>PayloadType</key>
+          \t<string>Configuration</string>
+          \t<key>PayloadUUID</key>
+          \t<string>8C4A5F21-7D3B-4E9A-9B12-100000000001</string>
+          \t<key>PayloadVersion</key>
+          \t<integer>1</integer>
+          </dict>
+          </plist>
+          `.replace(/^          /gm, '');
+
+          fs.writeFileSync(
+            path.join(process.cwd(), 'release', 'Gestion-Antiquites-iPhone.mobileconfig'),
+            mobileconfig,
+            'utf8'
+          );
+          EOF
+
+      - name: Upload built web artifact for GitHub Pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-pages-dist
+          path: dist
+
+      - name: Upload .mobileconfig workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gestion-antiquites-iphone-mobileconfig
+          path: release/Gestion-Antiquites-iPhone.mobileconfig
+
+      - name: Publish iPhone .mobileconfig & version.json to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: iphone-latest
+          RELEASE_TITLE: "Gestion Antiquités — iPhone (.mobileconfig) v${{ env.APP_VERSION }}"
+        run: |
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/iphone-release-notes.md"
+          printf '%s\n' \
+            "Installation sur iPhone (iOS) — Version ${APP_VERSION} :" \
+            "- Option 1 (Safari) : Ouvrez ${PAGES_URL} dans Safari puis touchez **Partager** > **Sur l'écran d'accueil**." \
+            "- Option 2 (Profil iOS) : Téléchargez \`Gestion-Antiquites-iPhone.mobileconfig\` dans Safari puis allez dans **Réglages** > **Profil téléchargé** > **Installer**." \
+            > "$NOTES_FILE"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+            gh release upload "$TAG_NAME" release/Gestion-Antiquites-iPhone.mobileconfig dist/version.json --clobber
+          else
+            gh release create "$TAG_NAME" release/Gestion-Antiquites-iPhone.mobileconfig dist/version.json --target "$GITHUB_SHA" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest=false
+          fi
+
+  deploy-pages:
+    name: Deploy iPhone Web App to GitHub Pages
+    needs: build-iphone-pwa
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download built web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: iphone-pages-dist
+          path: dist
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
