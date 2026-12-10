@@ -1,6 +1,7 @@
 import {
   ArrowRightLeft,
   Banknote,
+  BookOpen,
   Calculator,
   Package,
   PlusSquare,
@@ -45,6 +46,7 @@ interface LauncherHomeProps {
   onOpenCalculator: () => void;
   onOpenSyncCenter?: () => void;
   onOpenDownloads?: () => void;
+  onOpenGuide?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -55,6 +57,7 @@ interface LauncherAppItem {
   subtitle?: string;
   icon: LucideIcon;
   toneClass: string;
+  alwaysVisible?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }
@@ -84,6 +87,7 @@ export function LauncherHome({
   onOpenCalculator,
   onOpenSyncCenter,
   onOpenDownloads,
+  onOpenGuide,
   onOpenSettings,
 }: LauncherHomeProps) {
   const t = translations[lang];
@@ -256,6 +260,21 @@ export function LauncherHome({
           },
         ]
       : []),
+    ...(onOpenGuide
+      ? [
+          {
+            id: 'guide',
+            sectionKey: 'settings' as AppSectionKey,
+            alwaysVisible: true,
+            label: t.guideButtonLabel,
+            subtitle: t.guideLauncherSubtitle,
+            icon: BookOpen,
+            toneClass:
+              'border-[#0F766E]/25 bg-[#F0FDFA] text-[#0F766E] dark:border-[#2DD4BF]/30 dark:bg-[#0D2927] dark:text-[#5EEAD4]',
+            onClick: onOpenGuide,
+          },
+        ]
+      : []),
     {
       id: 'settings',
       sectionKey: 'settings',
@@ -268,7 +287,7 @@ export function LauncherHome({
   ];
 
   const filteredItems = visibleSections
-    ? items.filter((item) => visibleSections[item.sectionKey] !== false)
+    ? items.filter((item) => item.alwaysVisible || visibleSections[item.sectionKey] !== false)
     : items;
 
   return (

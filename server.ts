@@ -3894,6 +3894,14 @@ async function startServer() {
     ) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+    if (process.env.NODE_ENV === 'production') {
+      const isGuideAsset = req.path.startsWith('/guide-utilisateur');
+      const scriptSrc = isGuideAsset ? "'self' 'unsafe-inline'" : "'self'";
+      res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`
+      );
+    }
     next();
   });
 
@@ -14890,6 +14898,30 @@ async function startServer() {
     }
     res.redirect(302, '/');
   });
+
+  const guideAppRoot = process.env.APP_ROOT?.trim()
+    ? path.resolve(process.env.APP_ROOT.trim())
+    : process.cwd();
+  const guideDocsDir = path.join(guideAppRoot, 'docs', 'guide-utilisateur');
+  const guideDistDir = path.join(guideAppRoot, 'dist', 'guide-utilisateur');
+  const guideStaticDir = fs.existsSync(guideDocsDir)
+    ? guideDocsDir
+    : fs.existsSync(guideDistDir)
+      ? guideDistDir
+      : null;
+  if (guideStaticDir) {
+    app.use(
+      '/guide-utilisateur',
+      express.static(guideStaticDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

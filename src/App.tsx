@@ -2633,6 +2633,7 @@ export default function App() {
             onOpenCalculator={() => setCalculatorOpen(true)}
             onOpenSyncCenter={() => setSyncCenterOpen(true)}
             onOpenDownloads={() => setDownloadsModalOpen(true)}
+            onOpenGuide={() => setGuideOpen(true)}
             onOpenSettings={() => {
               setLogoInitialTab('general');
               setLogoModalOpen(true);
@@ -3833,6 +3834,11 @@ export default function App() {
             setQrScannerInitialMode('view');
             setQrScannerClientOnly(false);
             setQrScannerOpen(true);
+          } else if (action === 'open-caisse') {
+            setPosModalInitialView('caisse');
+            setPosModalOpen(true);
+          } else if (action === 'open-reports') {
+            openReportsHub({ reportType: 'inventory' });
           }
         }}
       />

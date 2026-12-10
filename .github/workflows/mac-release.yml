@@ -19,7 +19,8 @@ concurrency:
 jobs:
   build-macos:
     name: Build Mac DMG (Apple Silicon & Intel)
-    runs-on: macos-15-intel
+    runs-on: macos-15
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository

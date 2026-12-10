@@ -59,6 +59,16 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
         },
       }),
+      {
+        name: 'copy-guide-utilisateur-assets',
+        closeBundle() {
+          const srcGuideDir = path.resolve(__dirname, 'docs', 'guide-utilisateur');
+          const outGuideDir = path.resolve(__dirname, 'dist', 'guide-utilisateur');
+          if (fs.existsSync(srcGuideDir)) {
+            fs.cpSync(srcGuideDir, outGuideDir, { recursive: true });
+          }
+        },
+      },
     ],
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),

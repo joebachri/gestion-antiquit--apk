@@ -958,6 +958,9 @@ export function LogoModal({
                   <span className="text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {t.guideButtonLabel}
                   </span>
+                  <span className="text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
+                    {t.guideLauncherSubtitle}
+                  </span>
                 </button>
               )}
 

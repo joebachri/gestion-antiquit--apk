@@ -41,6 +41,13 @@ async function main() {
     });
   }
 
+  const rootGuideDir = path.join(rootDir, 'docs', 'guide-utilisateur');
+  if (fs.existsSync(rootGuideDir)) {
+    fs.cpSync(rootGuideDir, path.join(appOutDir, 'docs', 'guide-utilisateur'), {
+      recursive: true,
+    });
+  }
+
   console.log('[gestion antiquite PC] Bundling Express + SQLite backend...');
   const esbuild = loadEsbuild();
   const defaultVendorPubKey = (
