@@ -112,6 +112,100 @@ const EXACT_AR_TO_FR: Record<string, string> = Object.fromEntries(
   Object.entries(EXACT_FR_TO_AR).map(([fr, ar]) => [ar.trim(), capitalizeFr(fr)])
 );
 
+const EXACT_FR_TO_EN: Record<string, string> = {
+  // Seeded product names
+  'lanterne fassi en cuivre cisélé': 'Chiseled Copper Fassi Lantern',
+  'coffre berbère en bois de cèdre sculpté': 'Carved Cedarwood Berber Chest',
+  'plat ancien en céramique de fès': 'Antique Fez Ceramic Plate',
+  'service à thé royal en argent ciselé': 'Chiseled Silver Royal Tea Service',
+  // Seeded product descriptions
+  "lanterne octogonale ancienne en laiton et cuivre ajouré à motifs géométriques traditionnels de fès, patine authentique d'époque.":
+    'Antique octagonal brass and pierced copper lantern with traditional Fez geometric motifs and authentic period patina.',
+  'coffre de mariage ancien du moyen-atlas en bois de cèdre massif sculpté à la main, ferrures et moraillon en laiton oxydé.':
+    'Antique Middle Atlas wedding chest in hand-carved solid cedarwood with oxidized brass hardware and clasp.',
+  'grand plat décoratif ancien de fès émaillé vert émeraude et bleu de cobalt, motif floral étoilé peint à la main.':
+    'Large antique decorative Fez plate glazed in emerald green and cobalt blue with hand-painted star floral motif.',
+  "théière ancienne gravée à la main sur plateau circulaire ciselé en maillechort argenté, accompagnée de son sucrier d'époque.":
+    'Antique hand-engraved teapot on a chiseled circular silver-plated nickel-silver tray, accompanied by its matching period sugar bowl.',
+  // Seeded suppliers & warehouses
+  'atelier dinanderie fès': 'Fez Brassware Workshop',
+  'artisanat moyen-atlas': 'Middle Atlas Craftsmanship',
+  'poterie traditionnelle fès': 'Traditional Fez Pottery',
+  'orfèvrerie bab guissa': 'Bab Guissa Silversmith',
+  'magasin principal': 'Main Store',
+  'dépôt principal': 'Main Warehouse',
+  'fès': 'Fez',
+  'fes': 'Fez',
+  'marrakech': 'Marrakech',
+  'rabat': 'Rabat',
+  'casablanca': 'Casablanca',
+  'tanger': 'Tangier',
+  'meknès': 'Meknes',
+  'essaouira': 'Essaouira',
+  'agadir': 'Agadir',
+  // Categories
+  'luminaire': 'Lighting',
+  'luminaires': 'Lighting',
+  'mobilier': 'Furniture',
+  'meuble': 'Furniture',
+  'meubles': 'Furniture',
+  'céramique': 'Ceramics',
+  'poterie': 'Pottery',
+  'argenterie': 'Silverware',
+  'service à thé': 'Tea Sets',
+  'tapis': 'Rugs & Carpets',
+  'bijoux': 'Jewelry',
+  'cuivre': 'Copperware',
+  'dinanderie': 'Traditional Brassware',
+  'bois': 'Woodwork',
+  'décoration': 'Decoration',
+  'textile': 'Textiles',
+  'verrerie': 'Glassware',
+  'artisanat': 'Handicrafts',
+  'antiquité': 'Antiques',
+  'antiquités': 'Antiques',
+  'divers': 'Miscellaneous',
+  // Colors
+  'blanc': 'White',
+  'blanche': 'White',
+  'noir': 'Black',
+  'noire': 'Black',
+  'bleu': 'Blue',
+  'bleue': 'Blue',
+  'bleu de fès': 'Fez Blue',
+  'bleu cobalt': 'Cobalt Blue',
+  'vert': 'Green',
+  'verte': 'Green',
+  'vert émeraude': 'Emerald Green',
+  'vert émeraude & bleu': 'Emerald Green & Blue',
+  'rouge': 'Red',
+  'doré': 'Gold',
+  'dorée': 'Gold',
+  'or': 'Gold',
+  'argenté': 'Silver',
+  'argentée': 'Silver',
+  'argent': 'Silver',
+  'cuivré': 'Copper',
+  'bronze': 'Bronze',
+  'laiton': 'Brass',
+  'marron': 'Brown',
+  'bois naturel': 'Natural Wood',
+  'beige': 'Beige',
+  'jaune': 'Yellow',
+  'orange': 'Orange',
+  'gris': 'Gray',
+  'turquoise': 'Turquoise',
+  'bordeaux': 'Burgundy',
+  'ivoire': 'Ivory',
+  'multicolore': 'Multicolor',
+};
+
+const EXACT_AR_TO_EN: Record<string, string> = Object.fromEntries(
+  Object.entries(EXACT_FR_TO_AR)
+    .filter(([fr]) => Boolean(EXACT_FR_TO_EN[fr]))
+    .map(([fr, ar]) => [ar.trim(), EXACT_FR_TO_EN[fr]])
+);
+
 function capitalizeFr(text: string): string {
   if (!text) return '';
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -275,6 +369,164 @@ const RAW_PHRASES_FR_AR: Array<[string, string]> = [
   ['pour', 'لـ'],
 ];
 
+const RAW_PHRASES_FR_EN: Array<[string, string]> = [
+  ['service à thé royal', 'royal tea service'],
+  ['service à thé', 'tea service'],
+  ['en bois de cèdre sculpté', 'in carved cedarwood'],
+  ['bois de cèdre massif', 'solid cedarwood'],
+  ['bois de cèdre', 'cedarwood'],
+  ['en cuivre cisélé', 'in chiseled copper'],
+  ['en argent ciselé', 'in chiseled silver'],
+  ['en céramique de fès', 'in Fez ceramic'],
+  ['peint à la main', 'hand-painted'],
+  ['peinte à la main', 'hand-painted'],
+  ['sculpté à la main', 'hand-carved'],
+  ['sculptée à la main', 'hand-carved'],
+  ['gravé à la main', 'hand-engraved'],
+  ['gravée à la main', 'hand-engraved'],
+  ['fait main', 'handmade'],
+  ['faite main', 'handmade'],
+  ['du moyen-atlas', 'from the Middle Atlas'],
+  ['moyen-atlas', 'Middle Atlas'],
+  ['motifs géométriques', 'geometric motifs'],
+  ['motif floral', 'floral motif'],
+  ['vert émeraude', 'emerald green'],
+  ['bleu de cobalt', 'cobalt blue'],
+  ['bleu cobalt', 'cobalt blue'],
+  ['patine authentique', 'authentic patina'],
+  ['coffre de mariage', 'wedding chest'],
+  ['plateau circulaire', 'circular tray'],
+  ['magasin principal', 'Main Store'],
+  ['dépôt principal', 'Main Warehouse'],
+  ['lanterne fassi', 'Fassi lantern'],
+  ['lanterne', 'lantern'],
+  ['lustre', 'chandelier'],
+  ['suspension', 'pendant lamp'],
+  ['applique', 'wall sconce'],
+  ['bougeoir', 'candlestick'],
+  ['chandelier', 'candelabra'],
+  ['coffre berbère', 'Berber chest'],
+  ['coffre', 'chest'],
+  ['commode', 'chest of drawers'],
+  ['armoire', 'wardrobe'],
+  ['table basse', 'coffee table'],
+  ['table', 'table'],
+  ['chaise', 'chair'],
+  ['miroir', 'mirror'],
+  ['cadre', 'frame'],
+  ['plat décoratif', 'decorative plate'],
+  ['plat ancien', 'antique plate'],
+  ['plat', 'plate'],
+  ['assiette', 'dish'],
+  ['bol', 'bowl'],
+  ['vase', 'vase'],
+  ['jarre', 'jar'],
+  ['pot', 'pot'],
+  ['théière', 'teapot'],
+  ['sucrier', 'sugar bowl'],
+  ['plateau', 'tray'],
+  ['aiguière', 'ewer'],
+  ['encensoir', 'incense burner'],
+  ['tapis berbère', 'Berber rug'],
+  ['tapis', 'rug'],
+  ['kilim', 'kilim'],
+  ['coussin', 'cushion'],
+  ['tenture', 'wall hanging'],
+  ['collier', 'necklace'],
+  ['bracelet', 'bracelet'],
+  ['bague', 'ring'],
+  ['fibule', 'Berber fibula'],
+  ['poignard', 'dagger'],
+  ['sabre', 'saber'],
+  ['horloge', 'wall clock'],
+  ['lampe', 'lamp'],
+  ['statuette', 'statuette'],
+  ['sculpture', 'sculpture'],
+  ['tableau', 'painting'],
+  ['en cuivre', 'in copper'],
+  ['en laiton', 'in brass'],
+  ['en argent', 'in silver'],
+  ['en bronze', 'in bronze'],
+  ['en bois', 'in wood'],
+  ['en céramique', 'in ceramic'],
+  ['en verre', 'in glass'],
+  ['en laine', 'in wool'],
+  ['en cuir', 'in leather'],
+  ['en fer forgé', 'in wrought iron'],
+  ['cuivre', 'copper'],
+  ['laiton', 'brass'],
+  ['argent', 'silver'],
+  ['bronze', 'bronze'],
+  ['bois', 'wood'],
+  ['cèdre', 'cedar'],
+  ['céramique', 'ceramic'],
+  ['poterie', 'pottery'],
+  ['marbre', 'marble'],
+  ['pierre', 'stone'],
+  ['laine', 'wool'],
+  ['soie', 'silk'],
+  ['cuir', 'leather'],
+  ['ciselé', 'chiseled'],
+  ['ciselée', 'chiseled'],
+  ['sculpté', 'carved'],
+  ['sculptée', 'carved'],
+  ['gravé', 'engraved'],
+  ['gravée', 'engraved'],
+  ['ajouré', 'pierced'],
+  ['ajourée', 'pierced'],
+  ['émaillé', 'glazed'],
+  ['émaillée', 'glazed'],
+  ['ancien', 'antique'],
+  ['ancienne', 'antique'],
+  ['antique', 'antique'],
+  ['traditionnel', 'traditional'],
+  ['traditionnelle', 'traditional'],
+  ['authentique', 'authentic'],
+  ['berbère', 'Berber'],
+  ['marocain', 'Moroccan'],
+  ['marocaine', 'Moroccan'],
+  ['fassi', 'Fassi'],
+  ['royal', 'royal'],
+  ['royale', 'royal'],
+  ['grand', 'large'],
+  ['grande', 'large'],
+  ['petit', 'small'],
+  ['petite', 'small'],
+  ['octogonal', 'octagonal'],
+  ['octogonale', 'octagonal'],
+  ['circulaire', 'circular'],
+  ['rectangulaire', 'rectangular'],
+  ['décoratif', 'decorative'],
+  ['décorative', 'decorative'],
+  ['de fès', 'from Fez'],
+  ['de marrakech', 'from Marrakech'],
+  ['de rabat', 'from Rabat'],
+  ['fès', 'Fez'],
+  ['marrakech', 'Marrakech'],
+  ['rabat', 'Rabat'],
+  ['blanc', 'white'],
+  ['blanche', 'white'],
+  ['noir', 'black'],
+  ['noire', 'black'],
+  ['bleu', 'blue'],
+  ['bleue', 'blue'],
+  ['vert', 'green'],
+  ['verte', 'green'],
+  ['rouge', 'red'],
+  ['doré', 'gold'],
+  ['dorée', 'gold'],
+  ['argenté', 'silver'],
+  ['argentée', 'silver'],
+  ['marron', 'brown'],
+  ['beige', 'beige'],
+  ['jaune', 'yellow'],
+  ['gris', 'gray'],
+  ['turquoise', 'turquoise'],
+  ['avec', 'with'],
+  ['et', 'and'],
+  ['pour', 'for'],
+];
+
 const PHRASE_GLOSSARY_FR_AR: Array<[string, string]> = [...RAW_PHRASES_FR_AR].sort(
   (a, b) => b[0].length - a[0].length
 );
@@ -282,6 +534,20 @@ const PHRASE_GLOSSARY_FR_AR: Array<[string, string]> = [...RAW_PHRASES_FR_AR].so
 const PHRASE_GLOSSARY_AR_FR: Array<[string, string]> = [...PHRASE_GLOSSARY_FR_AR]
   .map(([fr, ar]): [string, string] => [ar, fr])
   .sort((a, b) => b[0].length - a[0].length);
+
+const PHRASE_GLOSSARY_FR_EN: Array<[string, string]> = [...RAW_PHRASES_FR_EN].sort(
+  (a, b) => b[0].length - a[0].length
+);
+
+const EN_BY_FR_MAP = new Map(RAW_PHRASES_FR_EN);
+const PHRASE_GLOSSARY_AR_EN: Array<[string, string]> = RAW_PHRASES_FR_AR.reduce<Array<[string, string]>>(
+  (acc, [fr, ar]) => {
+    const en = EN_BY_FR_MAP.get(fr);
+    if (en) acc.push([ar, en]);
+    return acc;
+  },
+  []
+).sort((a, b) => b[0].length - a[0].length);
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -309,6 +575,28 @@ export function translateTextAuto(rawText: string, targetLang: Language): string
       .replace(/\s{2,}/g, ' ')
       .trim();
     return result;
+  }
+
+  if (targetLang === 'en') {
+    if (isInputAr) {
+      if (EXACT_AR_TO_EN[text]) return EXACT_AR_TO_EN[text];
+      let result = text;
+      for (const [ar, en] of PHRASE_GLOSSARY_AR_EN) {
+        if (result.includes(ar)) {
+          result = result.split(ar).join(en);
+        }
+      }
+      result = result.replace(/\s{2,}/g, ' ').trim();
+      return capitalizeFr(result);
+    }
+    if (EXACT_FR_TO_EN[lower]) return EXACT_FR_TO_EN[lower];
+    let result = text;
+    for (const [fr, en] of PHRASE_GLOSSARY_FR_EN) {
+      const re = new RegExp(`(?<![A-Za-zÀ-ÿ0-9])${escapeRegExp(fr)}(?![A-Za-zÀ-ÿ0-9])`, 'gi');
+      result = result.replace(re, en);
+    }
+    result = result.replace(/\s{2,}/g, ' ').trim();
+    return capitalizeFr(result);
   }
 
   // targetLang === 'fr'
@@ -418,6 +706,28 @@ export function getLocalizedProductText(
     return { name, description, category, color, warehouseName, supplier };
   }
 
+  if (lang === 'en') {
+    const name = translateTextAuto(
+      (product.nameFr || '').trim() || product.name || product.nameAr || '',
+      'en'
+    );
+    const description = translateTextAuto(
+      (product.descriptionFr || '').trim() || product.description || product.descriptionAr || '',
+      'en'
+    );
+    const category = translateTextAuto(
+      (product.categoryFr || '').trim() || product.category || product.categoryAr || '',
+      'en'
+    );
+    const color = translateTextAuto(
+      (product.colorFr || '').trim() || product.color || product.colorAr || '',
+      'en'
+    );
+    const warehouseName = translateTextAuto(product.warehouseName || '', 'en');
+    const supplier = translateTextAuto(product.supplier || '', 'en');
+    return { name, description, category, color, warehouseName, supplier };
+  }
+
   const name =
     (product.nameFr || '').trim() || translateTextAuto(product.nameAr || product.name, 'fr');
   const description =
@@ -463,6 +773,35 @@ export function localizeProductHistoryEvent(
 
   let summary = event.summary || '';
   let details = event.details || '';
+
+  if (lang === 'en') {
+    summary = summary
+      .replace(/^Fiche créée\s*/i, 'Record created ')
+      .replace(/^Fiche initialisée\s*/i, 'Record initialized ')
+      .replace(/^Article créé\s*/i, 'Item created ')
+      .replace(/^Mise à jour fiche/i, 'Record updated')
+      .replace(/^Vente QR\s*/i, 'QR Sale ')
+      .replace(/^Vente POS\s*/i, 'POS Sale ')
+      .replace(/^Annulation facture\s*/i, 'Invoice cancelled ')
+      .replace(/^Transfert vers\s*/i, 'Transfer to ');
+
+    details = details
+      .replace(/Fournisseur:\s*/gi, 'Supplier: ')
+      .replace(/Client:\s*/gi, 'Customer: ')
+      .replace(/Client comptoir/gi, 'Walk-in customer')
+      .replace(/Magasin Principal/gi, 'Main Store');
+
+    details = details
+      .split(' · ')
+      .map((part) => translateTextAuto(part, 'en'))
+      .join(' · ');
+
+    return {
+      ...event,
+      summary,
+      details,
+    };
+  }
 
   summary = summary
     .replace(/^Fiche créée\s*/i, 'تم إنشاء البطاقة ')

@@ -29,6 +29,7 @@ interface AuthGateModalProps {
   isOpen: boolean;
   mode: 'gate' | 'switcher';
   lang: Language;
+  onChangeLang?: (nextLang: Language) => void;
   storeName?: string;
   authInfo: AuthSessionInfo;
   onAuthenticated: (nextAuth: AuthSessionInfo) => Promise<void> | void;
@@ -40,6 +41,7 @@ export function AuthGateModal({
   isOpen,
   mode,
   lang,
+  onChangeLang,
   storeName,
   authInfo,
   onAuthenticated,
@@ -180,7 +182,11 @@ export function AuthGateModal({
       setErrorMsg(
         err instanceof Error && err.message === 'FORBIDDEN_PERMISSION'
           ? t.permissionDeniedError
-          : 'Erreur'
+          : lang === 'ar'
+            ? 'حدث خطأ'
+            : lang === 'en'
+              ? 'Error'
+              : 'Erreur'
       );
     } finally {
       setSubmitting(false);
@@ -243,16 +249,36 @@ export function AuthGateModal({
               )}
             </div>
           </div>
-          {!isGate && onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t.close}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onChangeLang && (
+              <div className="flex items-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-0.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                {(['fr', 'en', 'ar'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => onChangeLang(code)}
+                    className={`min-h-[30px] rounded-lg px-2 text-[10px] font-bold transition-colors ${
+                      lang === code
+                        ? 'bg-[#115E3B] text-white dark:bg-[#10B981] dark:text-[#052E1C]'
+                        : 'text-[#335947] hover:bg-white dark:text-[#9EC0AE]'
+                    }`}
+                  >
+                    {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'AR'}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!isGate && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t.close}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Active session summary & Branch switcher when in switcher mode */}

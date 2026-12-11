@@ -62,15 +62,15 @@ const DISCUSSION_NOTES_STORAGE_KEY = 'ga_guide_discussion_notes_v1';
 
 const CATEGORY_LABELS: Record<
   GuideFaqCategoryFilter,
-  { fr: string; ar: string }
+  { fr: string; en: string; ar: string }
 > = {
-  all: { fr: 'Tout', ar: 'الكل' },
-  qr: { fr: 'Codes QR', ar: 'رموز QR' },
-  inventory: { fr: 'Stock & Produits', ar: 'المخزون والقطع' },
-  caisse: { fr: 'Caisse & BL', ar: 'الصندوق والفواتير' },
-  sync: { fr: 'Sync & Cloud', ar: 'المزامنة والسحابة' },
-  security: { fr: 'Sécurité & Licence', ar: 'الأمان والترخيص' },
-  general: { fr: 'Général', ar: 'عام' },
+  all: { fr: 'Tout', en: 'All', ar: 'الكل' },
+  qr: { fr: 'Codes QR', en: 'QR Codes', ar: 'رموز QR' },
+  inventory: { fr: 'Stock & Produits', en: 'Stock & Items', ar: 'المخزون والقطع' },
+  caisse: { fr: 'Caisse & BL', en: 'POS & Delivery Notes', ar: 'الصندوق والفواتير' },
+  sync: { fr: 'Sync & Cloud', en: 'Sync & Cloud', ar: 'المزامنة والسحابة' },
+  security: { fr: 'Sécurité & Licence', en: 'Security & License', ar: 'الأمان والترخيص' },
+  general: { fr: 'Général', en: 'General', ar: 'عام' },
 };
 
 function loadDiscussionNotes(): GuideDiscussionNote[] {
@@ -128,6 +128,7 @@ export function GuideModal({
   const [leaderArrows, setLeaderArrows] = useState<LeaderArrow[]>([]);
 
   const isGuideRtl = guideLang === 'ar';
+  const isGuideEn = guideLang === 'en';
   const t = translations[guideLang];
 
   const guideBase = useMemo(() => {
@@ -190,10 +191,11 @@ export function GuideModal({
     [flatPlates, activeChapterIdx, activePlateIdx]
   );
 
-  const screenSrc = `${guideBase}/screens/${guideLang}/${currentPlate.screenId}.webp`;
-  const currentPdfHref = `${guideBase}/guide-utilisateur-gestion-antiquites${guideLang === 'ar' ? '-ar' : ''}.pdf`;
-  const otherPdfHref = `${guideBase}/guide-utilisateur-gestion-antiquites${guideLang === 'ar' ? '' : '-ar'}.pdf`;
-  const currentHtmlHref = `${guideBase}/guide-utilisateur-gestion-antiquites${guideLang === 'ar' ? '-ar' : ''}.html`;
+  const assetLang = isGuideRtl ? 'ar' : 'fr';
+  const screenSrc = `${guideBase}/screens/${assetLang}/${currentPlate.screenId}.webp`;
+  const currentPdfHref = `${guideBase}/guide-utilisateur-gestion-antiquites${isGuideRtl ? '-ar' : ''}.pdf`;
+  const otherPdfHref = `${guideBase}/guide-utilisateur-gestion-antiquites${isGuideRtl ? '' : '-ar'}.pdf`;
+  const currentHtmlHref = `${guideBase}/guide-utilisateur-gestion-antiquites${isGuideRtl ? '-ar' : ''}.html`;
 
   const jumpToPlate = useCallback(
     (chapterId: string, screenId?: string) => {
@@ -319,7 +321,7 @@ export function GuideModal({
     return GUIDE_FAQ_ITEMS.filter((faq) => {
       if (faqCategory !== 'all' && faq.category !== faqCategory) return false;
       if (!q) return true;
-      const hay = `${faq.questionFr} ${faq.answerFr} ${faq.bulletsFr.join(' ')} ${faq.questionAr} ${faq.answerAr} ${faq.bulletsAr.join(' ')}`.toLowerCase();
+      const hay = `${faq.questionFr} ${faq.answerFr} ${faq.bulletsFr.join(' ')} ${faq.questionEn} ${faq.answerEn} ${faq.bulletsEn.join(' ')} ${faq.questionAr} ${faq.answerAr} ${faq.bulletsAr.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
   }, [faqSearch, faqCategory]);
@@ -334,7 +336,7 @@ export function GuideModal({
       .filter((tok) => tok.length >= 3);
     if (tokens.length === 0) return [];
     return GUIDE_FAQ_ITEMS.map((faq) => {
-      const hay = `${faq.questionFr} ${faq.answerFr} ${faq.bulletsFr.join(' ')} ${faq.questionAr} ${faq.answerAr} ${faq.bulletsAr.join(' ')}`.toLowerCase();
+      const hay = `${faq.questionFr} ${faq.answerFr} ${faq.bulletsFr.join(' ')} ${faq.questionEn} ${faq.answerEn} ${faq.bulletsEn.join(' ')} ${faq.questionAr} ${faq.answerAr} ${faq.bulletsAr.join(' ')}`.toLowerCase();
       let score = 0;
       for (const tok of tokens) {
         if (hay.includes(tok)) score += 1;
@@ -353,7 +355,7 @@ export function GuideModal({
     if (!cleaned) return;
     const newNote: GuideDiscussionNote = {
       id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      author: noteAuthor.trim() || (isGuideRtl ? 'فريق المتجر' : 'Équipe boutique'),
+      author: noteAuthor.trim() || (isGuideRtl ? 'فريق المتجر' : isGuideEn ? 'Shop team' : 'Équipe boutique'),
       category: noteCategory,
       text: cleaned,
       createdAt: new Date().toISOString(),
@@ -400,7 +402,9 @@ export function GuideModal({
               <p className="truncate text-xs text-emerald-100">
                 {isGuideRtl
                   ? '11 فصلاً · 36 شاشة مشروحة بالأسهم + فضاء الأسئلة والمناقشة'
-                  : '11 chapitres · 36 écrans mobiles annotés + Espace FAQ & Discussion'}
+                  : isGuideEn
+                    ? '11 chapters · 36 annotated mobile screens + FAQ & Discussion'
+                    : '11 chapitres · 36 écrans mobiles annotés + Espace FAQ & Discussion'}
               </p>
             </div>
           </div>
@@ -410,7 +414,7 @@ export function GuideModal({
             <div
               className="flex items-center rounded-xl border border-white/25 bg-white/10 p-0.5 text-xs font-semibold"
               role="group"
-              aria-label={isGuideRtl ? 'لغة الدليل' : 'Langue du guide'}
+              aria-label={isGuideRtl ? 'لغة الدليل' : isGuideEn ? 'Guide language' : 'Langue du guide'}
             >
               <button
                 type="button"
@@ -426,6 +430,20 @@ export function GuideModal({
               >
                 <Languages className="h-3.5 w-3.5" />
                 <span>FR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGuideLang('en');
+                  setImgFailed(false);
+                }}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  guideLang === 'en'
+                    ? 'bg-white text-[#115E3B]'
+                    : 'text-white/90 hover:bg-white/10'
+                }`}
+              >
+                <span>EN</span>
               </button>
               <button
                 type="button"
@@ -446,7 +464,7 @@ export function GuideModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label={isGuideRtl ? 'إغلاق' : 'Fermer'}
+              aria-label={isGuideRtl ? 'إغلاق' : isGuideEn ? 'Close' : 'Fermer'}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
             >
               <X className="h-5 w-5" />
@@ -468,7 +486,11 @@ export function GuideModal({
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span>
-                {isGuideRtl ? 'الدليل المصوّر (36 شاشة)' : 'Manuel illustré (36 écrans)'}
+                {isGuideRtl
+                  ? 'الدليل المصوّر (36 شاشة)'
+                  : isGuideEn
+                    ? 'Illustrated Manual (36 screens)'
+                    : 'Manuel illustré (36 écrans)'}
               </span>
             </button>
             <button
@@ -483,8 +505,10 @@ export function GuideModal({
               <HelpCircle className="h-3.5 w-3.5" />
               <span>
                 {isGuideRtl
-                  ? 'فضاء الأسئلة والنقاش (FR / العربية)'
-                  : 'Espace Discussion & Questions (العربية / FR)'}
+                  ? 'فضاء الأسئلة والنقاش (FR / EN / العربية)'
+                  : isGuideEn
+                    ? 'Discussion & FAQ (FR / EN / العربية)'
+                    : 'Espace Discussion & Questions (العربية / EN / FR)'}
               </span>
               <span className="tabular-nums opacity-80">({totalDiscussionCount})</span>
             </button>
@@ -493,11 +517,17 @@ export function GuideModal({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <a
               href={currentPdfHref}
-              download={`guide-utilisateur-gestion-antiquites${guideLang === 'ar' ? '-ar' : ''}.pdf`}
+              download={`guide-utilisateur-gestion-antiquites${isGuideRtl ? '-ar' : ''}.pdf`}
               className="flex items-center gap-1.5 rounded-xl border border-[#115E3B]/25 bg-white px-3 py-1.5 font-semibold text-[#115E3B] transition-colors hover:bg-[#ECF7F1] whitespace-nowrap shrink-0 dark:border-[#10B981]/30 dark:bg-[#0B1611] dark:text-[#34D399] dark:hover:bg-[#132B20]"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{isGuideRtl ? 'تحميل PDF (العربية)' : 'Télécharger PDF (FR)'}</span>
+              <span>
+                {isGuideRtl
+                  ? 'تحميل PDF (العربية)'
+                  : isGuideEn
+                    ? 'Download PDF (FR)'
+                    : 'Télécharger PDF (FR)'}
+              </span>
             </a>
 
             <a
@@ -507,16 +537,22 @@ export function GuideModal({
               className="flex items-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-white px-3 py-1.5 font-semibold text-[#0B1F16] transition-colors hover:bg-[#ECF7F1] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#F2F9F5] dark:hover:bg-[#132B20]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span>{isGuideRtl ? 'نسخة HTML مستقلة' : 'HTML autonome'}</span>
+              <span>
+                {isGuideRtl
+                  ? 'نسخة HTML مستقلة'
+                  : isGuideEn
+                    ? 'Standalone HTML'
+                    : 'HTML autonome'}
+              </span>
             </a>
 
             <a
               href={otherPdfHref}
-              download={`guide-utilisateur-gestion-antiquites${guideLang === 'ar' ? '' : '-ar'}.pdf`}
+              download={`guide-utilisateur-gestion-antiquites${isGuideRtl ? '' : '-ar'}.pdf`}
               className="flex items-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-white px-3 py-1.5 font-medium text-[#335947] transition-colors hover:bg-[#ECF7F1] whitespace-nowrap shrink-0 dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#9EC0AE] dark:hover:bg-[#132B23]"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{guideLang === 'ar' ? 'PDF Français' : 'PDF العربية'}</span>
+              <span>{isGuideRtl ? 'PDF Français' : 'PDF العربية'}</span>
             </a>
           </div>
         </div>
@@ -558,7 +594,7 @@ export function GuideModal({
                         {chap.num}
                       </span>
                       <span className="truncate">
-                        {isGuideRtl ? chap.navLabelAr : chap.navLabelFr}
+                        {isGuideRtl ? chap.navLabelAr : isGuideEn ? chap.navLabelEn : chap.navLabelFr}
                       </span>
                     </span>
                     <span
@@ -594,7 +630,7 @@ export function GuideModal({
                     }`}
                   >
                     <span className="tabular-nums">{chap.num}.</span>
-                    <span>{isGuideRtl ? chap.navLabelAr : chap.navLabelFr}</span>
+                    <span>{isGuideRtl ? chap.navLabelAr : isGuideEn ? chap.navLabelEn : chap.navLabelFr}</span>
                   </button>
                 );
               })}
@@ -609,10 +645,12 @@ export function GuideModal({
                     <div className="text-xs font-bold text-[#115E3B] dark:text-[#34D399]">
                       {isGuideRtl
                         ? `الفصل ${currentChapter.num} من ${GUIDE_CHAPTERS.length}`
-                        : `Chapitre ${currentChapter.num} sur ${GUIDE_CHAPTERS.length}`}
+                        : isGuideEn
+                          ? `Chapter ${currentChapter.num} of ${GUIDE_CHAPTERS.length}`
+                          : `Chapitre ${currentChapter.num} sur ${GUIDE_CHAPTERS.length}`}
                     </div>
                     <h3 className="mt-1 text-lg font-bold text-[#0B1F16] sm:text-xl dark:text-[#F2F9F5]">
-                      {isGuideRtl ? currentChapter.titleAr : currentChapter.titleFr}
+                      {isGuideRtl ? currentChapter.titleAr : isGuideEn ? currentChapter.titleEn : currentChapter.titleFr}
                     </h3>
                   </div>
                   <div className="tabular-nums rounded-xl border border-[#DCE7E0] bg-white px-3 py-1 text-xs font-bold text-[#115E3B] dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#34D399]">
@@ -621,13 +659,15 @@ export function GuideModal({
                 </div>
 
                 <p className="mt-2 text-xs leading-relaxed text-[#335947] sm:text-sm dark:text-[#9EC0AE]">
-                  {isGuideRtl ? currentChapter.introAr : currentChapter.introFr}
+                  {isGuideRtl ? currentChapter.introAr : isGuideEn ? currentChapter.introEn : currentChapter.introFr}
                 </p>
 
                 <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(isGuideRtl
                     ? currentChapter.highlightsAr
-                    : currentChapter.highlightsFr
+                    : isGuideEn
+                      ? currentChapter.highlightsEn
+                      : currentChapter.highlightsFr
                   ).map((hl, idx) => (
                     <li
                       key={idx}
@@ -660,7 +700,7 @@ export function GuideModal({
                           }`}
                         >
                           <span className="tabular-nums me-1">{pIdx + 1}.</span>
-                          {isGuideRtl ? plate.titleAr : plate.titleFr}
+                          {isGuideRtl ? plate.titleAr : isGuideEn ? plate.titleEn : plate.titleFr}
                         </button>
                       );
                     })}
@@ -675,13 +715,17 @@ export function GuideModal({
                       <span>
                         {isGuideRtl
                           ? currentChapter.qrWarningBox.titleAr
-                          : currentChapter.qrWarningBox.titleFr}
+                          : isGuideEn
+                            ? currentChapter.qrWarningBox.titleEn
+                            : currentChapter.qrWarningBox.titleFr}
                       </span>
                     </div>
                     <ul className="mt-2 space-y-1 text-xs">
                       {(isGuideRtl
                         ? currentChapter.qrWarningBox.itemsAr
-                        : currentChapter.qrWarningBox.itemsFr
+                        : isGuideEn
+                          ? currentChapter.qrWarningBox.itemsEn
+                          : currentChapter.qrWarningBox.itemsFr
                       ).map((item, idx) => (
                         <li key={idx} className="leading-relaxed">
                           • {item}
@@ -696,10 +740,10 @@ export function GuideModal({
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                 <div>
                   <h4 className="text-base font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                    {isGuideRtl ? currentPlate.titleAr : currentPlate.titleFr}
+                    {isGuideRtl ? currentPlate.titleAr : isGuideEn ? currentPlate.titleEn : currentPlate.titleFr}
                   </h4>
                   <p className="text-xs text-[#335947] dark:text-[#9EC0AE]">
-                    {isGuideRtl ? currentPlate.subtitleAr : currentPlate.subtitleFr}
+                    {isGuideRtl ? currentPlate.subtitleAr : isGuideEn ? currentPlate.subtitleEn : currentPlate.subtitleFr}
                   </p>
                 </div>
                 <span className="text-xs font-medium text-[#335947] dark:text-[#9EC0AE]">
@@ -800,14 +844,14 @@ export function GuideModal({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <h5 className="text-sm font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                                {isGuideRtl ? step.titleAr : step.titleFr}
+                                {isGuideRtl ? step.titleAr : isGuideEn ? step.titleEn : step.titleFr}
                               </h5>
                               <span className="tabular-nums shrink-0 text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
                                 {t.guideStepLabel} {step.num}
                               </span>
                             </div>
                             <p className="mt-1 text-xs leading-relaxed text-[#335947] dark:text-[#9EC0AE]">
-                              {isGuideRtl ? step.textAr : step.textFr}
+                              {isGuideRtl ? step.textAr : isGuideEn ? step.textEn : step.textFr}
                             </p>
 
                             {/* CSS-free SVG Zoom Loupe */}
@@ -817,7 +861,7 @@ export function GuideModal({
                                   viewBox={`${zoom.x} ${zoom.y} ${zoom.w} ${zoom.h}`}
                                   className="h-24 w-full object-cover"
                                   preserveAspectRatio="xMidYMid slice"
-                                  aria-label={isGuideRtl ? zoom.captionAr : zoom.captionFr}
+                                  aria-label={isGuideRtl ? zoom.captionAr : isGuideEn ? zoom.captionEn : zoom.captionFr}
                                 >
                                   <image
                                     href={screenSrc}
@@ -829,7 +873,7 @@ export function GuideModal({
                                   />
                                 </svg>
                                 <div className="border-t border-[#DCE7E0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#115E3B] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399]">
-                                  {isGuideRtl ? zoom.captionAr : zoom.captionFr}
+                                  {isGuideRtl ? zoom.captionAr : isGuideEn ? zoom.captionEn : zoom.captionFr}
                                 </div>
                               </div>
                             )}
@@ -846,7 +890,7 @@ export function GuideModal({
                     {!imgFailed ? (
                       <img
                         src={screenSrc}
-                        alt={isGuideRtl ? currentPlate.titleAr : currentPlate.titleFr}
+                        alt={isGuideRtl ? currentPlate.titleAr : isGuideEn ? currentPlate.titleEn : currentPlate.titleFr}
                         onLoad={recomputeArrows}
                         onError={() => setImgFailed(true)}
                         referrerPolicy="no-referrer"
@@ -856,7 +900,7 @@ export function GuideModal({
                       <div className="flex h-full w-full flex-col items-center justify-center bg-[#0F2119] p-6 text-center text-white">
                         <BookOpen className="mb-3 h-10 w-10 text-[#34D399]" />
                         <p className="text-sm font-bold">
-                          {isGuideRtl ? currentPlate.titleAr : currentPlate.titleFr}
+                          {isGuideRtl ? currentPlate.titleAr : isGuideEn ? currentPlate.titleEn : currentPlate.titleFr}
                         </p>
                         <p className="mt-1 text-xs text-[#9EC0AE]">
                           {currentPlate.screenId}.webp
@@ -950,7 +994,9 @@ export function GuideModal({
                     placeholder={
                       isGuideRtl
                         ? 'ابحث في الأسئلة الشائعة (QR، الصندوق، المزامنة، الترخيص...)'
-                        : 'Rechercher dans la FAQ (QR, caisse, synchronisation, licence...)'
+                        : isGuideEn
+                          ? 'Search the FAQ (QR, POS, sync, license...)'
+                          : 'Rechercher dans la FAQ (QR, caisse, synchronisation, licence...)'
                     }
                     className="w-full rounded-xl border border-[#DCE7E0] bg-white py-2.5 pe-4 ps-10 text-sm text-[#0B1F16] placeholder-[#64748B] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#F2F9F5]"
                   />
@@ -970,7 +1016,7 @@ export function GuideModal({
                             : 'border-[#DCE7E0] bg-white text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#9EC0AE] dark:hover:bg-[#132B20]'
                         }`}
                       >
-                        {isGuideRtl ? CATEGORY_LABELS[cat].ar : CATEGORY_LABELS[cat].fr}
+                        {isGuideRtl ? CATEGORY_LABELS[cat].ar : isGuideEn ? CATEGORY_LABELS[cat].en : CATEGORY_LABELS[cat].fr}
                       </button>
                     );
                   })}
@@ -982,14 +1028,18 @@ export function GuideModal({
                 <h3 className="text-sm font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                   {isGuideRtl
                     ? `الأسئلة الشائعة (${filteredFaqs.length})`
-                    : `Questions fréquentes (${filteredFaqs.length})`}
+                    : isGuideEn
+                      ? `Frequently Asked Questions (${filteredFaqs.length})`
+                      : `Questions fréquentes (${filteredFaqs.length})`}
                 </h3>
 
                 {filteredFaqs.length === 0 ? (
                   <div className="rounded-2xl border border-[#DCE7E0] bg-white p-6 text-center text-xs text-[#335947] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#9EC0AE]">
                     {isGuideRtl
                       ? 'لا توجد نتائج مطابقة لبحثك. يمكنك طرح سؤالك أدناه في ملاحظات الفريق.'
-                      : 'Aucune question FAQ ne correspond à cette recherche. Posez votre question dans les notes ci-dessous.'}
+                      : isGuideEn
+                        ? 'No FAQ matches your search. Post your question in the team notes below.'
+                        : 'Aucune question FAQ ne correspond à cette recherche. Posez votre question dans les notes ci-dessous.'}
                   </div>
                 ) : (
                   filteredFaqs.map((faq) => (
@@ -1001,20 +1051,28 @@ export function GuideModal({
                         <span>
                           {isGuideRtl
                             ? CATEGORY_LABELS[faq.category].ar
-                            : CATEGORY_LABELS[faq.category].fr}
+                            : isGuideEn
+                              ? CATEGORY_LABELS[faq.category].en
+                              : CATEGORY_LABELS[faq.category].fr}
                         </span>
                         <span aria-hidden="true"> · </span>
-                        <span>{isGuideRtl ? 'إجابة موثّقة' : 'Réponse officielle'}</span>
+                        <span>
+                          {isGuideRtl
+                            ? 'إجابة موثّقة'
+                            : isGuideEn
+                              ? 'Official answer'
+                              : 'Réponse officielle'}
+                        </span>
                       </div>
                       <h4 className="mt-1 text-sm font-bold text-[#115E3B] dark:text-[#34D399]">
-                        {isGuideRtl ? faq.questionAr : faq.questionFr}
+                        {isGuideRtl ? faq.questionAr : isGuideEn ? faq.questionEn : faq.questionFr}
                       </h4>
                       <p className="mt-1.5 text-xs leading-relaxed text-[#0B1F16] sm:text-sm dark:text-[#E2F1E9]">
-                        {isGuideRtl ? faq.answerAr : faq.answerFr}
+                        {isGuideRtl ? faq.answerAr : isGuideEn ? faq.answerEn : faq.answerFr}
                       </p>
-                      {(isGuideRtl ? faq.bulletsAr : faq.bulletsFr).length > 0 && (
+                      {(isGuideRtl ? faq.bulletsAr : isGuideEn ? faq.bulletsEn : faq.bulletsFr).length > 0 && (
                         <ul className="mt-2 space-y-1 text-xs text-[#335947] dark:text-[#9EC0AE]">
-                          {(isGuideRtl ? faq.bulletsAr : faq.bulletsFr).map((b, bIdx) => (
+                          {(isGuideRtl ? faq.bulletsAr : isGuideEn ? faq.bulletsEn : faq.bulletsFr).map((b, bIdx) => (
                             <li key={bIdx} className="leading-relaxed">
                               • {b}
                             </li>
@@ -1035,7 +1093,9 @@ export function GuideModal({
                             <span>
                               {isGuideRtl
                                 ? 'عرض الشاشة المشروحة'
-                                : "Voir l'écran illustré"}
+                                : isGuideEn
+                                  ? 'View illustrated screen'
+                                  : "Voir l'écran illustré"}
                             </span>
                           </button>
                         )}
@@ -1049,7 +1109,13 @@ export function GuideModal({
                             className="flex items-center gap-1.5 rounded-xl bg-[#115E3B] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]"
                           >
                             <Play className="h-3.5 w-3.5" />
-                            <span>{isGuideRtl ? 'جرّب الآن' : 'Essayer'}</span>
+                            <span>
+                              {isGuideRtl
+                                ? 'جرّب الآن'
+                                : isGuideEn
+                                  ? 'Try now'
+                                  : 'Essayer'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -1065,7 +1131,9 @@ export function GuideModal({
                   <span>
                     {isGuideRtl
                       ? 'أسئلة وملاحظات الفريق (محفوظة محلياً)'
-                      : "Questions & Notes d'équipe (sauvegardées localement)"}
+                      : isGuideEn
+                        ? 'Team Questions & Notes (saved locally)'
+                        : "Questions & Notes d'équipe (sauvegardées localement)"}
                   </span>
                 </h3>
 
@@ -1078,7 +1146,9 @@ export function GuideModal({
                       placeholder={
                         isGuideRtl
                           ? 'الاسم أو البائع (اختياري)'
-                          : 'Nom / Vendeur (optionnel)'
+                          : isGuideEn
+                            ? 'Name / Seller (optional)'
+                            : 'Nom / Vendeur (optionnel)'
                       }
                       className="rounded-xl border border-[#DCE7E0] bg-white px-3 py-2 text-xs text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#F2F9F5]"
                     />
@@ -1093,7 +1163,7 @@ export function GuideModal({
                         .filter((c): c is GuideFaqItem['category'] => c !== 'all')
                         .map((c) => (
                           <option key={c} value={c}>
-                            {isGuideRtl ? CATEGORY_LABELS[c].ar : CATEGORY_LABELS[c].fr}
+                            {isGuideRtl ? CATEGORY_LABELS[c].ar : isGuideEn ? CATEGORY_LABELS[c].en : CATEGORY_LABELS[c].fr}
                           </option>
                         ))}
                     </select>
@@ -1106,7 +1176,9 @@ export function GuideModal({
                     placeholder={
                       isGuideRtl
                         ? 'اكتب سؤالاً أو ملاحظة حول الاستخدام للفريق...'
-                        : 'Écrivez une question, procédure interne ou remarque pour votre équipe...'
+                        : isGuideEn
+                          ? 'Write a question, internal procedure, or note for your team...'
+                          : 'Écrivez une question, procédure interne ou remarque pour votre équipe...'
                     }
                     className="w-full rounded-xl border border-[#DCE7E0] bg-white p-3 text-xs text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#F2F9F5]"
                   />
@@ -1119,7 +1191,9 @@ export function GuideModal({
                         <span>
                           {isGuideRtl
                             ? 'إجابات مقترحة في الدليل:'
-                            : 'Réponses suggérées dans le guide :'}
+                            : isGuideEn
+                              ? 'Suggested answers in the guide:'
+                              : 'Réponses suggérées dans le guide :'}
                         </span>
                       </div>
                       <div className="mt-2 space-y-1.5">
@@ -1133,7 +1207,7 @@ export function GuideModal({
                             }
                             className="block w-full rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 py-1.5 text-start text-xs font-medium text-[#0B1F16] transition-colors hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
                           >
-                            {isGuideRtl ? s.questionAr : s.questionFr}
+                            {isGuideRtl ? s.questionAr : isGuideEn ? s.questionEn : s.questionFr}
                           </button>
                         ))}
                       </div>
@@ -1145,7 +1219,11 @@ export function GuideModal({
                     disabled={!noteText.trim()}
                     className="rounded-xl bg-[#115E3B] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#0D4A2E] disabled:opacity-50 dark:bg-[#10B981] dark:text-[#052E1C]"
                   >
-                    {isGuideRtl ? 'حفظ السؤال / الملاحظة' : 'Enregistrer la question / note'}
+                    {isGuideRtl
+                      ? 'حفظ السؤال / الملاحظة'
+                      : isGuideEn
+                        ? 'Save question / note'
+                        : 'Enregistrer la question / note'}
                   </button>
                 </form>
 
@@ -1155,7 +1233,9 @@ export function GuideModal({
                     <p className="text-xs text-[#335947] dark:text-[#9EC0AE]">
                       {isGuideRtl
                         ? 'لا توجد ملاحظات مسجلة بعد. أضف أول سؤال لفريقك أعلاه.'
-                        : "Aucune note d'équipe enregistrée pour le moment."}
+                        : isGuideEn
+                          ? 'No team notes saved yet.'
+                          : "Aucune note d'équipe enregistrée pour le moment."}
                     </p>
                   ) : (
                     notes.map((n) => (
@@ -1172,12 +1252,14 @@ export function GuideModal({
                             <span>
                               {isGuideRtl
                                 ? CATEGORY_LABELS[n.category].ar
-                                : CATEGORY_LABELS[n.category].fr}
+                                : isGuideEn
+                                  ? CATEGORY_LABELS[n.category].en
+                                  : CATEGORY_LABELS[n.category].fr}
                             </span>
                             <span aria-hidden="true"> · </span>
                             <span className="tabular-nums">
                               {new Date(n.createdAt).toLocaleDateString(
-                                isGuideRtl ? 'ar-MA' : 'fr-FR'
+                                isGuideRtl ? 'ar-MA' : isGuideEn ? 'en-US' : 'fr-FR'
                               )}
                             </span>
                           </div>
@@ -1196,16 +1278,20 @@ export function GuideModal({
                                 {n.resolved
                                   ? isGuideRtl
                                     ? 'تمت الإجابة'
-                                    : 'Résolu'
+                                    : isGuideEn
+                                      ? 'Resolved'
+                                      : 'Résolu'
                                   : isGuideRtl
                                     ? 'تحديد كمُجاب'
-                                    : 'Marquer résolu'}
+                                    : isGuideEn
+                                      ? 'Mark resolved'
+                                      : 'Marquer résolu'}
                               </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => deleteNote(n.id)}
-                              aria-label={isGuideRtl ? 'حذف' : 'Supprimer'}
+                              aria-label={isGuideRtl ? 'حذف' : isGuideEn ? 'Delete' : 'Supprimer'}
                               className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-300"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1270,7 +1356,7 @@ export function GuideModal({
               onClick={onClose}
               className="flex min-h-[40px] items-center rounded-xl border border-[#DCE7E0] bg-white px-4 text-xs font-semibold text-[#335947] transition-colors hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0B1611] dark:text-[#9EC0AE]"
             >
-              {isGuideRtl ? 'إغلاق' : 'Fermer'}
+              {isGuideRtl ? 'إغلاق' : isGuideEn ? 'Close' : 'Fermer'}
             </button>
           </div>
         </footer>

@@ -91,6 +91,18 @@ export function buildShareText(product: Product, currency: string, lang: Languag
       .filter(Boolean)
       .join('\n');
   }
+  if (lang === 'en') {
+    const dims = `L ${product.lengthCm} × W ${product.widthCm} × H ${product.heightCm} cm (Thick. ${product.thicknessCm} cm · ${product.piecesCount} pc(s))`;
+    return [
+      `Antiques Manager — [${product.code}]`,
+      product.name,
+      product.description ? `\n${product.description}` : '',
+      `\nDimensions: ${dims}`,
+      `Selling price: ${priceText}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   const dims = `L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm (Ép. ${product.thicknessCm} cm · ${product.piecesCount} pièce(s))`;
   return [
     `Gestion Antiquités — [${product.code}]`,
@@ -655,7 +667,11 @@ export async function renderProductShareCardBlob(
   ctx.font = 'bold 40px Georgia, serif';
   ctx.textAlign = isRtl ? 'right' : 'left';
   ctx.direction = isRtl ? 'rtl' : 'ltr';
-  ctx.fillText(isRtl ? 'إدارة التحف' : 'Gestion Antiquités', headerAnchorX, 68);
+  ctx.fillText(
+    isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités',
+    headerAnchorX,
+    68
+  );
 
   ctx.font = '600 24px monospace';
   ctx.fillStyle = '#D1FAE5';
@@ -728,6 +744,8 @@ export async function renderProductShareCardBlob(
   ctx.font = '600 24px sans-serif';
   const dimText = isRtl
     ? `الأبعاد: ${product.lengthCm} × ${product.widthCm} × ${product.heightCm} سم · السماكة: ${product.thicknessCm} سم · ${product.piecesCount} قطع`
+    : lang === 'en'
+    ? `Dimensions: L ${product.lengthCm} × W ${product.widthCm} × H ${product.heightCm} cm · Thick. ${product.thicknessCm} cm · ${product.piecesCount} pc(s)`
     : `Dimensions : L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm · Ép. ${product.thicknessCm} cm · ${product.piecesCount} pièce(s)`;
   ctx.fillText(dimText, specPadX, cursorY + 38);
 
@@ -735,6 +753,8 @@ export async function renderProductShareCardBlob(
   ctx.font = '500 22px sans-serif';
   const metaText = isRtl
     ? `الرمز: ${product.code} · الكمية المتوفرة: ${product.quantity}`
+    : lang === 'en'
+    ? `Reference: ${product.code} · Available qty: ${product.quantity}`
     : `Référence : ${product.code} · Quantité disponible : ${product.quantity}`;
   ctx.fillText(metaText, specPadX, cursorY + 72);
 
@@ -764,6 +784,8 @@ export async function renderProductShareCardBlob(
   ctx.fillText(
     isRtl
       ? `إدارة التحف · بطاقة منتج (${product.code})`
+      : lang === 'en'
+      ? `Antiques Manager · Item sheet (${product.code})`
       : `Gestion Antiquités · Fiche produit (${product.code})`,
     textX,
     footerY
@@ -804,6 +826,9 @@ export function buildDefaultHashtags(product: Product, lang: Language): string {
   const codeTag = `#${sanitizeAsciiFilenamePart(product.code || 'Antiquite', 'Antiquite')}`;
   if (lang === 'ar') {
     return `#تحف #أنتيكات #تراث_مغربي #صناعة_تقليدية #ديكور_تراثي ${codeTag}`;
+  }
+  if (lang === 'en') {
+    return `#Antiques #MoroccanCraft #Heritage #VintageDecor #CollectorPiece ${codeTag}`;
   }
   return `#Antiquités #ArtisanatMarocain #Patrimoine #DécorationAncienne #ObjetDArt ${codeTag}`;
 }
@@ -876,7 +901,11 @@ export async function generateProductReelVideo(
     ctx.textAlign = isRtl ? 'right' : 'left';
     ctx.direction = isRtl ? 'rtl' : 'ltr';
     const anchorX = isRtl ? W - 44 : 44;
-    ctx.fillText(isRtl ? 'إدارة التحف' : 'Gestion Antiquités', anchorX, 74);
+    ctx.fillText(
+      isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités',
+      anchorX,
+      74
+    );
 
     ctx.fillStyle = '#A7F3D0';
     ctx.font = '600 24px monospace';
@@ -944,6 +973,8 @@ export async function generateProductReelVideo(
     ctx.font = '600 22px sans-serif';
     const dims = isRtl
       ? `${product.lengthCm} × ${product.widthCm} × ${product.heightCm} سم`
+      : lang === 'en'
+      ? `L ${product.lengthCm} × W ${product.widthCm} × H ${product.heightCm} cm`
       : `L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm`;
     ctx.fillText(dims, cardAnchor, 1190);
     ctx.restore();

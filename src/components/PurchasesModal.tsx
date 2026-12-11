@@ -84,6 +84,7 @@ export function PurchasesModal({
 }: PurchasesModalProps) {
   const t = translations[lang];
   const isAr = lang === 'ar';
+  const isEn = lang === 'en';
   const today = new Date().toISOString().slice(0, 10);
   const perms = permissions || createFullPermissions();
 
@@ -255,12 +256,24 @@ export function PurchasesModal({
   const handleSaveBe = async (andPrint: boolean) => {
     const cleanProductName = beProductName.trim();
     if (!cleanProductName) {
-      setErrorMsg(isAr ? 'أدخل اسم المنتج أو اختره من القائمة.' : 'Saisissez ou sélectionnez un produit.');
+      setErrorMsg(
+        isAr
+          ? 'أدخل اسم المنتج أو اختره من القائمة.'
+          : isEn
+          ? 'Enter or select a product.'
+          : 'Saisissez ou sélectionnez un produit.'
+      );
       return;
     }
     const qty = Math.floor(Number(beQuantity) || 0);
     if (!Number.isFinite(qty) || qty <= 0) {
-      setErrorMsg(isAr ? 'أدخل كمية صالحة أكبر من صفر.' : 'Saisissez une quantité valide (> 0).');
+      setErrorMsg(
+        isAr
+          ? 'أدخل كمية صالحة أكبر من صفر.'
+          : isEn
+          ? 'Enter a valid quantity (> 0).'
+          : 'Saisissez une quantité valide (> 0).'
+      );
       return;
     }
 
@@ -322,7 +335,13 @@ export function PurchasesModal({
       .filter((i) => i.productName && i.quantity > 0);
 
     if (validItems.length === 0) {
-      setErrorMsg(isAr ? 'أضف منتجاً واحداً على الأقل.' : 'Ajoutez au moins un article valide.');
+      setErrorMsg(
+        isAr
+          ? 'أضف منتجاً واحداً على الأقل.'
+          : isEn
+          ? 'Add at least one valid item.'
+          : 'Ajoutez au moins un article valide.'
+      );
       return;
     }
 
@@ -332,6 +351,8 @@ export function PurchasesModal({
         setErrorMsg(
           isAr
             ? 'أدخل رقم الشيك/الكمبيالة أو البنك لتتبعه في المحفظة.'
+            : isEn
+            ? 'Enter the check/bill number or bank for portfolio tracking.'
             : 'Renseignez le numéro ou la banque pour le suivi dans le portefeuille.'
         );
         return;
@@ -602,7 +623,7 @@ export function PurchasesModal({
                     type="text"
                     value={shippedTo}
                     onChange={(e) => setShippedTo(e.target.value)}
-                    placeholder={warehouses[0]?.name || 'Magasin / Entrepôt'}
+                    placeholder={warehouses[0]?.name || (isAr ? 'المتجر / المستودع' : isEn ? 'Shop / Warehouse' : 'Magasin / Entrepôt')}
                     className={inputClass}
                   />
                 </div>
@@ -705,7 +726,7 @@ export function PurchasesModal({
                     className="flex min-h-[38px] items-center gap-1 rounded-lg border border-[#DCE7E0] bg-white px-3 text-xs font-semibold text-[#115E3B] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399]"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>{isAr ? 'إضافة سطر' : 'Ajouter ligne'}</span>
+                    <span>{isAr ? 'إضافة سطر' : isEn ? 'Add line' : 'Ajouter ligne'}</span>
                   </button>
                 </div>
 
@@ -743,7 +764,7 @@ export function PurchasesModal({
                         }}
                         className={inputClass}
                       >
-                        <option value="">{isAr ? '— منتج مخصص —' : '— Saisie libre —'}</option>
+                        <option value="">{isAr ? '— منتج مخصص —' : isEn ? '— Custom item —' : '— Saisie libre —'}</option>
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.code} · {p.name}
@@ -769,7 +790,7 @@ export function PurchasesModal({
                     </div>
                     <div className="sm:col-span-3">
                       <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                        Désignation *
+                        {isAr ? 'التسمية *' : isEn ? 'Description *' : 'Désignation *'}
                       </label>
                       <input
                         type="text"
@@ -799,7 +820,7 @@ export function PurchasesModal({
                     </div>
                     <div className="sm:col-span-1">
                       <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                        Qté
+                        {isAr ? 'الكمية' : isEn ? 'Qty' : 'Qté'}
                       </label>
                       <input
                         type="number"
@@ -817,7 +838,7 @@ export function PurchasesModal({
                     <div className="sm:col-span-2 flex items-end gap-1.5">
                       <div className="flex-1">
                         <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                          P.U. ({currency})
+                          {isAr ? `س.و. (${currency})` : isEn ? `Unit Price (${currency})` : `P.U. (${currency})`}
                         </label>
                         <input
                           type="number"
@@ -990,7 +1011,7 @@ export function PurchasesModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {isAr ? 'ربط بأمر شراء (BC)' : 'Associer un BC existant'}
+                    {isAr ? 'ربط بأمر شراء (BC)' : isEn ? 'Link existing PO (BC)' : 'Associer un BC existant'}
                   </label>
                   <select
                     value={beSelectedBcId}
@@ -1019,7 +1040,7 @@ export function PurchasesModal({
                     }}
                     className={inputClass}
                   >
-                    <option value="">{isAr ? '— اختياري —' : '— Saisie manuelle —'}</option>
+                    <option value="">{isAr ? '— اختياري —' : isEn ? '— Manual entry —' : '— Saisie manuelle —'}</option>
                     {purchaseOrders.map((po) => (
                       <option key={po.id} value={po.id}>
                         {po.bcNumber} · {po.supplierName}
@@ -1088,7 +1109,7 @@ export function PurchasesModal({
                     onChange={(e) => setBeWarehouseId(e.target.value)}
                     className={inputClass}
                   >
-                    <option value="">{isAr ? '— بدون مستودع —' : '— Aucun —'}</option>
+                    <option value="">{isAr ? '— بدون مستودع —' : isEn ? '— None —' : '— Aucun —'}</option>
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>
                         {w.name}
@@ -1122,7 +1143,7 @@ export function PurchasesModal({
                     }}
                     className={inputClass}
                   >
-                    <option value="">{isAr ? '— منتج مخصص / إدخال حر —' : '— Saisie libre —'}</option>
+                    <option value="">{isAr ? '— منتج مخصص / إدخال حر —' : isEn ? '— Custom item —' : '— Saisie libre —'}</option>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.code} · {p.name}
@@ -1144,19 +1165,19 @@ export function PurchasesModal({
                 </div>
                 <div className="sm:col-span-3">
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {isAr ? 'اسم المنتج *' : 'Désignation *'}
+                    {isAr ? 'اسم المنتج *' : isEn ? 'Description *' : 'Désignation *'}
                   </label>
                   <input
                     type="text"
                     value={beProductName}
                     onChange={(e) => setBeProductName(e.target.value)}
-                    placeholder={isAr ? 'اسم المنتج...' : 'Nom de l’article...'}
+                    placeholder={isAr ? 'اسم المنتج...' : isEn ? 'Item name...' : 'Nom de l’article...'}
                     className={inputClass}
                   />
                 </div>
                 <div className="sm:col-span-1">
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {isAr ? 'الكمية *' : 'Qté *'}
+                    {isAr ? 'الكمية *' : isEn ? 'Qty *' : 'Qté *'}
                   </label>
                   <input
                     type="number"
@@ -1169,7 +1190,7 @@ export function PurchasesModal({
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {isAr ? `السعر (${currency})` : `Coût (${currency})`}
+                    {isAr ? `السعر (${currency})` : isEn ? `Cost (${currency})` : `Coût (${currency})`}
                   </label>
                   <input
                     type="number"
@@ -1203,12 +1224,14 @@ export function PurchasesModal({
                     type="text"
                     value={beNotes}
                     onChange={(e) => setBeNotes(e.target.value)}
-                    placeholder={isAr ? 'ملاحظات اختيارية...' : 'Remarques éventuelles...'}
+                    placeholder={isAr ? 'ملاحظات اختيارية...' : isEn ? 'Optional notes...' : 'Remarques éventuelles...'}
                     className={inputClass}
                   />
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-[#115E3B]/30 bg-white px-3.5 py-2.5 text-xs tabular-nums dark:border-[#10B981]/30 dark:bg-[#0F2119]">
-                  <span className="font-semibold text-[#335947] dark:text-[#9EC0AE]">Total</span>
+                  <span className="font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                    {isAr ? 'المجموع' : 'Total'}
+                  </span>
                   <span className="text-sm font-extrabold text-[#115E3B] dark:text-[#34D399]">
                     {formatCurrency(
                       convertToMad(
@@ -1251,7 +1274,7 @@ export function PurchasesModal({
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={isAr ? 'بحث...' : 'Rechercher par N°, fournisseur, devis...'}
+                  placeholder={isAr ? 'بحث...' : isEn ? 'Search by No., supplier, quote...' : 'Rechercher par N°, fournisseur, devis...'}
                   className={`${inputClass} ps-10`}
                 />
               </div>
@@ -1259,7 +1282,11 @@ export function PurchasesModal({
               {tab === 'bc' ? (
                 filteredPos.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-[#DCE7E0] p-8 text-center text-sm text-[#6B8A79] dark:border-[#1E3A2D]">
-                    {isAr ? 'لا توجد أوامر شراء مسجلة' : 'Aucun bon de commande (BC) enregistré.'}
+                    {isAr
+                      ? 'لا توجد أوامر شراء مسجلة'
+                      : isEn
+                      ? 'No purchase orders (PO) recorded.'
+                      : 'Aucun bon de commande (BC) enregistré.'}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1286,7 +1313,8 @@ export function PurchasesModal({
                             {po.bcNumber} · {po.supplierName}
                           </div>
                           <div className="text-xs text-[#335947] dark:text-[#9EC0AE] tabular-nums">
-                            {po.orderDate} · {po.items.length} art. · TTC:{' '}
+                            {po.orderDate} · {po.items.length} {isAr ? 'منتج' : isEn ? 'item(s)' : 'art.'} ·{' '}
+                            {isAr ? 'شامل الضريبة' : isEn ? 'Incl. Tax' : 'TTC'}:{' '}
                             <strong className="text-[#115E3B] dark:text-[#34D399]">
                               {formatCurrency(displayTtc, currency, lang)}
                             </strong>
@@ -1329,7 +1357,11 @@ export function PurchasesModal({
                 )
               ) : filteredBes.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#DCE7E0] p-8 text-center text-sm text-[#6B8A79] dark:border-[#1E3A2D]">
-                  {isAr ? 'لا توجد أوصول إدخال مسجلة' : "Aucun bon d'entrée (BE) enregistré."}
+                  {isAr
+                    ? 'لا توجد أوصول إدخال مسجلة'
+                    : isEn
+                    ? 'No entry slips (BE) recorded.'
+                    : "Aucun bon d'entrée (BE) enregistré."}
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1347,8 +1379,8 @@ export function PurchasesModal({
                           </span>
                         </div>
                         <div className="text-xs text-[#335947] dark:text-[#9EC0AE] tabular-nums">
-                          {be.entryDate} · {be.supplierName || '—'} · {be.warehouseName || '—'} · Qté:{' '}
-                          {formatNumber(be.quantity, lang)}
+                          {be.entryDate} · {be.supplierName || '—'} · {be.warehouseName || '—'} ·{' '}
+                          {isAr ? 'الكمية' : isEn ? 'Qty' : 'Qté'}: {formatNumber(be.quantity, lang)}
                         </div>
                         {(be.createdByUserName || be.branchName) && (
                           <div className="text-[11px] text-[#335947] dark:text-[#9EC0AE]">

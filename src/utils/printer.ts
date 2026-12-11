@@ -111,7 +111,7 @@ export async function linkBluetoothPrinter(): Promise<
     activeBtCharacteristic = writableChar;
     return {
       ok: true,
-      printerName: device.name?.trim() || 'Imprimante Bluetooth ESC/POS',
+      printerName: device.name?.trim() || 'Bluetooth ESC/POS Printer',
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'NotFoundError') {
@@ -168,7 +168,10 @@ async function renderMonochromeStickerRaster(
   ctx.textAlign = 'center';
   ctx.font = 'bold 20px sans-serif';
   ctx.fillText(
-    (storeName.trim() || (lang === 'ar' ? 'إدارة التحف' : 'Gestion Antiquités')).slice(0, 26),
+    (
+      storeName.trim() ||
+      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+    ).slice(0, 26),
     widthPx / 2,
     26
   );
@@ -314,7 +317,9 @@ export async function printThermalTicketBluetooth(
     const taxIf = (companySettings.companyIf || '').trim();
     const cnss = (companySettings.companyCnss || '').trim();
     if (addr) ticketCompanyLines.push(addr);
-    const phones = [mob && `Mob:${mob}`, wa && `WA:${wa}`, fix && `Tél:${fix}`].filter(Boolean).join(' ');
+    const phones = [mob && `Mob:${mob}`, wa && `WA:${wa}`, fix && `${lang === 'en' ? 'Tel' : 'Tél'}:${fix}`]
+      .filter(Boolean)
+      .join(' ');
     if (phones) ticketCompanyLines.push(phones);
     if (web) ticketCompanyLines.push(web);
     const legal = [rc && `RC:${rc}`, ice && `ICE:${ice}`, taxIf && `IF:${taxIf}`, cnss && `CNSS:${cnss}`]
@@ -340,7 +345,10 @@ export async function printThermalTicketBluetooth(
   ctx.textAlign = 'center';
   ctx.font = 'bold 24px sans-serif';
   ctx.fillText(
-    (storeName.trim() || (isAr ? 'إدارة التحف' : 'Gestion Antiquités')).slice(0, 28),
+    (
+      storeName.trim() ||
+      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+    ).slice(0, 28),
     widthPx / 2,
     y
   );
@@ -350,14 +358,32 @@ export async function printThermalTicketBluetooth(
   const isCopy = (invoice.printCount || 0) > 0;
   ctx.font = 'bold 18px monospace';
   ctx.fillText(
-    `${isBl ? (isAr ? 'بيان تسليم' : 'BON DE LIVRAISON') : (isAr ? 'فاتورة' : 'FACTURE')} ${invoice.invoiceNumber}${isCopy ? (isAr ? ' [نسخة]' : ' [COPIE]') : ''}`,
+    `${
+      isBl
+        ? isAr
+          ? 'بيان تسليم'
+          : lang === 'en'
+          ? 'DELIVERY NOTE'
+          : 'BON DE LIVRAISON'
+        : isAr
+        ? 'فاتورة'
+        : lang === 'en'
+        ? 'INVOICE'
+        : 'FACTURE'
+    } ${invoice.invoiceNumber}${isCopy ? (isAr ? ' [نسخة]' : lang === 'en' ? ' [COPY]' : ' [COPIE]') : ''}`,
     widthPx / 2,
     y
   );
   y += 24;
 
   ctx.font = '15px sans-serif';
-  ctx.fillText(`${invoice.saleDate} · ${invoice.customerName || (isAr ? 'زبون عابر' : 'Client de passage')}`, widthPx / 2, y);
+  ctx.fillText(
+    `${invoice.saleDate} · ${
+      invoice.customerName || (isAr ? 'زبون عابر' : lang === 'en' ? 'Walk-in customer' : 'Client de passage')
+    }`,
+    widthPx / 2,
+    y
+  );
   y += 18;
 
   ctx.strokeStyle = '#000000';
@@ -389,24 +415,27 @@ export async function printThermalTicketBluetooth(
 
   ctx.textAlign = 'left';
   ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`TOTAL (${invoice.quantity} art.)`, 10, y);
+  ctx.fillText(`TOTAL (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : 'art.'})`, 10, y);
   ctx.textAlign = 'right';
   ctx.fillText(formatCurrency(invoice.totalPrice, currency, lang), widthPx - 10, y);
   y += 24;
 
   const payNames: Record<string, string> = isAr
     ? { cash: 'نقداً', check: 'شيك', bill_of_exchange: 'كمبيالة', card: 'بطاقة', credit: 'آجل', transfer: 'تحويل', other: 'أخرى' }
+    : lang === 'en'
+    ? { cash: 'Cash', check: 'Check', bill_of_exchange: 'Note', card: 'Card', credit: 'Credit', transfer: 'Transfer', other: 'Other' }
     : { cash: 'Espèces', check: 'Chèque', bill_of_exchange: 'Lettre de change', card: 'Carte bancaire', credit: 'Crédit', transfer: 'Virement', other: 'Autre' };
+  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : 'MODE DE PAIEMENT';
   const payLines =
     splits.length > 1
       ? [
-          `${isAr ? 'طريقة الدفع' : 'MODE DE PAIEMENT'} :`,
+          `${payModePrefix} :`,
           ...splits.map(
             (s) => `${payNames[s.method] || s.method} .... ${formatCurrency(s.amount, currency, lang)}`
           ),
         ]
       : [
-          `${isAr ? 'طريقة الدفع' : 'MODE DE PAIEMENT'} : ${
+          `${payModePrefix} : ${
             payNames[splits[0]?.method || invoice.paymentMethod] || invoice.paymentMethod
           } .... ${formatCurrency(invoice.totalPrice, currency, lang)}`,
         ];
@@ -420,7 +449,11 @@ export async function printThermalTicketBluetooth(
 
   ctx.textAlign = 'center';
   ctx.font = '14px sans-serif';
-  ctx.fillText(isAr ? 'شكراً لزيارتكم' : 'Merci pour votre visite', widthPx / 2, y);
+  ctx.fillText(
+    isAr ? 'شكراً لزيارتكم' : lang === 'en' ? 'Thank you for your visit' : 'Merci pour votre visite',
+    widthPx / 2,
+    y
+  );
   y += 22;
 
   for (const cLine of ticketCompanyLines) {
@@ -591,7 +624,10 @@ async function tryIsolatedIframePrint(
   }
 
   const count = Math.max(1, Math.min(100, Math.floor(qty || 1)));
-  const titleText = escapeHtml(storeName.trim() || 'Gestion Antiquités');
+  const titleText = escapeHtml(
+    storeName.trim() ||
+      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+  );
   const prodCode = escapeHtml(product.code);
   const qrToken = escapeHtml(product.qrToken || `GA-QR-${product.code}`);
   const prodName = escapeHtml(product.name);
@@ -623,7 +659,7 @@ async function tryIsolatedIframePrint(
     .join('');
 
   const html = `<!doctype html>
-  <html dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
+  <html dir="${lang === 'ar' ? 'rtl' : 'ltr'}" lang="${lang}">
     <head>
       <meta charset="utf-8" />
       <title>QR ${prodCode}</title>

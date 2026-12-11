@@ -23,6 +23,7 @@ export interface RemotePlatformReleaseInfo {
   versionCode?: number;
   notesFr?: string;
   notesAr?: string;
+  notesEn?: string;
   mandatory?: boolean;
   publishedAt?: string;
 }
@@ -34,6 +35,7 @@ export interface RemoteUpdateManifest {
   latestVersion?: string;
   notesFr?: string;
   notesAr?: string;
+  notesEn?: string;
   mandatory?: boolean;
   platforms?: {
     windows_pc?: RemotePlatformReleaseInfo;
@@ -57,6 +59,7 @@ export interface AppUpdateCheckResult {
   releasePageUrl?: string;
   notesFr?: string;
   notesAr?: string;
+  notesEn?: string;
   mandatory?: boolean;
   publishedAt?: string;
   manifestUrl?: string;
@@ -469,6 +472,7 @@ export async function checkForAppUpdate(options?: {
       releasePageUrl,
       notesFr: (platformRelease?.notesFr || manifest.notesFr || '').trim() || undefined,
       notesAr: (platformRelease?.notesAr || manifest.notesAr || '').trim() || undefined,
+      notesEn: (platformRelease?.notesEn || manifest.notesEn || '').trim() || undefined,
       mandatory: Boolean(platformRelease?.mandatory ?? manifest.mandatory),
       publishedAt: (platformRelease?.publishedAt || manifest.generatedAt || '').trim() || undefined,
       manifestUrl,

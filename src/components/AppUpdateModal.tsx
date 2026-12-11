@@ -37,8 +37,10 @@ export function AppUpdateModal({
   const isMandatory = Boolean(info.mandatory);
   const localizedNotes =
     lang === 'ar'
-      ? (info.notesAr || info.notesFr || '').trim()
-      : (info.notesFr || info.notesAr || '').trim();
+      ? (info.notesAr || info.notesFr || info.notesEn || '').trim()
+      : lang === 'en'
+        ? (info.notesEn || info.notesFr || info.notesAr || '').trim()
+        : (info.notesFr || info.notesEn || info.notesAr || '').trim();
 
   const versionBadgeText =
     info.latestVersion && info.latestVersion !== info.currentVersion

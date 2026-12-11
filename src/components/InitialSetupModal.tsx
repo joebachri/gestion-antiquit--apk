@@ -115,7 +115,7 @@ export function InitialSetupModal({
             <label className="mb-1.5 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
               {t.setupLanguageLabel}
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => onChangeLang('fr')}
@@ -126,6 +126,17 @@ export function InitialSetupModal({
                 }`}
               >
                 Français (FR)
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeLang('en')}
+                className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-colors ${
+                  lang === 'en'
+                    ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                    : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]'
+                }`}
+              >
+                English (EN)
               </button>
               <button
                 type="button"

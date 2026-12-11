@@ -48,10 +48,18 @@ export function PrinterSettingsCard({
 
   const defaultNameForMode = (mode: PrinterMode, paper: PrinterPaperFormat): string => {
     if (mode === 'thermal_bt') {
-      return lang === 'ar' ? 'طابعة حرارية بلوتوث' : 'Imprimante Thermique Bluetooth';
+      return lang === 'ar'
+        ? 'طابعة حرارية بلوتوث'
+        : lang === 'en'
+          ? 'Bluetooth Thermal Printer'
+          : 'Imprimante Thermique Bluetooth';
     }
     if (mode === 'browser') {
-      return lang === 'ar' ? 'طابعة المتصفح' : 'Imprimante Navigateur';
+      return lang === 'ar'
+        ? 'طابعة المتصفح'
+        : lang === 'en'
+          ? 'Browser Printer'
+          : 'Imprimante Navigateur';
     }
     const paperLabel =
       paper === 'a4'
@@ -63,7 +71,11 @@ export function PrinterSettingsCard({
         : paper === 'roll_58'
         ? '58 mm'
         : '80 mm';
-    return lang === 'ar' ? `PDF / النظام (${paperLabel})` : `PDF / Système (${paperLabel})`;
+    return lang === 'ar'
+      ? `PDF / النظام (${paperLabel})`
+      : lang === 'en'
+        ? `PDF / System (${paperLabel})`
+        : `PDF / Système (${paperLabel})`;
   };
 
   const handleLinkPrinter = async () => {
@@ -164,7 +176,13 @@ export function PrinterSettingsCard({
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span className="truncate font-semibold">
               {t.printerLinkedBadge} {printerName || defaultNameForMode(printerMode, printerPaper)}
-              {btConnectedNow ? (lang === 'ar' ? ' (بلوتوث متصل)' : ' (BT OK)') : ''}
+              {btConnectedNow
+                ? lang === 'ar'
+                  ? ' (بلوتوث متصل)'
+                  : lang === 'en'
+                    ? ' (BT OK)'
+                    : ' (BT OK)'
+                : ''}
             </span>
           </div>
           <button

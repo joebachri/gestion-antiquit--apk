@@ -508,7 +508,7 @@ export function ProductFormModal({
                               <button
                                 type="button"
                                 onClick={() => handleSetPrimary(index)}
-                                title={lang === 'ar' ? 'رئيسية' : 'Principale'}
+                                title={lang === 'ar' ? 'رئيسية' : lang === 'en' ? 'Primary' : 'Principale'}
                                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
                               >
                                 <Star className="h-3.5 w-3.5" />

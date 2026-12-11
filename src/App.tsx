@@ -237,7 +237,7 @@ import {
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('babsaida_lang');
-    return saved === 'ar' ? 'ar' : 'fr';
+    return saved === 'ar' ? 'ar' : saved === 'en' ? 'en' : 'fr';
   });
 
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -2151,7 +2151,11 @@ export default function App() {
         const buffer = await file.arrayBuffer();
         const restored = await restoreFullBackupZipApi(buffer);
 
-        if (restored.uiPreferences?.lang === 'ar' || restored.uiPreferences?.lang === 'fr') {
+        if (
+          restored.uiPreferences?.lang === 'ar' ||
+          restored.uiPreferences?.lang === 'fr' ||
+          restored.uiPreferences?.lang === 'en'
+        ) {
           setLang(restored.uiPreferences.lang);
         }
         if (restored.uiPreferences?.theme === 'dark' || restored.uiPreferences?.theme === 'light') {
@@ -2457,6 +2461,23 @@ export default function App() {
             <QrCode className="h-5 w-5" />
             <span>{t.clientPortalScanButton}</span>
           </button>
+
+          <div className="grid grid-cols-3 gap-1.5 pt-1">
+            {(['fr', 'en', 'ar'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => handleChangeLang(code)}
+                className={`min-h-[34px] rounded-xl border text-xs font-semibold transition-colors ${
+                  lang === code
+                    ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                    : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]'
+                }`}
+              >
+                {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'العربية'}
+              </button>
+            ))}
+          </div>
         </div>
 
         <QrScannerModal
@@ -3671,6 +3692,7 @@ export default function App() {
           isOpen={Boolean(authInfo.multiUserActive && !authInfo.authenticated)}
           mode="gate"
           lang={lang}
+          onChangeLang={handleChangeLang}
           storeName={settings.storeName}
           authInfo={authInfo}
           onAuthenticated={async (next) => {
@@ -3686,6 +3708,7 @@ export default function App() {
           isOpen={userSwitcherOpen}
           mode="switcher"
           lang={lang}
+          onChangeLang={handleChangeLang}
           storeName={settings.storeName}
           authInfo={authInfo}
           onAuthenticated={async (next) => {
@@ -3773,7 +3796,10 @@ export default function App() {
           setSyncCenterOpen(true);
         }}
         initialTab={logoInitialTab}
-        onToggleLanguage={() => handleChangeLang(lang === 'fr' ? 'ar' : 'fr')}
+        onChangeLanguage={handleChangeLang}
+        onToggleLanguage={() =>
+          handleChangeLang(lang === 'fr' ? 'en' : lang === 'en' ? 'ar' : 'fr')
+        }
         onToggleTheme={() => setIsDark((d) => !d)}
         exportingBackupZip={exportingBackupZip}
         restoringBackupZip={restoringBackupZip}

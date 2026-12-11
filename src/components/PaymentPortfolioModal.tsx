@@ -364,14 +364,15 @@ export function PaymentPortfolioModal({
 
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Portefeuille');
+      const sheetName = lang === 'en' ? 'Portfolio' : lang === 'ar' ? 'المحفظة' : 'Portefeuille';
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
       const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
       const blob = new Blob([buf], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       await saveOrShareBlob(
         blob,
-        `portefeuille-effets-${todayIso()}.xlsx`,
+        `${lang === 'en' ? 'payment-portfolio' : 'portefeuille-effets'}-${todayIso()}.xlsx`,
         t.portfolioTitle
       );
     } finally {

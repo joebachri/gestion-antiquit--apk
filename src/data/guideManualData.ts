@@ -11,6 +11,7 @@ export interface GuideZoom {
   w: number;
   h: number;
   captionFr: string;
+  captionEn: string;
   captionAr: string;
 }
 
@@ -25,8 +26,10 @@ export type GuideQuickAction =
 export interface GuideAnnotatedStep {
   num: number;
   titleFr: string;
+  titleEn: string;
   titleAr: string;
   textFr: string;
+  textEn: string;
   textAr: string;
   rect: GuideRect;
   rectAr?: GuideRect;
@@ -37,8 +40,10 @@ export interface GuideAnnotatedStep {
 export interface GuideAnnotatedPlate {
   screenId: string;
   titleFr: string;
+  titleEn: string;
   titleAr: string;
   subtitleFr: string;
+  subtitleEn: string;
   subtitleAr: string;
   quickAction?: GuideQuickAction;
   steps: GuideAnnotatedStep[];
@@ -46,8 +51,10 @@ export interface GuideAnnotatedPlate {
 
 export interface GuideWarningBox {
   titleFr: string;
+  titleEn: string;
   titleAr: string;
   itemsFr: string[];
+  itemsEn: string[];
   itemsAr: string[];
 }
 
@@ -55,12 +62,16 @@ export interface GuideChapter {
   id: string;
   num: number;
   navLabelFr: string;
+  navLabelEn: string;
   navLabelAr: string;
   titleFr: string;
+  titleEn: string;
   titleAr: string;
   introFr: string;
+  introEn: string;
   introAr: string;
   highlightsFr: string[];
+  highlightsEn: string[];
   highlightsAr: string[];
   qrWarningBox?: GuideWarningBox;
   plates: GuideAnnotatedPlate[];
@@ -70,10 +81,13 @@ export interface GuideFaqItem {
   id: string;
   category: 'qr' | 'inventory' | 'caisse' | 'sync' | 'security' | 'general';
   questionFr: string;
+  questionEn: string;
   questionAr: string;
   answerFr: string;
+  answerEn: string;
   answerAr: string;
   bulletsFr: string[];
+  bulletsEn: string[];
   bulletsAr: string[];
   linkedChapterId: string;
   linkedPlateId: string;
@@ -95,11 +109,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-1',
     num: 1,
     navLabelFr: 'Découverte & Connexion',
+    navLabelEn: 'Getting Started & Login',
     navLabelAr: 'البدء وتسجيل الدخول',
     titleFr: 'Découverte, Connexion & Installation',
+    titleEn: 'Getting Started, Login & Installation',
     titleAr: 'البدء وتسجيل الدخول والتثبيت',
     introFr:
       'Démarrez votre boutique en toute sécurité : sélectionnez votre session utilisateur, récupérez un accès oublié, naviguez sur l’écran d’accueil à 16 tuiles et installez l’application sur iPhone, Android ou PC.',
+    introEn:
+      'Start your shop securely: select your user session, recover a forgotten access, navigate the 16-tile home screen, and install the app on iPhone, Android, or PC.',
     introAr:
       'ابدأ تشغيل متجرك بأمان: اختر جلسة المستخدم، واسترجع كلمة المرور عند نسيانها، وتنقّل عبر الشاشة الرئيسية، وثبّت التطبيق على الهاتف أو الحاسوب.',
     highlightsFr: [
@@ -107,6 +125,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Récupération autonome par question secrète ou clé maître',
       'Écran d’accueil bilingue FR / العربية avec 16 modules rapides',
       'Installation hors-ligne sur Safari iOS (PWA), Android APK et Windows/Mac',
+    ],
+    highlightsEn: [
+      'Multi-user login per branch with Admin lock',
+      'Self-service recovery via security question or master key',
+      'Multilingual FR / EN / العربية home screen with 16 quick modules',
+      'Offline installation on Safari iOS (PWA), Android APK, and Windows/Mac',
     ],
     highlightsAr: [
       'تسجيل دخول متعدد المستخدمين حسب الفرع مع قفل المدير',
@@ -118,24 +142,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '01-login',
         titleFr: 'Écran de connexion session & boutique',
+        titleEn: 'Session & Shop Login Screen',
         titleAr: 'شاشة تسجيل الدخول للجلسة والمتجر',
         subtitleFr: 'Identifiez l’utilisateur actif ou déverrouillez l’accès Administrateur.',
+        subtitleEn: 'Identify the active user or unlock Administrator access.',
         subtitleAr: 'حدّد المستخدم النشط أو افتح صلاحيات المدير العام.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'En-tête boutique & langue',
+            titleEn: 'Shop Header & Language',
             titleAr: 'شعار المتجر واللغة',
             textFr: 'Affiche le nom de votre boutique et le sélecteur instantané Français / العربية.',
+            textEn: 'Displays your shop name and instant Français / English / العربية switcher.',
             textAr: 'يعرض اسم متجرك وشعاره مع زر التبديل الفوري بين العربية والفرنسية.',
             rect: { x: 24, y: 74, w: 342, h: 92 },
           },
           {
             num: 2,
             titleFr: 'Sélection utilisateur & mot de passe',
+            titleEn: 'User & Password Selection',
             titleAr: 'اختيار الحساب وكلمة المرور',
             textFr: 'Choisissez le compte vendeur ou gestionnaire puis saisissez son mot de passe personnel.',
+            textEn: 'Choose the seller or manager account and enter their personal password.',
             textAr: 'اختر حساب الموظف أو المدير وأدخل كلمة المرور الخاصة بالجلسة.',
             rect: { x: 24, y: 210, w: 342, h: 214 },
             zoom: {
@@ -144,22 +174,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 136,
               captionFr: 'Sélecteur de session et champ mot de passe sécurisé',
+              captionEn: 'Session selector and secure password field',
               captionAr: 'قائمة اختيار الحساب وحقل كلمة المرور الآمن',
             },
           },
           {
             num: 3,
             titleFr: 'Bouton Se connecter',
+            titleEn: 'Sign In Button',
             titleAr: 'زر الدخول للجلسة',
             textFr: 'Valide la session selon les droits attribués à l’utilisateur (inventaire, caisse, rapports).',
+            textEn: 'Validates the session according to the user’s assigned permissions (inventory, POS, reports).',
             textAr: 'يؤكد الدخول ويطبّق صلاحيات المستخدم المحددة تلقائياً.',
             rect: { x: 24, y: 454, w: 342, h: 58 },
           },
           {
             num: 4,
             titleFr: 'Lien Mot de passe oublié',
+            titleEn: 'Forgot Password Link',
             titleAr: 'استعادة كلمة المرور',
             textFr: 'Ouvre la procédure de récupération locale si vous avez perdu le mot de passe Admin.',
+            textEn: 'Opens local recovery if you lost the Admin password.',
             textAr: 'يفتح نافذة استرجاع الوصول في حال نسيان كلمة مرور المدير.',
             rect: { x: 64, y: 540, w: 262, h: 42 },
           },
@@ -168,32 +203,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '02-login-recovery',
         titleFr: 'Récupération d’accès Administrateur',
+        titleEn: 'Administrator Access Recovery',
         titleAr: 'استعادة وصول المدير العام',
         subtitleFr: 'Débloquez l’accès grâce à la question secrète, clé de secours ou code vendeur.',
+        subtitleEn: 'Unlock access using the security question, recovery key, or vendor code.',
         subtitleAr: 'فك القفل عبر سؤال الأمان أو مفتاح الطوارئ أو رمز التحدي من البائع.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Question de sécurité locale',
+            titleEn: 'Local Security Question',
             titleAr: 'سؤال الأمان المحلي',
             textFr: 'Répondez exactement à la question définie lors de la création du mot de passe Admin.',
+            textEn: 'Answer the exact security question set when the Admin password was created.',
             textAr: 'أجب عن سؤال الأمان الذي أعددته عند تفعيل حماية المدير.',
             rect: { x: 24, y: 184, w: 342, h: 152 },
           },
           {
             num: 2,
             titleFr: 'Clé de récupération hors-ligne',
+            titleEn: 'Offline Recovery Key',
             titleAr: 'مفتاح الاسترجاع الاحتياطي',
             textFr: 'Collez votre clé GAREC-... enregistrée lors de la configuration initiale.',
+            textEn: 'Paste your GAREC-... key saved during initial setup.',
             textAr: 'ألصق مفتاح الطوارئ المحفوظ مسبقاً لإعادة تعيين كلمة المرور فوراً.',
             rect: { x: 24, y: 364, w: 342, h: 128 },
           },
           {
             num: 3,
             titleFr: 'Défi signé Ed25519 (Vendeur)',
+            titleEn: 'Ed25519 Signed Challenge (Vendor)',
             titleAr: 'رمز التحدي الموقّع من البائع',
             textFr: 'En dernier recours, transmettez le défi affiché au support vendeur pour recevoir un code unique.',
+            textEn: 'As a last resort, send the displayed challenge to vendor support to receive a one-time unlock code.',
             textAr: 'عند الضرورة، أرسل رمز التحدي للدعم لاستلام كود فك القفل الفوري.',
             rect: { x: 24, y: 520, w: 342, h: 146 },
             zoom: {
@@ -202,6 +245,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 140,
               captionFr: 'Code défi d’urgence & validation',
+              captionEn: 'Emergency challenge code & validation',
               captionAr: 'رمز التحدي وتأكيد الاستعادة',
             },
           },
@@ -210,39 +254,49 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '03-home',
         titleFr: 'Accueil lanceur & modules rapides',
+        titleEn: 'Home Launcher & Quick Modules',
         titleAr: 'الشاشة الرئيسية وبوابات الوصول السريع',
         subtitleFr: 'Accédez en un toucher à chaque module de votre boutique.',
+        subtitleEn: 'Access every module of your shop in a single tap.',
         subtitleAr: 'انتقل بلمسة واحدة إلى المخزون والكاشير والفواتير والعملاء والدليل.',
         steps: [
           {
             num: 1,
             titleFr: 'Barre supérieure & statut',
+            titleEn: 'Top Bar & Status',
             titleAr: 'الشريط العلوي وحالة المزامنة',
             textFr: 'Affiche le logo GA, votre enseigne, le statut Licence/Sync et l’utilisateur actif.',
+            textEn: 'Displays the GA logo, your shop name, License/Sync status, and the active user.',
             textAr: 'يعرض شعار GA وشعار متجرك وحالة الترخيص والمزامنة والمستخدم الحالي.',
             rect: { x: 16, y: 54, w: 358, h: 66 },
           },
           {
             num: 2,
             titleFr: 'Tuiles Inventaire, Ajout & Caisse POS',
+            titleEn: 'Inventory, Add & POS Cashier Tiles',
             titleAr: 'أيقونات المخزون وإضافة قطعة والكاشير',
             textFr: 'Les actions quotidiennes les plus utilisées : stock, prise de photo et vente rapide.',
+            textEn: 'The most used daily actions: stock, photo capture, and quick sales.',
             textAr: 'أكثر المهام استخداماً: عرض المخزون، إضافة تحفة بالصور، وفتح نقطة البيع.',
             rect: { x: 18, y: 150, w: 354, h: 148 },
           },
           {
             num: 3,
             titleFr: 'Factures, Portefeuille, Expéditions & QR',
+            titleEn: 'Invoices, Portfolio, Shipments & QR',
             titleAr: 'الفواتير والمحفظة والشحن ورمز QR',
             textFr: 'Suivi BL/Factures, chèques/effets à encaisser, livraisons et scanner QR.',
+            textEn: 'Track delivery notes/invoices, checks/bills receivable, shipments, and QR scanner.',
             textAr: 'إدارة بونات التسليم والشيكات والشحنات وماسح رمز QR.',
             rect: { x: 18, y: 314, w: 354, h: 148 },
           },
           {
             num: 4,
             titleFr: 'Clients, Fournisseurs, Rapports & Guide',
+            titleEn: 'Customers, Suppliers, Reports & Guide',
             titleAr: 'العملاء والموردون والتقارير والدليل',
             textFr: 'Inclut la tuile Guide (11 chapitres FR/AR), Sync Cloud, Téléchargements et Paramètres.',
+            textEn: 'Includes the Guide (11 chapters FR/EN/AR), Cloud Sync, Downloads, and Settings.',
             textAr: 'يشمل بوابة الدليل المصوّر والمزامنة السحابية والتنزيلات والإعدادات.',
             rect: { x: 18, y: 478, w: 354, h: 274 },
             zoom: {
@@ -251,6 +305,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 126,
               h: 134,
               captionFr: 'Tuile Guide illustré toujours accessible',
+              captionEn: 'Illustrated Guide always accessible',
               captionAr: 'بوابة دليل الاستخدام المصور والنقاش',
             },
           },
@@ -259,23 +314,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '04-install-pwa',
         titleFr: 'Installer l’app sur iPhone, Android & PC',
+        titleEn: 'Install the App on iPhone, Android & PC',
         titleAr: 'تثبيت التطبيق على آيفون وأندرويد والحاسوب',
         subtitleFr: 'Téléchargez le bon installateur ou ajoutez la PWA à l’écran d’accueil.',
+        subtitleEn: 'Download the right installer or add the PWA to your home screen.',
         subtitleAr: 'حمّل ملف التثبيت المناسب لجهازك أو ثبّت تطبيق الويب على الشاشة الرئيسية.',
         steps: [
           {
             num: 1,
             titleFr: 'Appareil détecté & lien direct',
+            titleEn: 'Detected Device & Direct Link',
             titleAr: 'التعرف التلقائي على الجهاز',
             textFr: 'Met automatiquement en avant le téléchargement adapté à votre appareil actuel.',
+            textEn: 'Automatically highlights the download tailored for your current device.',
             textAr: 'يعرض تلقائياً رابط التحميل المناسب لنوع جهازك الحالي.',
             rect: { x: 20, y: 130, w: 350, h: 162 },
           },
           {
             num: 2,
             titleFr: 'Option iPhone : Safari ou .mobileconfig',
+            titleEn: 'iPhone Option: Safari or .mobileconfig',
             titleAr: 'تثبيت آيفون عبر Safari أو الملف التعريفي',
             textFr: 'Dans Safari touchez Partager > Sur l’écran d’accueil, ou installez le profil .mobileconfig.',
+            textEn: 'In Safari tap Share > Add to Home Screen, or install the .mobileconfig profile.',
             textAr: 'من متصفح Safari اختر مشاركة ثم «إضافة إلى الشاشة الرئيسية» أو ثبّت ملف التعريف.',
             rect: { x: 20, y: 314, w: 350, h: 196 },
             zoom: {
@@ -284,14 +345,17 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 124,
               captionFr: 'Bouton Safari PWA et profil iOS signé',
+              captionEn: 'Safari PWA button and signed iOS profile',
               captionAr: 'رابط تطبيق الويب وملف التثبيت المباشر للآيفون',
             },
           },
           {
             num: 3,
             titleFr: 'Partager par QR Code multi-appareils',
+            titleEn: 'Share via Multi-Device QR Code',
             titleAr: 'مشاركة رابط التثبيت عبر QR',
             textFr: 'Affichez le QR pour installer l’application sur les autres téléphones et PC du magasin.',
+            textEn: 'Display the QR to install the app on other phones and PCs in your shop.',
             textAr: 'اعرض رمز QR لتثبيت التطبيق بسرعة على هواتف وحواسيب فريق العمل.',
             rect: { x: 20, y: 534, w: 350, h: 184 },
           },
@@ -303,11 +367,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-2',
     num: 2,
     navLabelFr: 'Paramètres & Sync',
+    navLabelEn: 'Settings & Sync',
     navLabelAr: 'الإعدادات والمزامنة',
     titleFr: 'Paramètres, Sync Multi-Appareils & Licence',
+    titleEn: 'Settings, Multi-Device Sync & License',
     titleAr: 'الإعدادات والمزامنة والترخيص',
     introFr:
       'Personnalisez votre enseigne, configurez vos sauvegardes ZIP, synchronisez vos appareils sans perte de données via GitHub chiffré ou Wi-Fi LAN, gérez succursales/utilisateurs et activez votre licence.',
+    introEn:
+      'Customize your brand, configure ZIP backups, sync devices losslessly via encrypted GitHub or LAN Wi-Fi, manage branches/users, and activate your license.',
     introAr:
       'خصّص متجرك، اضبط النسخ الاحتياطي ZIP، زامن أجهزتك بدون فقدان البيانات عبر السحابة أو شبكة Wi-Fi المحلية، وأدر الفروع والمستخدمين والترخيص.',
     highlightsFr: [
@@ -315,6 +383,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Mises à jour en ligne + sauvegarde ZIP automatique toutes les 24h',
       'Centre de synchronisation bidirectionnelle chiffrée (AES-GCM) & Wi-Fi LAN',
       'Gestion des succursales, comptes vendeurs et clé de licence hybride',
+    ],
+    highlightsEn: [
+      'Custom logo, currency (MAD, EUR, USD...), and legal details (RC, ICE)',
+      'Online updates + automatic 24h ZIP backup',
+      'Encrypted two-way Sync Center (AES-GCM) & LAN Wi-Fi',
+      'Branch management, seller accounts, and hybrid license key',
     ],
     highlightsAr: [
       'الشعار المخصص والعملة والبيانات القانونية للفواتير (RC, ICE)',
@@ -326,32 +400,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '05-settings-general-top',
         titleFr: 'Paramètres généraux (En-tête & Actions)',
+        titleEn: 'General Settings (Header & Actions)',
         titleAr: 'الإعدادات العامة (اللغة والنسخ والتحديثات)',
         subtitleFr: 'Accès rapide au Guide, langue, thème sombre, sauvegarde ZIP et mise à jour.',
+        subtitleEn: 'Quick access to Guide, language, dark theme, ZIP backup, and updates.',
         subtitleAr: 'وصول سريع للدليل، اللغة، الوضع الداكن، النسخ الاحتياطي والتحقق من التحديث.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Onglets des Paramètres',
+            titleEn: 'Settings Tabs',
             titleAr: 'تبويبات الإعدادات الخمسة',
             textFr: 'Basculez entre Boutique, Succursales, Utilisateurs, Sécurité et Sync.',
+            textEn: 'Switch between Shop, Branches, Users, Security, and Sync.',
             textAr: 'تنقّل بين المتجر، الفروع، المستخدمين، الأمان، والمزامنة.',
             rect: { x: 18, y: 110, w: 354, h: 74 },
           },
           {
             num: 2,
             titleFr: 'Raccourcis Guide, Langue & Thème',
+            titleEn: 'Guide, Language & Theme Shortcuts',
             titleAr: 'أزرار الدليل واللغة والمظهر الداكن',
             textFr: 'Changez instantanément de langue (FR/AR) ou activez le thème nuit.',
+            textEn: 'Switch language instantly (FR/EN/AR) or toggle dark mode.',
             textAr: 'بدّل اللغة أو الوضع الداكن أو افتح الدليل من هنا.',
             rect: { x: 18, y: 204, w: 354, h: 92 },
           },
           {
             num: 3,
             titleFr: 'Sauvegarde & Restauration ZIP',
+            titleEn: 'ZIP Backup & Restore',
             titleAr: 'النسخ الاحتياطي والاسترجاع ZIP',
             textFr: 'Exportez tout le magasin (photos comprises) ou planifiez une sauvegarde auto à 23h00.',
+            textEn: 'Export the entire shop (including photos) or schedule an automatic daily backup.',
             textAr: 'صدّر نسخة شاملة مع الصور أو فعّل النسخ التلقائي اليومي.',
             rect: { x: 18, y: 316, w: 354, h: 204 },
             zoom: {
@@ -360,14 +442,17 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 118,
               captionFr: 'Télécharger ZIP complet ou Importer une archive',
+              captionEn: 'Download full ZIP or import an archive',
               captionAr: 'تنزيل أرشيف ZIP شامل أو استيراده لاستعادة البيانات',
             },
           },
           {
             num: 4,
             titleFr: 'Carte Mises à jour en ligne',
+            titleEn: 'Online Updates Card',
             titleAr: 'التحقق من التحديثات عبر الإنترنت',
             textFr: 'Affiche la version actuelle et vérifie si une nouvelle version est prête.',
+            textEn: 'Shows the current version and checks whether a newer release is available.',
             textAr: 'يعرض رقم الإصدار الحالي ويفحص وجود تحديثات جديدة.',
             rect: { x: 18, y: 540, w: 354, h: 132 },
           },
@@ -376,24 +461,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '06-settings-general-bottom',
         titleFr: 'Identité boutique, Imprimante & Scanner',
+        titleEn: 'Shop Identity, Printer & Scanner',
         titleAr: 'هوية المتجر والطابعة والماسح الضوئي',
         subtitleFr: 'Configurez votre URL publique QR, vos identifiants fiscaux et périphériques.',
+        subtitleEn: 'Configure your public QR URL, tax IDs, and hardware peripherals.',
         subtitleAr: 'أدخل الرابط العام لـ QR ومعلومات الفاتورة وإعدادات الطابعة الحرارية والماسح.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Logo, Nom, Devise & WhatsApp',
+            titleEn: 'Logo, Name, Currency & WhatsApp',
             titleAr: 'الشعار واسم المتجر والعملة وواتساب',
             textFr: 'Définissez le nom affiché sur les reçus, la devise et le numéro WhatsApp client.',
+            textEn: 'Set the name shown on receipts, currency, and customer WhatsApp number.',
             textAr: 'يظهر في رأس الفواتير وبطاقة العميل الرقمية مع زر واتساب.',
             rect: { x: 18, y: 96, w: 354, h: 174 },
           },
           {
             num: 2,
             titleFr: 'URL publique pour codes QR',
+            titleEn: 'Public URL for QR Codes',
             titleAr: 'الرابط العام لرموز QR',
             textFr: 'Indispensable pour que vos clients ouvrent la fiche en ligne avec leur téléphone.',
+            textEn: 'Essential so customers can open the online product sheet from their phone.',
             textAr: 'ضروري لتمكين الزبون من فتح بطاقة المنتج عند مسح رمز QR.',
             rect: { x: 18, y: 290, w: 354, h: 120 },
             zoom: {
@@ -402,22 +493,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 354,
               h: 118,
               captionFr: 'Champ URL publique utilisée dans les QR imprimés',
+              captionEn: 'Public URL field embedded in printed QR codes',
               captionAr: 'حقل الرابط العام المدمج داخل رموز QR المطبوعة',
             },
           },
           {
             num: 3,
             titleFr: 'Coordonnées légales (RC, ICE, IF)',
+            titleEn: 'Legal Details (RC, ICE, Tax ID)',
             titleAr: 'البيانات القانونية للمقاولة (RC, ICE)',
             textFr: 'Ces mentions s’impriment automatiquement en bas de vos Factures et BL.',
+            textEn: 'Automatically printed at the bottom of your Invoices and Delivery Notes.',
             textAr: 'تُطبع تلقائياً أسفل الفواتير وبونات التسليم.',
             rect: { x: 18, y: 428, w: 354, h: 146 },
           },
           {
             num: 4,
             titleFr: 'Imprimante thermique & Scanner 2D',
+            titleEn: 'Thermal Printer & 2D Scanner',
             titleAr: 'الطابعة الحرارية وقارئ الباركود',
             textFr: 'Réglez le format ticket (80mm / A4) et la correction clavier AZERTY pour douchette.',
+            textEn: 'Configure receipt format (80mm / A4) and keyboard layout normalization for barcode scanners.',
             textAr: 'ضبط ورق الطباعة 80mm/A4 ومعالجة قراءة الباركود السريعة.',
             rect: { x: 18, y: 592, w: 354, h: 174 },
           },
@@ -426,32 +522,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '07-sync-center',
         titleFr: 'Centre de Synchronisation Multi-Appareils',
+        titleEn: 'Multi-Device Sync Center',
         titleAr: 'مركز المزامنة ثنائية الاتجاه بين الأجهزة',
         subtitleFr: 'Fusionnez vos ventes et articles entre PC, Android et iPhone sans rien écraser.',
+        subtitleEn: 'Merge sales and items across PC, Android, and iPhone without overwriting data.',
         subtitleAr: 'زامن المبيعات والمنتجات بين الحاسوب والأندرويد والآيفون بأمان وتشفير كامل.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Mode Cloud GitHub chiffré (AES-256)',
+            titleEn: 'Encrypted GitHub Cloud Mode (AES-256)',
             titleAr: 'المزامنة السحابية المشفرة',
             textFr: 'Renseignez dépôt, token et phrase secrète : les données sont chiffrées avant envoi.',
+            textEn: 'Enter repository, token, and passphrase: data is encrypted before upload.',
             textAr: 'أدخل بيانات المستودع وعبارة التشفير لحماية بياناتك سحابياً.',
             rect: { x: 18, y: 120, w: 354, h: 178 },
           },
           {
             num: 2,
             titleFr: 'Serveur Wi-Fi LAN Boutique',
+            titleEn: 'Shop LAN Wi-Fi Server',
             titleAr: 'شبكة Wi-Fi المحلية داخل المتجر',
             textFr: 'Partagez le PC sur le Wi-Fi local pour synchroniser les téléphones sans Internet.',
+            textEn: 'Share the PC on local Wi-Fi to sync phones without internet.',
             textAr: 'حوّل الحاسوب إلى نقطة مزامنة محلية لهواتف المتجر بدون إنترنت.',
             rect: { x: 18, y: 318, w: 354, h: 162 },
           },
           {
             num: 3,
             titleFr: 'Jumelage rapide par QR (GASYNC1)',
+            titleEn: 'Quick QR Pairing (GASYNC1)',
             titleAr: 'الربط الفوري عبر رمز QR',
             textFr: 'Scannez ce QR depuis un autre appareil pour copier toute la configuration chiffrée.',
+            textEn: 'Scan this QR from another device to copy the entire encrypted sync setup.',
             textAr: 'امسح رمز QR من الجهاز الثاني لنقل إعدادات المزامنة فوراً.',
             rect: { x: 18, y: 498, w: 354, h: 156 },
             zoom: {
@@ -460,14 +564,17 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 180,
               h: 138,
               captionFr: 'QR code chiffré de jumelage inter-appareils',
+              captionEn: 'Encrypted QR code for cross-device pairing',
               captionAr: 'رمز QR لربط أجهزة المتجر في ثوانٍ',
             },
           },
           {
             num: 4,
             titleFr: 'Bouton Synchroniser maintenant',
+            titleEn: 'Sync Now Button',
             titleAr: 'زر المزامنة الفورية الآن',
             textFr: 'Lance la fusion bidirectionnelle sans perte et affiche le résumé des ajouts/mises à jour.',
+            textEn: 'Runs lossless two-way merge and shows added/updated record counts.',
             textAr: 'ينفذ الدمج الثنائي بدون فقدان ويظهر إحصائية العناصر المحدثة.',
             rect: { x: 18, y: 676, w: 354, h: 74 },
           },
@@ -476,24 +583,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '08-settings-branches',
         titleFr: 'Gestion des succursales',
+        titleEn: 'Branch Management',
         titleAr: 'إدارة الفروع ونقاط البيع',
         subtitleFr: 'Créez vos différentes boutiques ou showrooms pour isoler ou regrouper les ventes.',
+        subtitleEn: 'Create multiple shops or showrooms to track or consolidate sales.',
         subtitleAr: 'أضف فروع متجرك أو صالات العرض لربط كل موظف ومبيعة بالفرع الصحيح.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Liste des succursales actives',
+            titleEn: 'Active Branches List',
             titleAr: 'قائمة الفروع الحالية',
             textFr: 'Visualisez chaque succursale avec sa ville, son code et son statut actif.',
+            textEn: 'View each branch with its city, code, and active status.',
             textAr: 'استعرض جميع الفروع المسجلة ورموزها والمدينة.',
             rect: { x: 18, y: 152, w: 354, h: 224 },
           },
           {
             num: 2,
             titleFr: 'Ajouter ou modifier une succursale',
+            titleEn: 'Add or Edit a Branch',
             titleAr: 'إضافة فرع جديد أو تعديله',
             textFr: 'Saisissez le nom du point de vente et associez-lui automatiquement un entrepôt.',
+            textEn: 'Enter the store name and automatically link a warehouse to it.',
             textAr: 'أدخل اسم الفرع وعنوانه لربطه بالموظفين والمخازن.',
             rect: { x: 18, y: 398, w: 354, h: 214 },
           },
@@ -502,24 +615,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '09-settings-users',
         titleFr: 'Utilisateurs & permissions granulaires',
+        titleEn: 'Users & Granular Permissions',
         titleAr: 'المستخدمون وصلاحيات الفريق',
         subtitleFr: 'Contrôlez exactement ce que chaque vendeur peut voir, vendre ou supprimer.',
+        subtitleEn: 'Control exactly what each seller can view, sell, or delete.',
         subtitleAr: 'تحكم بدقة في الأقسام المسموحة لكل موظف (المبيعات، الأسعار، الحذف، التقارير).',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Comptes équipe existants',
+            titleEn: 'Existing Team Accounts',
             titleAr: 'قائمة حسابات الفريق',
             textFr: 'Modifiez un vendeur, réinitialisez son mot de passe ou désactivez un accès.',
+            textEn: 'Edit a seller, reset their password, or disable access.',
             textAr: 'عدّل حساب أي موظف أو أعد تعيين كلمة مروره أو أوقفه.',
             rect: { x: 18, y: 152, w: 354, h: 196 },
           },
           {
             num: 2,
             titleFr: 'Matrice de droits (Caisse, Prix d’achat...)',
+            titleEn: 'Permission Matrix (POS, Cost Prices...)',
             titleAr: 'مصفوفة الصلاحيات الدقيقة',
             textFr: 'Masquez les prix d’achat fournisseur ou la suppression de factures aux caissiers.',
+            textEn: 'Hide supplier purchase prices or invoice deletion from cashiers.',
             textAr: 'أخفِ أسعار الشراء أو صلاحية الحذف والتقارير الحساسة عن البائعين.',
             rect: { x: 18, y: 370, w: 354, h: 256 },
             zoom: {
@@ -528,6 +647,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 152,
               captionFr: 'Cases à cocher des permissions sensibles',
+              captionEn: 'Checkboxes for sensitive permissions',
               captionAr: 'خيارات تحديد صلاحيات المشاهدة والتعديل والحذف',
             },
           },
@@ -536,24 +656,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '10-settings-security',
         titleFr: 'Sécurité Admin & Journaux d’accès',
+        titleEn: 'Admin Security & Access Logs',
         titleAr: 'أمان المدير وسجل المحاولات',
         subtitleFr: 'Protégez les réglages critiques et surveillez les tentatives de connexion.',
+        subtitleEn: 'Protect critical settings and monitor login attempts.',
         subtitleAr: 'فعّل قفل المدير العام وراقب الجلسات المفتوحة ومحاولات الدخول.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Mot de passe Admin & Politique verrouillage',
+            titleEn: 'Admin Password & Lockout Policy',
             titleAr: 'سياسة القفل التلقائي وكلمة مرور المدير',
             textFr: 'Limitez les essais échoués et définissez la durée de verrouillage automatique.',
+            textEn: 'Limit failed attempts and configure automatic lockout duration.',
             textAr: 'حدد عدد المحاولات الخاطئة ومدة الإغلاق المؤقت لحماية الحساب.',
             rect: { x: 18, y: 154, w: 354, h: 224 },
           },
           {
             num: 2,
             titleFr: 'Sessions actives & Journal d’audit',
+            titleEn: 'Active Sessions & Audit Log',
             titleAr: 'الجلسات النشطة وسجل الأمان',
             textFr: 'Déconnectez à distance une session ouverte et consultez les événements récents.',
+            textEn: 'Sign out an active session remotely and inspect recent security events.',
             textAr: 'انهِ أي جلسة نشطة عن بُعد وراجع سجل أحداث الحماية.',
             rect: { x: 18, y: 400, w: 354, h: 254 },
           },
@@ -562,24 +688,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '10b-settings-security-vendor',
         titleFr: 'Clé publique & Support Vendeur',
+        titleEn: 'Public Key & Vendor Support',
         titleAr: 'مفتاح الأمان والدعم الخاص بالبائع',
         subtitleFr: 'Vérifiez l’empreinte Ed25519 garantissant l’authenticité de votre licence.',
+        subtitleEn: 'Verify the Ed25519 fingerprint guaranteeing your license authenticity.',
         subtitleAr: 'تأكد من مفتاح التحقق التشفيري Ed25519 الخاص بالنسخة والترخيص.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Clé publique Vendeur intégrée',
+            titleEn: 'Built-in Vendor Public Key',
             titleAr: 'المفتاح العمومي المدمج للبائع',
             textFr: 'Affiche la source de confiance utilisée pour vérifier les licences hors-ligne LIC1.',
+            textEn: 'Shows the trusted key used to verify offline LIC1 licenses.',
             textAr: 'يعرض مصدر التشفير المعتمد للتحقق من أكواد التفعيل بدون إنترنت.',
             rect: { x: 18, y: 162, w: 354, h: 188 },
           },
           {
             num: 2,
             titleFr: 'Studio Vendeur & Assistance',
+            titleEn: 'Vendor Studio & Support',
             titleAr: 'أداة التوليد والدعم الفني',
             textFr: 'Ouvre l’atelier vendeur (si autorisé) ou copie votre identifiant d’installation.',
+            textEn: 'Opens the vendor studio (if authorized) or copies your Install ID.',
             textAr: 'يفتح استوديو البائع أو ينسخ معرف التثبيت للمساعدة السريعة.',
             rect: { x: 18, y: 374, w: 354, h: 176 },
           },
@@ -588,16 +720,20 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '11-license-modal',
         titleFr: 'Licence & Période d’essai gratuite',
+        titleEn: 'License & Free Trial Period',
         titleAr: 'الترخيص وفترة التجربة المجانية',
         subtitleFr: 'Consultez les jours restants et activez un code hors-ligne LIC1 ou en ligne.',
+        subtitleEn: 'Check remaining days and activate an offline LIC1 code or online license.',
         subtitleAr: 'راقب الأيام المتبقية وأدخل كود التفعيل LIC1 أو رابط التحقق السحابي.',
         quickAction: 'open-settings',
         steps: [
           {
             num: 1,
             titleFr: 'Statut actuel & Identifiant d’installation',
+            titleEn: 'Current Status & Install ID',
             titleAr: 'حالة الترخيص ومعرّف الجهاز',
             textFr: 'Copiez votre Install ID à transmettre au vendeur pour générer votre licence.',
+            textEn: 'Copy your Install ID to send to the vendor to generate your license.',
             textAr: 'انسخ معرّف التثبيت (Install ID) لإرساله للبائع واستلام كود التفعيل.',
             rect: { x: 20, y: 130, w: 350, h: 174 },
             zoom: {
@@ -606,22 +742,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 342,
               h: 72,
               captionFr: 'Copie en un clic de votre Install ID unique',
+              captionEn: 'One-click copy of your unique Install ID',
               captionAr: 'نسخ معرّف الجهاز الفريد بضغطة واحدة',
             },
           },
           {
             num: 2,
             titleFr: 'Activation hors-ligne par code LIC1',
+            titleEn: 'Offline Activation via LIC1 Code',
             titleAr: 'التفعيل بدون إنترنت عبر كود LIC1',
             textFr: 'Collez le code reçu (LIC1...) et validez : le déblocage est immédiat même sans Wi-Fi.',
+            textEn: 'Paste your received code (LIC1...) and confirm: unlocking is instant even without Wi-Fi.',
             textAr: 'ألصق كود LIC1 واضغط تفعيل ليتم فك القفل فوراً حتى بدون إنترنت.',
             rect: { x: 20, y: 326, w: 350, h: 206 },
           },
           {
             num: 3,
             titleFr: 'Synchronisation de licence en ligne',
+            titleEn: 'Online License Sync',
             titleAr: 'التحقق السحابي من الترخيص',
             textFr: 'Actualisez à distance si votre abonnement vient d’être renouvelé par le vendeur.',
+            textEn: 'Refresh remotely if your subscription was just renewed by the vendor.',
             textAr: 'اضغط تحديث للتحقق من تمديد الاشتراك عن بُعد.',
             rect: { x: 20, y: 556, w: 350, h: 132 },
           },
@@ -633,11 +774,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-3',
     num: 3,
     navLabelFr: 'Inventaire & Entrepôts',
+    navLabelEn: 'Inventory & Warehouses',
     navLabelAr: 'المخزون والمستودعات',
     titleFr: 'Inventaire, Détails Article, Entrepôts & BS',
+    titleEn: 'Inventory, Item Details, Warehouses & Exit Slips',
     titleAr: 'المخزون وتفاصيل التحف والمستودعات وبون الإخراج',
     introFr:
       'Filtrez votre galerie par stock, catégorie, couleur ou entrepôt, consultez la fiche détaillée de chaque antiquité, gérez vos dépôts multiples et créez vos bons de sortie (BS).',
+    introEn:
+      'Filter your gallery by stock, category, color, or warehouse, view detailed sheets for each antique, manage multiple storage locations, and create Exit Slips (BS).',
     introAr:
       'تصفح معرض التحف، صفِّ النتائج حسب المخزن والفئة واللون، اطّلع على البطاقة المفصلة، أدر المستودعات المتعددة وأصدر بونات الإخراج.',
     highlightsFr: [
@@ -645,6 +790,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Cartes illustrées avec stock, prix de revient, prix de vente et actions directes',
       'Vue détaillée avec galerie multi-photos, vidéo, partage social et impression',
       'Transferts et mouvements entre entrepôts avec Bons de Sortie (BS)',
+    ],
+    highlightsEn: [
+      'Instant In Stock / Sold filters + code or keyword search',
+      'Illustrated cards showing stock, cost price, sale price, and quick actions',
+      'Detailed view with multi-photo gallery, video, social sharing, and printing',
+      'Transfers and movements between warehouses with Exit Slips (BS)',
     ],
     highlightsAr: [
       'تصفية فورية للمتوفر أو المباع مع البحث بالاسم أو الرمز',
@@ -656,31 +807,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '12-inventory-top',
         titleFr: 'Barre de recherche, KPI & Filtres stock',
+        titleEn: 'Search Bar, KPIs & Stock Filters',
         titleAr: 'شريط البحث والإحصائيات وفلاتر المخزون',
         subtitleFr: 'Retrouvez n’importe quelle pièce en 1 seconde et exportez le catalogue Excel.',
+        subtitleEn: 'Find any piece in 1 second and export your catalog to Excel.',
         subtitleAr: 'اعثر على أي قطعة في ثانية وراقب القيمة الإجمالية وصدّر إلى Excel.',
         steps: [
           {
             num: 1,
             titleFr: 'Résumé Références & Valeur globale',
+            titleEn: 'Items Summary & Total Value',
             titleAr: 'ملخص عدد القطع والقيمة المالية',
             textFr: 'Affiche le total d’articles actifs, la valeur de vente estimée et le coût investi.',
+            textEn: 'Displays total active items, estimated sale value, and invested cost.',
             textAr: 'يوضح إجمالي القطع المتوفرة وقيمة البيع وتكلفة الشراء.',
             rect: { x: 18, y: 120, w: 354, h: 112 },
           },
           {
             num: 2,
             titleFr: 'Barre de recherche & Boutons Excel / BS',
+            titleEn: 'Search Bar & Excel / Exit Slip Buttons',
             titleAr: 'مربع البحث وأزرار التصدير والاستيراد',
             textFr: 'Cherchez par nom ou code (ex. L0001), importez ou exportez au format .xlsx.',
+            textEn: 'Search by name or code (e.g. L0001), and import or export in .xlsx format.',
             textAr: 'ابحث بالرمز أو الاسم، أو صدّر واستورد ملفات Excel مباشرة.',
             rect: { x: 18, y: 252, w: 354, h: 120 },
           },
           {
             num: 3,
             titleFr: 'Filtres En stock / Vendus & Entrepôt',
+            titleEn: 'In Stock / Sold & Warehouse Filters',
             titleAr: 'تصفية المتوفر / المباع والمستودعات',
             textFr: 'Isolez les pièces disponibles, déjà vendues ou situées dans un dépôt précis.',
+            textEn: 'Isolate available items, sold pieces, or stock located in a specific warehouse.',
             textAr: 'اعرض القطع المتوفرة فقط أو المباعة أو التابعة لمخزن محدد.',
             rect: { x: 18, y: 394, w: 354, h: 138 },
             zoom: {
@@ -689,6 +848,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 354,
               h: 96,
               captionFr: 'Filtres rapides statut et attributs',
+              captionEn: 'Quick status and attribute filters',
               captionAr: 'أزرار التصفية حسب الحالة والمخزن والفئة',
             },
           },
@@ -697,31 +857,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '13-inventory-cards',
         titleFr: 'Grille de cartes produits & actions rapides',
+        titleEn: 'Product Card Grid & Quick Actions',
         titleAr: 'شبكة بطاقات المنتجات والإجراءات السريعة',
         subtitleFr: 'Chaque carte réunit photo, code série, quantité, prix et boutons QR/Partage.',
+        subtitleEn: 'Each card brings together photo, serial code, quantity, price, and QR/Share buttons.',
         subtitleAr: 'تضم كل بطاقة الصورة والرمز والكمية والسعر وأزرار QR والمشاركة.',
         steps: [
           {
             num: 1,
             titleFr: 'Badge code série & quantité restante',
+            titleEn: 'Serial Code & Remaining Stock Badge',
             titleAr: 'رمز القطعة وشارة الكمية المتوفرة',
             textFr: 'Identifie immédiatement le code unique (ex. A0012) et le stock restant.',
+            textEn: 'Instantly identifies the unique code (e.g. A0012) and remaining quantity.',
             textAr: 'يعرض الرمز الفريد للقطعة وعدد الوحدات المتبقية.',
             rect: { x: 20, y: 140, w: 350, h: 170 },
           },
           {
             num: 2,
             titleFr: 'Dimensions, catégorie & prix converti',
+            titleEn: 'Dimensions, Category & Converted Price',
             titleAr: 'الأبعاد والفئة والسعر المحوّل',
             textFr: 'Affiche le prix dans la devise sélectionnée ainsi que les dimensions en cm.',
+            textEn: 'Displays the price in the selected currency along with dimensions in cm.',
             textAr: 'يعرض السعر بالعملة المختارة والأبعاد بالسنتيمتر.',
             rect: { x: 20, y: 326, w: 350, h: 128 },
           },
           {
             num: 3,
             titleFr: 'Boutons QR, Partager & Fiche numérique',
+            titleEn: 'QR, Share & Digital Sheet Buttons',
             titleAr: 'أزرار رمز QR والمشاركة والملف الرقمي',
             textFr: 'Ouvrez l’étiquette QR imprimable, partagez sur WhatsApp/Meta ou voyez la fiche web.',
+            textEn: 'Open the printable QR label, share to WhatsApp/Meta, or view the digital sheet.',
             textAr: 'اطبع ملصق QR، شارك على واتساب، أو افتح الملف الرقمي للقطعة.',
             rect: { x: 20, y: 472, w: 350, h: 86 },
             zoom: {
@@ -730,6 +898,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 88,
               captionFr: 'Barre d’actions rapides sur chaque carte produit',
+              captionEn: 'Quick action bar on each product card',
               captionAr: 'شريط الأزرار السريعة أسفل كل بطاقة منتج',
             },
           },
@@ -738,31 +907,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '14-product-detail',
         titleFr: 'Fiche détaillée complète du produit',
+        titleEn: 'Complete Product Detail Sheet',
         titleAr: 'صفحة التفاصيل الكاملة للتحفة',
         subtitleFr: 'Inspectez toutes les photos, prix d’achat/vente, historique et boutons d’édition.',
+        subtitleEn: 'Inspect all photos, purchase/sale prices, history, and editing controls.',
         subtitleAr: 'عاين جميع الصور والفيديوهات وتفاصيل التكلفة والسجل الكامل مع خيارات التعديل.',
         steps: [
           {
             num: 1,
             titleFr: 'Carrousel photos & vidéos HD',
+            titleEn: 'HD Photo & Video Carousel',
             titleAr: 'معرض الصور والفيديو عالي الدقة',
             textFr: 'Faites défiler toutes les prises de vue de la pièce ou lancez la vidéo.',
+            textEn: 'Swipe through all photos of the piece or play the recorded video.',
             textAr: 'تنقّل بين جميع صور القطعة أو شغّل الفيديو المسجل.',
             rect: { x: 20, y: 110, w: 350, h: 242 },
           },
           {
             num: 2,
             titleFr: 'Tableau prix, marge, dimensions & dépôt',
+            titleEn: 'Price, Margin, Dimensions & Warehouse Table',
             titleAr: 'بيانات السعر والتكلفة والمستودع والأبعاد',
             textFr: 'Consultez coût de revient (achat + frais), prix de vente conseillé et fournisseur.',
+            textEn: 'View total cost (purchase + expenses), recommended sale price, and supplier.',
             textAr: 'يعرض سعر الشراء والمصاريف وسعر البيع واسم المورد والمستودع.',
             rect: { x: 20, y: 374, w: 350, h: 214 },
           },
           {
             num: 3,
             titleFr: 'Modifier, Imprimer fiche, QR & Supprimer',
+            titleEn: 'Edit, Print Sheet, QR & Delete',
             titleAr: 'التعديل والطباعة وQR والحذف',
             textFr: 'Modifiez la fiche, imprimez le rapport produit PDF ou générez son étiquette QR.',
+            textEn: 'Edit the item, print the PDF product sheet, or generate its QR label.',
             textAr: 'عدّل البيانات، اطبع ورقة المنتج PDF، أو افتح بطاقة QR.',
             rect: { x: 20, y: 612, w: 350, h: 112 },
           },
@@ -771,23 +948,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '15-warehouses',
         titleFr: 'Gestion des Entrepôts & Dépôts',
+        titleEn: 'Warehouse & Storage Management',
         titleAr: 'إدارة المستودعات والمخازن',
         subtitleFr: 'Organisez vos pièces par salle, galerie, atelier ou réserve.',
+        subtitleEn: 'Organize your antiques by showroom, gallery, workshop, or storage room.',
         subtitleAr: 'أنشئ مستودعات متعددة (المعرض، الورشة، المخزن الرئيسي) وتابع محتوى كل منها.',
         steps: [
           {
             num: 1,
             titleFr: 'Liste des entrepôts & compteurs',
+            titleEn: 'Warehouse List & Counters',
             titleAr: 'قائمة المستودعات وعدد القطع',
             textFr: 'Affiche le nombre d’articles et la valeur stockée dans chaque dépôt.',
+            textEn: 'Shows the item count and total stock value stored in each warehouse.',
             textAr: 'يعرض عدد التحف وقيمتها المالية داخل كل مستودع.',
             rect: { x: 20, y: 136, w: 350, h: 266 },
           },
           {
             num: 2,
             titleFr: 'Créer ou renommer un entrepôt',
+            titleEn: 'Create or Rename a Warehouse',
             titleAr: 'إضافة مستودع جديد أو تعديله',
             textFr: 'Ajoutez un nouveau lieu de stockage avec localisation et description.',
+            textEn: 'Add a new storage location with address details and description.',
             textAr: 'أدخل اسم المستودع وموقعه لحفظه وربط المنتجات به.',
             rect: { x: 20, y: 424, w: 350, h: 214 },
           },
@@ -796,23 +979,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '16-exit-slips',
         titleFr: 'Bons de Sortie (BS) & Transferts',
+        titleEn: 'Exit Slips (BS) & Transfers',
         titleAr: 'بونات الإخراج (BS) وتحويل المخزون',
         subtitleFr: 'Enregistrez les sorties vers exposition, atelier ou transfert inter-dépôts.',
+        subtitleEn: 'Record dispatches to exhibitions, workshops, or inter-warehouse transfers.',
         subtitleAr: 'سجّل خروج القطع نحو المعارض أو الترميم أو التحويل بين المخازن مع وثيقة مطبوعة.',
         steps: [
           {
             num: 1,
             titleFr: 'Historique des Bons de Sortie (BS)',
+            titleEn: 'Exit Slip (BS) History',
             titleAr: 'سجل بونات الإخراج الصادرة',
             textFr: 'Retrouvez chaque BS numéroté avec motif, destination et statut de retour.',
+            textEn: 'Review each numbered exit slip with reason, destination, and return status.',
             textAr: 'يعرض جميع بونات الإخراج المرقمة مع السبب والوجهة.',
             rect: { x: 20, y: 136, w: 350, h: 244 },
           },
           {
             num: 2,
             titleFr: 'Nouveau BS & sélection d’articles',
+            titleEn: 'New Exit Slip & Item Selection',
             titleAr: 'إنشاء بون إخراج واختيار القطع',
             textFr: 'Choisissez le motif (prêt, restauration, transfert), les pièces et imprimez le bon.',
+            textEn: 'Choose the reason (loan, restoration, transfer), select pieces, and print the slip.',
             textAr: 'حدد السبب واختر القطع المراد إخراجها ثم اطبع البون أو صدّره.',
             rect: { x: 20, y: 402, w: 350, h: 264 },
             zoom: {
@@ -821,6 +1010,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 96,
               captionFr: 'Validation & impression du Bon de Sortie BS',
+              captionEn: 'Confirming & printing the Exit Slip (BS)',
               captionAr: 'اعتماد وطباعة بون الإخراج الرسمي',
             },
           },
@@ -832,11 +1022,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-4',
     num: 4,
     navLabelFr: 'Nouvel article',
+    navLabelEn: 'New Item',
     navLabelAr: 'إضافة منتج جديد',
     titleFr: 'Ajouter un Nouvel Article (Photos, Prix & Entrée)',
+    titleEn: 'Add a New Item (Photos, Pricing & Entry Slip)',
     titleAr: 'إضافة تحفة جديدة (الصور، الأسعار، وبون الإدخال)',
     introFr:
       'Saisissez une nouvelle antiquité en quelques secondes : filmez ou importez jusqu’à 10 médias, laissez le système générer le code unique, renseignez dimensions/prix et générez automatiquement le Bon d’Entrée.',
+    introEn:
+      'Register a new antique in seconds: capture or import up to 10 media files, let the system generate a unique code, fill in dimensions/prices, and optionally generate a Goods Entry Slip (BE).',
     introAr:
       'سجّل أي تحفة جديدة في ثوانٍ: صوّر بالكاميرا أو استورد صوراً وفيديو، ولّد الرمز تلقائياً، أدخل الأبعاد والأسعار مع إنشاء بون الإدخال تلقائياً.',
     highlightsFr: [
@@ -844,6 +1038,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Saisie bilingue assistée et codification unique personnalisable (L0001...)',
       'Calcul instantané du coût de revient total (Prix d’achat + Frais)',
       'Création optionnelle du Bon d’Entrée (BE) et affectation Entrepôt/Fournisseur',
+    ],
+    highlightsEn: [
+      'Automatic HD photo compression + direct camera video recording',
+      'Assisted multilingual input and customizable unique coding (L0001...)',
+      'Instant calculation of total cost price (Purchase price + Expenses)',
+      'Optional Goods Entry Slip (BE) creation and Warehouse/Supplier assignment',
     ],
     highlightsAr: [
       'ضغط تلقائي للصور عالية الجودة مع دعم تصوير الفيديو مباشرة',
@@ -855,16 +1055,20 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '17-product-form-top',
         titleFr: 'Médias, Code unique & Désignation',
+        titleEn: 'Media, Unique Code & Title',
         titleAr: 'الصور والفيديو والرمز والاسم',
         subtitleFr: 'Prenez en photo la pièce et renseignez son nom et son code d’inventaire.',
+        subtitleEn: 'Photograph the piece and enter its title and inventory code.',
         subtitleAr: 'التقط صور التحفة وأدخل اسمها والرمز الخاص بها.',
         quickAction: 'add-product',
         steps: [
           {
             num: 1,
             titleFr: 'Caméra directe & Import galerie',
+            titleEn: 'Direct Camera & Gallery Import',
             titleAr: 'الكاميرا المباشرة والاستيراد من الهاتف',
             textFr: 'Capturez photos ou clips vidéo sur place ou sélectionnez depuis votre téléphone.',
+            textEn: 'Capture photos or video clips on the spot or pick files from your device.',
             textAr: 'التقط صوراً أو فيديو مباشرة أو استورد عدة ملفات من المعرض.',
             rect: { x: 20, y: 120, w: 350, h: 174 },
             zoom: {
@@ -873,22 +1077,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 92,
               captionFr: 'Boutons Caméra HD et Importer depuis galerie',
+              captionEn: 'HD Camera and Import from gallery buttons',
               captionAr: 'أزرار التصوير المباشر والاستيراد من الهاتف',
             },
           },
           {
             num: 2,
             titleFr: 'Code série automatique ou personnalisé',
+            titleEn: 'Automatic or Custom Serial Code',
             titleAr: 'رمز القطعة التلقائي أو المخصص',
             textFr: 'Généré automatiquement (L0001...) ou saisissez votre propre référence d’atelier.',
+            textEn: 'Auto-generated (L0001...) or enter your own custom workshop reference.',
             textAr: 'يتم توليده تلقائياً أو يمكنك كتابة رمز خاص بك.',
             rect: { x: 20, y: 314, w: 350, h: 126 },
           },
           {
             num: 3,
             titleFr: 'Nom, catégorie, couleur & description',
+            titleEn: 'Name, Category, Color & Description',
             titleAr: 'الاسم والفئة واللون والوصف',
             textFr: 'Complétez les caractéristiques pour faciliter la recherche et l’affichage client.',
+            textEn: 'Fill in item details to make searching and customer display effortless.',
             textAr: 'أدخل اسم القطعة والفئة واللون والوصف المفصل.',
             rect: { x: 20, y: 460, w: 350, h: 244 },
           },
@@ -897,40 +1106,50 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '18-product-form-bottom',
         titleFr: 'Dimensions, Prix, Entrepôt & Enregistrement',
+        titleEn: 'Dimensions, Pricing, Warehouse & Save',
         titleAr: 'الأبعاد والأسعار والمخزن والحفظ',
         subtitleFr: 'Complétez mesures, quantités, prix d’achat/vente et validez la création.',
+        subtitleEn: 'Enter measurements, quantities, purchase/sale prices, and save the item.',
         subtitleAr: 'أدخل المقاسات والكمية وأسعار الشراء والبيع والمورد ثم احفظ البطاقة.',
         quickAction: 'add-product',
         steps: [
           {
             num: 1,
             titleFr: 'Dimensions (cm) & Quantité',
+            titleEn: 'Dimensions (cm) & Quantity',
             titleAr: 'الأبعاد بالسنتيمتر والكمية',
             textFr: 'Indiquez Longueur × Largeur × Hauteur × Épaisseur, nombre de pièces et stock initial.',
+            textEn: 'Specify Length × Width × Height × Thickness, piece count, and initial stock.',
             textAr: 'أدخل الطول والعرض والارتفاع والسمك وعدد الأجزاء والكمية.',
             rect: { x: 20, y: 112, w: 350, h: 162 },
           },
           {
             num: 2,
             titleFr: 'Prix d’achat, Frais & Prix de vente',
+            titleEn: 'Purchase Price, Expenses & Sale Price',
             titleAr: 'سعر الشراء والمصاريف وسعر البيع',
             textFr: 'Le coût unitaire net s’additionne automatiquement pour suivre vos marges exactes.',
+            textEn: 'Net unit cost is totaled automatically so you can track exact profit margins.',
             textAr: 'يحسب التطبيق التكلفة الإجمالية تلقائياً لمراقبة هامش الربح.',
             rect: { x: 20, y: 294, w: 350, h: 164 },
           },
           {
             num: 3,
             titleFr: 'Entrepôt, Fournisseur & Bon d’Entrée BE',
+            titleEn: 'Warehouse, Supplier & Entry Slip (BE)',
             titleAr: 'المستودع والمورد وبون الإدخال BE',
             textFr: 'Associez le fournisseur et générez un BE officiel dès la création du produit.',
+            textEn: 'Link the supplier and generate an official Goods Entry Slip upon creation.',
             textAr: 'اربط القطعة بالمورد والمخزن وأنشئ بون إدخال BE تلقائياً.',
             rect: { x: 20, y: 476, w: 350, h: 160 },
           },
           {
             num: 4,
             titleFr: 'Bouton Enregistrer l’article',
+            titleEn: 'Save Item Button',
             titleAr: 'زر حفظ المنتج الجديد',
             textFr: 'Enregistre la fiche, crée son QR Code unique et déclenche la sync si activée.',
+            textEn: 'Saves the item, generates its unique QR Code, and triggers sync if enabled.',
             textAr: 'يحفظ المنتج ويولّد رمز QR الفريد الخاص به فوراً.',
             rect: { x: 20, y: 660, w: 350, h: 68 },
           },
@@ -942,11 +1161,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-5',
     num: 5,
     navLabelFr: 'Caisse (POS) & Ventes',
+    navLabelEn: 'POS & Sales',
     navLabelAr: 'نقطة البيع والكاشير',
     titleFr: 'Caisse (POS), Paiements, Clôture & Documents BCSS',
+    titleEn: 'POS Register, Payments, Closing & BCSS Documents',
     titleAr: 'نقطة البيع والدفع وإقفال الصندوق والوثائق المساعدة',
     introFr:
       'Encaissez rapidement au comptoir ou sur tablette : ajoutez des articles au panier par recherche ou scan QR, appliquez des remises, combinez plusieurs moyens de paiement, suivez votre caisse journalière et émettez Devis, Avoirs, Retours ou Bons de caisse.',
+    introEn:
+      'Check out quickly at the counter or on tablet: add items by search or QR scan, apply discounts, combine multiple payment methods, monitor daily cash balance, and issue Quotes, Credits, Returns, or Cash Vouchers.',
     introAr:
       'أتمم المبيعات بسرعة: أضف المنتجات للسلة بالبحث أو مسح QR، طبّق الخصومات، استلم الدفع النقدي أو المختلط، راقب رصيد اليوم، وأصدر عروض الأسعار وبونات الائتمان والمرتجعات.',
     highlightsFr: [
@@ -954,6 +1177,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Paiement Espèces, Carte, Virement, Chèque ou Mixte avec rendu monnaie',
       'Journal de caisse journalier détaillé et solde net en temps réel',
       'Onglet BCSS : Bons de Caisse, Bons de Crédit, Devis & Bons de Retour',
+    ],
+    highlightsEn: [
+      'Multi-item cart with line-by-line discounts and instant QR scan additions',
+      'Cash, Card, Bank Transfer, Check, or Split payment with change calculation',
+      'Detailed daily cash journal and real-time net register balance',
+      'BCSS Tab: Cash Vouchers, Credit Slips, Quotes & Return Slips',
     ],
     highlightsAr: [
       'سلة متعددة المنتجات مع خصم لكل سطر وإضافة سريعة بمسح QR',
@@ -965,32 +1194,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '19-caisse-top',
         titleFr: 'Ouverture Caisse POS & Sélection client',
+        titleEn: 'POS Opening & Customer Selection',
         titleAr: 'واجهة نقطة البيع واختيار العميل',
         subtitleFr: 'Choisissez le type de document (BL ou Facture), le client et scannez vos pièces.',
+        subtitleEn: 'Choose document type (Delivery Note or Invoice), customer, and scan items.',
         subtitleAr: 'حدّد نوع الوثيقة (BL أو فاتورة) واسم العميل وأضف القطع.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Onglets Caisse / Factures / Caisse du jour / BCSS',
+            titleEn: 'POS / Invoices / Daily Balance / BCSS Tabs',
             titleAr: 'تبويبات الكاشير والفواتير والرصيد اليومي',
             textFr: 'Naviguez entre la vente comptoir, les factures émises, le bilan et les bons.',
+            textEn: 'Switch between counter checkout, issued invoices, daily balance, and slips.',
             textAr: 'انتقل بسهولة بين نقطة البيع وسجل الفواتير وحصيلة اليوم.',
             rect: { x: 18, y: 108, w: 354, h: 74 },
           },
           {
             num: 2,
             titleFr: 'Type document (BL / Facture) & Client',
+            titleEn: 'Document Type (BL / Invoice) & Customer',
             titleAr: 'اختيار بون التسليم أو الفاتورة والعميل',
             textFr: 'Sélectionnez un client enregistré (ou comptoir) et le format officiel du document.',
+            textEn: 'Pick a registered customer (or walk-in) and the official document format.',
             textAr: 'اختر العميل المسجل أو بيعاً مباشراً وحدد نوع الوثيقة.',
             rect: { x: 18, y: 200, w: 354, h: 176 },
           },
           {
             num: 3,
             titleFr: 'Recherche catalogue ou Scan QR direct',
+            titleEn: 'Catalog Search or Direct QR Scan',
             titleAr: 'البحث عن منتج أو المسح المباشر بـ QR',
             textFr: 'Scannez l’étiquette d’une pièce pour l’ajouter instantanément au panier.',
+            textEn: 'Scan an item label to add it instantly to the POS cart.',
             textAr: 'امسح رمز QR أو ابحث بالاسم لإضافة القطعة فوراً إلى السلة.',
             rect: { x: 18, y: 396, w: 354, h: 146 },
             zoom: {
@@ -999,6 +1236,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 86,
               captionFr: 'Champ recherche rapide & bouton Scanner QR caisse',
+              captionEn: 'Quick search bar & POS QR Scanner button',
               captionAr: 'البحث السريع وزر مسح QR المباشر للكاشير',
             },
           },
@@ -1007,32 +1245,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '20-caisse-cart',
         titleFr: 'Panier de vente, Quantités & Remises',
+        titleEn: 'Sales Cart, Quantities & Discounts',
         titleAr: 'سلة المبيعات والكميات والخصومات',
         subtitleFr: 'Ajustez les quantités, modifiez le prix unitaire ou appliquez une remise (%).',
+        subtitleEn: 'Adjust quantities, edit unit price, or apply a percentage discount.',
         subtitleAr: 'عدّل الكميات وسعر الوحدة وأضف نسبة الخصم قبل الدفع.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Lignes d’articles & contrôle stock',
+            titleEn: 'Cart Lines & Stock Check',
             titleAr: 'قائمة العناصر والكمية المطلوبة',
             textFr: 'Incrémentez/décrémentez la quantité sans dépasser le stock disponible.',
+            textEn: 'Increase or decrease quantity without exceeding available inventory.',
             textAr: 'تحكم في الكمية مع التحقق التلقائي من الرصيد المتاح في المخزون.',
             rect: { x: 18, y: 126, w: 354, h: 256 },
           },
           {
             num: 2,
             titleFr: 'Prix négocié & Remise en pourcentage',
+            titleEn: 'Negotiated Price & Percentage Discount',
             titleAr: 'تعديل السعر والخصم بالنسبة المئوية',
             textFr: 'Appliquez une remise commerciale en % : le total net se recalcule en direct.',
+            textEn: 'Apply a commercial % discount: the net total recalculates live.',
             textAr: 'أدخل نسبة الخصم % ليُحسب الإجمالي الصافي فوراً.',
             rect: { x: 18, y: 402, w: 354, h: 158 },
           },
           {
             num: 3,
             titleFr: 'Récapitulatif Total TTC & Profit estimé',
+            titleEn: 'Total Incl. Tax & Estimated Profit Summary',
             titleAr: 'ملخص المبلغ الإجمالي وصافي السلة',
             textFr: 'Vérifiez le montant final avant de passer au règlement.',
+            textEn: 'Review the final amount before proceeding to payment.',
             textAr: 'راجع المبلغ النهائي قبل الانتقال لخطوة الدفع.',
             rect: { x: 18, y: 582, w: 354, h: 112 },
           },
@@ -1041,32 +1287,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '21-caisse-payment',
         titleFr: 'Règlement Multi-Modes & Validation Vente',
+        titleEn: 'Multi-Method Payment & Sale Confirmation',
         titleAr: 'الدفع متعدد الوسائل وتأكيد البيع',
         subtitleFr: 'Encaissez en espèces, chèque, LCN ou paiement combiné et imprimez le ticket.',
+        subtitleEn: 'Accept cash, check, promissory note, or split payment and print the receipt.',
         subtitleAr: 'سجّل الدفع نقداً أو بشيك أو تحويل أو دفع مقسم مع طباعة الفاتورة.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Modes de paiement (Espèces, Carte, Chèque...)',
+            titleEn: 'Payment Methods (Cash, Card, Check...)',
             titleAr: 'طرق الدفع (نقدي، بطاقة، شيك، كمبيالة)',
             textFr: 'Choisissez un mode unique ou activez le mode Mixte pour répartir le montant.',
+            textEn: 'Choose a single method or enable Split Payment to divide the total.',
             textAr: 'اختر طريقة دفع واحدة أو الدفع المختلط لتقسيم المبلغ.',
             rect: { x: 18, y: 126, w: 354, h: 192 },
           },
           {
             num: 2,
             titleFr: 'Référence chèque / virement & portefeuille',
+            titleEn: 'Check / Transfer Reference & Portfolio',
             titleAr: 'بيانات الشيك أو التحويل ومحفظة الأداء',
             textFr: 'Les chèques et effets s’ajoutent automatiquement au Portefeuille à encaisser.',
+            textEn: 'Checks and bills are automatically tracked in the Payment Portfolio.',
             textAr: 'تُضاف الشيكات والأوراق التجارية تلقائياً إلى محفظة المتابعة.',
             rect: { x: 18, y: 338, w: 354, h: 186 },
           },
           {
             num: 3,
             titleFr: 'Valider la vente & Imprimer ticket / Facture',
+            titleEn: 'Confirm Sale & Print Receipt / Invoice',
             titleAr: 'تأكيد البيع وطباعة الوصل أو الفاتورة',
             textFr: 'Déduit immédiatement le stock, crée la facture/BL et lance l’impression thermique ou PDF.',
+            textEn: 'Immediately deducts stock, creates the invoice/BL, and starts thermal or PDF printing.',
             textAr: 'يخصم الكمية من المخزون ويصدر الفاتورة جاهزة للطباعة فوراً.',
             rect: { x: 18, y: 548, w: 354, h: 124 },
             zoom: {
@@ -1075,6 +1329,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 96,
               captionFr: 'Bouton final Valider l’encaissement POS',
+              captionEn: 'Final Confirm POS Payment button',
               captionAr: 'زر تأكيد البيع وإصدار الوثيقة',
             },
           },
@@ -1083,24 +1338,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '22-caisse-daily-balance',
         titleFr: 'Solde & Journal de Caisse Journalier',
+        titleEn: 'Daily Cash Balance & Journal',
         titleAr: 'رصيد الصندوق اليومي وكشف المداخيل',
         subtitleFr: 'Suivez les encaissements du jour par mode de paiement et la trésorerie nette.',
+        subtitleEn: 'Track daily collections by payment method and net cash on hand.',
         subtitleAr: 'راقب مداخيل اليوم حسب كل وسيلة دفع وصافي السيولة النقدية.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Sélecteur de date & totaux du jour',
+            titleEn: 'Date Picker & Daily Totals',
             titleAr: 'اختيار اليوم وإجمالي المبيعات',
             textFr: 'Consultez les ventes espèces, carte, virements et bons de caisse pour n’importe quel jour.',
+            textEn: 'View cash, card, transfer sales, and cash vouchers for any selected day.',
             textAr: 'اعرض مبيعات اليوم موزعة بين النقدي والبنكي وبونات الصندوق.',
             rect: { x: 18, y: 132, w: 354, h: 214 },
           },
           {
             num: 2,
             titleFr: 'Détail des mouvements & clôture',
+            titleEn: 'Transaction Breakdown & Closing',
             titleAr: 'تفاصيل العمليات وحساب الصافي',
             textFr: 'Vérifiez chaque opération encaissée ou décaissée avant de fermer la boutique.',
+            textEn: 'Review every incoming and outgoing entry before closing the shop.',
             textAr: 'راجع كل عملية قبض أو صرف قبل إغلاق المتجر.',
             rect: { x: 18, y: 368, w: 354, h: 296 },
           },
@@ -1109,24 +1370,30 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '23-caisse-bcss',
         titleFr: 'Bons de Caisse, Crédit, Devis & Retours (BCSS)',
+        titleEn: 'Cash, Credit, Quotes & Return Slips (BCSS)',
         titleAr: 'بونات الصندوق والائتمان وعروض الأسعار والمرتجعات',
         subtitleFr: 'Gérez devis clients, bons à crédit à regrouper en facture, et retours stock.',
+        subtitleEn: 'Manage customer quotes, credit slips ready for invoicing, and stock returns.',
         subtitleAr: 'أنشئ عروض الأسعار، بونات الائتمان القابلة للتحويل لفاتورة، ومرتجعات السلع.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Sous-onglets BC / Crédit / Devis / Retour',
+            titleEn: 'Cash / Credit / Quote / Return Sub-Tabs',
             titleAr: 'الأقسام الأربعة: صندوق، ائتمان، عرض سعر، مرتجع',
             textFr: 'Choisissez le type de bon à consulter ou émettre.',
+            textEn: 'Choose the type of slip to view or issue.',
             textAr: 'اختر نوع الوثيقة التي تريد إنشاءها أو مراجعتها.',
             rect: { x: 18, y: 126, w: 354, h: 96 },
           },
           {
             num: 2,
             titleFr: 'Création rapide & conversion vers Facture',
+            titleEn: 'Quick Creation & Invoice Conversion',
             titleAr: 'الإنشاء والتحويل المباشر لفاتورة',
             textFr: 'Regroupez plusieurs bons de crédit d’un client en une facture unique en un clic.',
+            textEn: 'Combine multiple customer credit slips into one official invoice in a single click.',
             textAr: 'حوّل عدة بونات ائتمان لنفس العميل إلى فاتورة واحدة بلمسة زر.',
             rect: { x: 18, y: 244, w: 354, h: 392 },
           },
@@ -1138,11 +1405,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-6',
     num: 6,
     navLabelFr: 'Bons de livraison',
+    navLabelEn: 'Delivery Notes & Invoices',
     navLabelAr: 'بونات التسليم والفواتير',
     titleFr: 'Factures, Bons de Livraison (BL) & Regroupement',
+    titleEn: 'Invoices, Delivery Notes (BL) & Consolidation',
     titleAr: 'سجل الفواتير وبونات التسليم (BL) والتحويل',
     introFr:
       'Retrouvez toutes vos ventes émises, filtrez par période ou client, réimprimez en A4 ou ticket 80mm, convertissez un ou plusieurs BL en Facture formelle numérotée ou générez une expédition.',
+    introEn:
+      'Access all issued sales, filter by date range or customer, reprint in A4 or 80mm receipt format, convert one or multiple Delivery Notes (BL) into an official numbered Invoice, or dispatch a shipment.',
     introAr:
       'استعرض جميع المبيعات، ابحث حسب التاريخ أو العميل، أعد الطباعة بصيغة A4 أو حرارية، حوّل بونات التسليم إلى فواتير رسمية أو أنشئ شحنة.',
     highlightsFr: [
@@ -1150,6 +1421,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Conversion directe d’un BL (ou groupe de BL) en Facture officielle',
       'Impression A4 professionnelle avec RC/ICE, ou ticket thermique 80mm',
       'Envoi vers le module Expéditions ou annulation avec remise en stock',
+    ],
+    highlightsEn: [
+      'Complete history of FAC-... Invoices and BL-... Delivery Notes',
+      'Direct conversion of one or multiple Delivery Notes into an official Invoice',
+      'Professional A4 printing with tax/registration details, or 80mm thermal receipt',
+      'Send directly to Shipments or cancel with automatic stock restoration',
     ],
     highlightsAr: [
       'سجل كامل للفواتير وبونات التسليم مع حالة الطباعة',
@@ -1161,32 +1438,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '24-invoices-bl',
         titleFr: 'Liste Factures & Bons de Livraison (BL)',
+        titleEn: 'Invoices & Delivery Notes (BL) List',
         titleAr: 'قائمة الفواتير وبونات التسليم (BL)',
         subtitleFr: 'Filtrez, imprimez, convertissez un BL en Facture ou créez un bon d’expédition.',
+        subtitleEn: 'Filter, print, convert a BL into an Invoice, or create a shipment slip.',
         subtitleAr: 'صفِّ المبيعات، اطبع الوثائق، حوّل BL إلى فاتورة أو افتح التوصيل.',
         quickAction: 'open-caisse',
         steps: [
           {
             num: 1,
             titleFr: 'Filtres par date, client & type (BL / FAC)',
+            titleEn: 'Date, Customer & Type (BL / INV) Filters',
             titleAr: 'التصفية حسب التاريخ والعميل والنوع',
             textFr: 'Ciblez rapidement les BL non encore facturés ou les ventes d’une période.',
+            textEn: 'Quickly isolate uninvoiced Delivery Notes or sales from any date range.',
             textAr: 'ابحث عن بونات التسليم غير المفوترة أو مبيعات فترة محددة.',
             rect: { x: 18, y: 120, w: 354, h: 156 },
           },
           {
             num: 2,
             titleFr: 'Sélection multi-BL pour facturation groupée',
+            titleEn: 'Multi-BL Selection for Consolidated Invoicing',
             titleAr: 'تحديد عدة بونات لدمجها في فاتورة',
             textFr: 'Cochez plusieurs BL d’un même client puis cliquez sur Convertir en Facture.',
+            textEn: 'Select multiple Delivery Notes for the same customer and click Convert to Invoice.',
             textAr: 'حدّد عدة بونات لنفس العميل لتحويلها إلى فاتورة رسمية واحدة.',
             rect: { x: 18, y: 296, w: 354, h: 184 },
           },
           {
             num: 3,
             titleFr: 'Imprimer A4 / Ticket, Expédier ou Annuler',
+            titleEn: 'Print A4 / Receipt, Ship or Cancel',
             titleAr: 'الطباعة A4 / حراري، الشحن، أو الإلغاء',
             textFr: 'Chaque carte propose l’impression directe, l’envoi colis et l’annulation sécurisée.',
+            textEn: 'Each card offers direct printing, parcel dispatch, and safe cancellation.',
             textAr: 'توفر كل بطاقة أزرار الطباعة المباشرة وتجهيز الشحنة أو الإلغاء.',
             rect: { x: 18, y: 502, w: 354, h: 174 },
             zoom: {
@@ -1195,6 +1480,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 112,
               captionFr: 'Actions Imprimer, Convertir Facture et Expédier',
+              captionEn: 'Print, Convert to Invoice, and Ship actions',
               captionAr: 'أزرار الطباعة والتحويل إلى فاتورة والشحن',
             },
           },
@@ -1206,11 +1492,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-7',
     num: 7,
     navLabelFr: 'Expéditions',
+    navLabelEn: 'Shipments',
     navLabelAr: 'الشحنات والتوصيل',
     titleFr: 'Expéditions, Transporteurs & Suivi Livraison',
+    titleEn: 'Shipments, Carriers & Delivery Tracking',
     titleAr: 'إدارة الشحنات وشركات النقل وتتبع التسليم',
     introFr:
       'Suivez l’acheminement de chaque œuvre vendue ou envoyée : choix du transporteur, numéro de suivi, frais, assurance, statut en temps réel et bon d’expédition imprimable.',
+    introEn:
+      'Track delivery of every sold or dispatched piece: carrier selection, tracking number, fees, insurance, live status updates, and printable shipment slip.',
     introAr:
       'تتبع إرسال كل قطعة مباعة أو مشحونة: شركة النقل، رقم التتبع، التكاليف، حالة التسليم، وبون الشحن الجاهز للطباعة.',
     highlightsFr: [
@@ -1218,6 +1508,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Statuts visuels : En préparation, Expédiée, En transit, Livrée',
       'Numéro de suivi, poids, nombre de colis et coordonnées destinataire',
       'Impression du bordereau d’expédition bilingue',
+    ],
+    highlightsEn: [
+      'Create directly from Home or straight from any Invoice / Delivery Note',
+      'Clear visual statuses: Preparing, Shipped, In Transit, Delivered',
+      'Tracking number, weight, package count, and recipient details',
+      'Printable multilingual shipment slip',
     ],
     highlightsAr: [
       'إنشاء مباشر أو انطلاقاً من أي فاتورة أو بون تسليم',
@@ -1229,31 +1525,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '25-shipments',
         titleFr: 'Tableau de suivi & création d’Expédition',
+        titleEn: 'Tracking Board & New Shipment',
         titleAr: 'متابعة الشحنات وإنشاء إرسالية جديدة',
         subtitleFr: 'Suivez vos colis en cours, mettez à jour les statuts et imprimez le bordereau.',
+        subtitleEn: 'Monitor active parcels, update delivery statuses, and print the slip.',
         subtitleAr: 'راقب الطرود الجارية وحدّث حالة التسليم واطبع بون الشحن.',
         steps: [
           {
             num: 1,
             titleFr: 'Filtres par statut & bouton Nouvel envoi',
+            titleEn: 'Status Filters & New Shipment Button',
             titleAr: 'التصفية حسب الحالة وزر شحنة جديدة',
             textFr: 'Filtrez les expéditions en attente ou en cours et créez un nouvel envoi.',
+            textEn: 'Filter pending or active deliveries and create a new shipment.',
             textAr: 'صفِّ الشحنات الجارية أو المسلمة وأضف إرسالية جديدة.',
             rect: { x: 18, y: 120, w: 354, h: 124 },
           },
           {
             num: 2,
             titleFr: 'Cartes colis & numéro de suivi',
+            titleEn: 'Parcel Cards & Tracking Number',
             titleAr: 'بطاقة الشحنة ورقم التتبع',
             textFr: 'Affiche destinataire, transporteur, code suivi et coût de livraison.',
+            textEn: 'Displays recipient, carrier, tracking code, and shipping cost.',
             textAr: 'تعرض اسم المستلم وشركة النقل ورقم التتبع وتكلفة الشحن.',
             rect: { x: 18, y: 266, w: 354, h: 204 },
           },
           {
             num: 3,
             titleFr: 'Changement de statut & Impression bordereau',
+            titleEn: 'Status Update & Slip Printing',
             titleAr: 'تحديث الحالة وطباعة بون التوصيل',
             textFr: 'Passez en statut Livrée en un toucher et imprimez le justificatif.',
+            textEn: 'Switch status to Delivered in one tap and print the dispatch receipt.',
             textAr: 'حدّث حالة الطرد إلى «تم التسليم» واطبع وصل الشحن.',
             rect: { x: 18, y: 492, w: 354, h: 180 },
             zoom: {
@@ -1262,6 +1566,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 110,
               captionFr: 'Boutons Statut Livré et Imprimer bordereau',
+              captionEn: 'Delivered status and Print slip buttons',
               captionAr: 'أزرار تحديث حالة التسليم وطباعة البون',
             },
           },
@@ -1273,11 +1578,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-8',
     num: 8,
     navLabelFr: 'Codes QR & Scanner',
+    navLabelEn: 'QR Codes & Scanner',
     navLabelAr: 'رموز QR والماسح الضوئي',
     titleFr: 'Étiquettes QR, Scanner Double Mode & Fiches Numériques',
+    titleEn: 'QR Labels, Dual-Mode Scanner & Digital Sheets',
     titleAr: 'ملصقات QR، الماسح ثنائي الوضع، والملفات الرقمية',
     introFr:
       'Chaque antiquité dispose d’un QR Code unique avec deux vues : une vitrine publique élégante pour le client (avec bouton WhatsApp direct) et une vue Gestion complète pour votre équipe.',
+    introEn:
+      'Every antique has a unique QR Code with two views: an elegant public showcase for the customer (with a direct WhatsApp button) and a full Management view for your staff.',
     introAr:
       'لكل تحفة رمز QR فريد بواجهتين: واجهة أنيقة للعميل عند المسح (مع زر واتساب)، وواجهة إدارة داخلية كاملة لفريق العمل.',
     highlightsFr: [
@@ -1285,6 +1594,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Scanner caméra mobile + douchette USB/Bluetooth avec Mode Consultation ou Vente POS',
       'Fiche Client publique : photos HD, dimensions, prix et bouton Commander sur WhatsApp',
       'Fiche Gestion : marge, fournisseur, stock, historique complet et vente rapide',
+    ],
+    highlightsEn: [
+      'Printable QR label (Thermal or A4) with serial code and price',
+      'Mobile camera scanner + USB/Bluetooth barcode gun with View or POS Sale mode',
+      'Public Customer Sheet: HD photos, dimensions, price, and Order via WhatsApp button',
+      'Management Sheet: margin, supplier, stock, full history, and quick sale',
     ],
     highlightsAr: [
       'طباعة ملصق QR مع السعر والرمز على الطابعة الحرارية أو A4',
@@ -1294,11 +1609,17 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     ],
     qrWarningBox: {
       titleFr: 'Conditions obligatoires pour le scan client externe',
+      titleEn: 'Required Conditions for External Customer QR Scanning',
       titleAr: 'شروط مهمة لكي يعمل مسح QR لدى الزبون من هاتفه',
       itemsFr: [
         '1. Renseignez une URL publique HTTPS valide dans Paramètres → « URL publique de l’app pour QR » (ex: votre lien GitHub Pages ou serveur public, jamais localhost ni 127.0.0.1).',
         '2. Si vous travaillez en local au magasin sans serveur public, connectez le téléphone au même Wi-Fi LAN et utilisez l’adresse IP locale affichée dans le Centre Sync.',
         '3. Activez la Synchronisation Cloud ou exportez vers l’app publique afin que les dernières fiches ajoutées soient accessibles depuis l’URL du QR.',
+      ],
+      itemsEn: [
+        '1. Enter a valid public HTTPS URL under Settings → "Public App URL for QR" (e.g., your GitHub Pages or public host URL, never localhost or 127.0.0.1).',
+        '2. If working locally in-store without public hosting, connect the phone to the same LAN Wi-Fi and use the local IP address shown in the Sync Center.',
+        '3. Enable Cloud Sync or deploy your public app so newly added items are immediately reachable from the QR URL.',
       ],
       itemsAr: [
         '1. أدخل رابطاً عاماً بصيغة HTTPS في الإعدادات ← «الرابط العام للتطبيق لرموز QR» (مثال: رابط GitHub Pages وليس localhost).',
@@ -1310,31 +1631,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '26-qr-display',
         titleFr: 'Étiquette QR imprimable du produit',
+        titleEn: 'Printable Product QR Label',
         titleAr: 'بطاقة وملصق QR الجاهز للطباعة',
         subtitleFr: 'Générez, téléchargez ou imprimez l’étiquette QR à coller sur la pièce.',
+        subtitleEn: 'Generate, download, or print the QR label to attach to the antique.',
         subtitleAr: 'اعرض رمز QR الفريد واحفظه أو اطبعه لإلصاقه على التحفة.',
         steps: [
           {
             num: 1,
             titleFr: 'Aperçu QR Code haute netteté',
+            titleEn: 'High-Clarity QR Code Preview',
             titleAr: 'معاينة رمز QR عالي الوضوح',
             textFr: 'Intègre automatiquement l’URL publique et les données de secours hors-ligne.',
+            textEn: 'Automatically embeds the public URL along with offline fallback data.',
             textAr: 'يدمج الرابط العام وبيانات المعاينة الاحتياطية عند عدم توفر الشبكة.',
             rect: { x: 40, y: 120, w: 310, h: 256 },
           },
           {
             num: 2,
             titleFr: 'Code série, nom & prix sur l’étiquette',
+            titleEn: 'Serial Code, Name & Price on Label',
             titleAr: 'الرمز والاسم والسعر على الملصق',
             textFr: 'Affiche le code article et le prix boutique prêts pour l’étiquetage en vitrine.',
+            textEn: 'Displays the item code and shop price ready for showroom tagging.',
             textAr: 'يعرض رمز التحفة واسمها وسعرها للعرض المباشر على القطعة.',
             rect: { x: 24, y: 396, w: 342, h: 118 },
           },
           {
             num: 3,
             titleFr: 'Imprimer étiquette, Télécharger PNG & Copier lien',
+            titleEn: 'Print Label, Download PNG & Copy Link',
             titleAr: 'طباعة الملصق، تنزيل الصورة، أو نسخ الرابط',
             textFr: 'Lancez l’impression sur votre imprimante d’étiquettes ou copiez le lien client.',
+            textEn: 'Send directly to your label printer or copy the customer link.',
             textAr: 'اطبع الملصق مباشرة أو حمّل الصورة أو انسخ رابط المنتج.',
             rect: { x: 24, y: 538, w: 342, h: 146 },
           },
@@ -1343,16 +1672,20 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '27-qr-scanner',
         titleFr: 'Scanner QR & Choix du Mode (Consulter / Vendre)',
+        titleEn: 'QR Scanner & Mode Selector (View / Sell)',
         titleAr: 'ماسح QR واختيار الوضع (معاينة أو بيع)',
         subtitleFr: 'Choisissez avant ou pendant le scan entre consulter la fiche ou passer en vente.',
+        subtitleEn: 'Choose before or during scanning between viewing the sheet or quick sale.',
         subtitleAr: 'حدّد قبل المسح: فتح ملف المنتج فقط أو خصمه وبيعه مباشرة في الكاشير.',
         quickAction: 'open-qr-scanner',
         steps: [
           {
             num: 1,
             titleFr: 'Sélecteur Mode 1 (Consulter) vs Mode 2 (Vendre)',
+            titleEn: 'Mode 1 (View) vs Mode 2 (Sell) Toggle',
             titleAr: 'الوضع 1 (معاينة فقط) مقابل الوضع 2 (بيع فوري)',
             textFr: 'En mode Vendre, chaque QR scanné ouvre immédiatement l’encaissement et déduit le stock.',
+            textEn: 'In Sell mode, each scanned QR immediately opens checkout and deducts stock.',
             textAr: 'في وضع البيع، يفتح المسح عملية الدفع ويخصم القطعة من المخزون فوراً.',
             rect: { x: 18, y: 118, w: 354, h: 98 },
             zoom: {
@@ -1361,22 +1694,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 354,
               h: 98,
               captionFr: 'Bascule instantanée Consulter / Produit vendu',
+              captionEn: 'Instant switch between View / Sold item mode',
               captionAr: 'التبديل بين المعاينة والبيع الفوري بالمسح',
             },
           },
           {
             num: 2,
             titleFr: 'Viseur caméra en direct & photo QR',
+            titleEn: 'Live Camera Viewfinder & QR Image',
             titleAr: 'عدسة الكاميرا أو اختيار صورة QR',
             textFr: 'Pointez la caméra vers l’étiquette ou importez une capture QR depuis votre téléphone.',
+            textEn: 'Aim the camera at the label or import a QR screenshot from your device.',
             textAr: 'وجّه الكاميرا نحو الملصق أو اختر صورة QR من معرض الهاتف.',
             rect: { x: 34, y: 236, w: 322, h: 266 },
           },
           {
             num: 3,
             titleFr: 'Saisie manuelle ou douchette USB/Bluetooth',
+            titleEn: 'Manual Entry or USB/Bluetooth Scanner',
             titleAr: 'الإدخال اليدوي أو قارئ الباركود',
             textFr: 'Collez un code/lien QR ou scannez directement avec votre douchette matérielle.',
+            textEn: 'Paste a QR code/link or scan directly with a hardware barcode scanner.',
             textAr: 'الصق الرمز يدوياً أو استخدم جهاز قارئ الباركود المرتبط.',
             rect: { x: 18, y: 524, w: 354, h: 136 },
           },
@@ -1385,31 +1723,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '28-digital-client',
         titleFr: 'Fiche Numérique — Interface Client',
+        titleEn: 'Digital Sheet — Customer View',
         titleAr: 'الملف الرقمي — واجهة الزبون العامة',
         subtitleFr: 'Vue vitrine épurée affichée au client lorsqu’il scanne le QR avec son smartphone.',
+        subtitleEn: 'Clean showcase view displayed when a customer scans the QR on their smartphone.',
         subtitleAr: 'الواجهة الأنيقة التي تظهر للعميل عند مسح الرمز بهاتفه بدون أي أسعار شراء سرية.',
         steps: [
           {
             num: 1,
             titleFr: 'En-tête boutique & statut Disponibilité',
+            titleEn: 'Shop Header & Availability Badge',
             titleAr: 'رأس المتجر وحالة توفر القطعة',
             textFr: 'Affiche votre logo, le code série et le badge En stock ou Vendue.',
+            textEn: 'Displays your shop logo, serial code, and In Stock or Sold status badge.',
             textAr: 'يعرض شعار متجرك ورمز القطعة وحالتها (متوفرة أو مباعة).',
             rect: { x: 18, y: 104, w: 354, h: 116 },
           },
           {
             num: 2,
             titleFr: 'Photos, prix public & caractéristiques',
+            titleEn: 'Photos, Public Price & Specifications',
             titleAr: 'صور التحفة والسعر العام والمواصفات',
             textFr: 'Aucun prix d’achat ni fournisseur n’apparaît : uniquement les infos commerciales.',
+            textEn: 'No purchase price or supplier info is shown: only public retail details.',
             textAr: 'تظهر الصور والأبعاد وسعر البيع فقط مع إخفاء بيانات الشراء السرية.',
             rect: { x: 18, y: 240, w: 354, h: 274 },
           },
           {
             num: 3,
             titleFr: 'Bouton direct Contacter sur WhatsApp',
+            titleEn: 'Direct Contact on WhatsApp Button',
             titleAr: 'زر الطلب والاستفسار المباشر عبر واتساب',
             textFr: 'Ouvre WhatsApp avec le code et le nom de la pièce pré-remplis pour le client.',
+            textEn: 'Opens WhatsApp pre-filled with the piece code and title for the customer.',
             textAr: 'يفتح محادثة واتساب مع المتجر متضمنة اسم التحفة ورمزها تلقائياً.',
             rect: { x: 18, y: 536, w: 354, h: 108 },
           },
@@ -1418,31 +1764,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '29-digital-management',
         titleFr: 'Fiche Numérique — Interface Gestion',
+        titleEn: 'Digital Sheet — Management View',
         titleAr: 'الملف الرقمي — واجهة الإدارة الداخلية',
         subtitleFr: 'Vue complète réservée à l’équipe avec coût d’achat, marge, historique et vente.',
+        subtitleEn: 'Complete internal team view with purchase cost, margin, history, and quick sale.',
         subtitleAr: 'الواجهة الداخلية الكاملة للفريق مع التكلفة والمورد وسجل المبيعات.',
         steps: [
           {
             num: 1,
             titleFr: 'Bascule Vue Client / Vue Gestion',
+            titleEn: 'Client View / Management View Switch',
             titleAr: 'التبديل بين عرض الزبون وعرض الإدارة',
             textFr: 'Passez en un clic de l’aperçu client à la fiche complète interne.',
+            textEn: 'Switch with one tap between the customer preview and internal sheet.',
             textAr: 'تنقّل بسهولة بين واجهة الزبون ولوحة المعلومات الإدارية.',
             rect: { x: 18, y: 112, w: 354, h: 78 },
           },
           {
             num: 2,
             titleFr: 'Prix d’achat, marge & fournisseur',
+            titleEn: 'Purchase Price, Margin & Supplier',
             titleAr: 'سعر الشراء وهامش الربح والمورد',
             textFr: 'Consultez la rentabilité exacte de l’article et son dépôt d’affectation.',
+            textEn: 'Check exact item profitability and its assigned warehouse.',
             textAr: 'اطّلع على التكلفة الحقيقية وصافي الربح المتوقع واسم المورد.',
             rect: { x: 18, y: 210, w: 354, h: 216 },
           },
           {
             num: 3,
             titleFr: 'Vente rapide POS & Journal de mouvements',
+            titleEn: 'Quick POS Sale & Movement Log',
             titleAr: 'البيع السريع وسجل حركات القطعة',
             textFr: 'Encaissez directement depuis la fiche ou consultez toutes les factures liées.',
+            textEn: 'Check out directly from the sheet or inspect all linked invoices.',
             textAr: 'نفّذ عملية بيع سريعة أو راجع جميع الفواتير والعمليات المرتبطة.',
             rect: { x: 18, y: 448, w: 354, h: 214 },
           },
@@ -1454,11 +1808,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-9',
     num: 9,
     navLabelFr: 'Clients & Ventes',
+    navLabelEn: 'Customers & Sales',
     navLabelAr: 'العملاء والمبيعات',
     titleFr: 'Clients, Portefeuille Crédit, Achats & Galerie',
+    titleEn: 'Customers, Credit Portfolio, Purchases & Gallery',
     titleAr: 'ملفات العملاء، الرصيد الائتماني، المشتريات والمعرض',
     introFr:
       'Suivez votre portefeuille clients (Vendeurs, Amateurs, Réguliers) : lancez WhatsApp en 1 clic, enregistrez avances et crédits, conservez leurs photos d’archives et exportez vers Excel.',
+    introEn:
+      'Manage your customer base (Vendors, Collectors, Regulars): launch WhatsApp in 1 click, track advances and credit balances, store archive photos, and export to Excel.',
     introAr:
       'أدر قاعدة عملائك (بائع، هاوٍ، عميل دائم): تواصل عبر واتساب بضغطة زر، تتبع الديون والدفعات، واحفظ معرض صور وفيديوهات كل عميل.',
     highlightsFr: [
@@ -1466,6 +1824,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Liens directs WhatsApp, Facebook, Instagram et site web',
       'Onglet Achats & Crédit : suivi du solde dû, plafonds et versements',
       'Galerie photo/vidéo dédiée par client + export Excel individuel ou global',
+    ],
+    highlightsEn: [
+      'Customer directory filterable by category (Vendor, Collector, Regular)',
+      'Direct links to WhatsApp, Facebook, Instagram, and website',
+      'Purchases & Credit tab: track balance due, limits, and payments',
+      'Dedicated photo/video gallery per customer + individual or full Excel export',
     ],
     highlightsAr: [
       'تصنيف العملاء حسب الفئة مع بحث فوري بالاسم أو الهاتف أو المدينة',
@@ -1477,23 +1841,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '30-customers',
         titleFr: 'Répertoire Clients & Indicateurs',
+        titleEn: 'Customer Directory & Metrics',
         titleAr: 'قائمة العملاء وإحصائيات المبيعات',
         subtitleFr: 'Recherchez un client, créez une fiche ou exportez la liste Excel.',
+        subtitleEn: 'Search for any customer, create a profile, or export the list to Excel.',
         subtitleAr: 'ابحث عن أي عميل، أضف عميلاً جديداً، أو صدّر القائمة إلى Excel.',
         steps: [
           {
             num: 1,
             titleFr: 'Statistiques & Filtres catégories',
+            titleEn: 'Statistics & Category Filters',
             titleAr: 'ملخص العملاء وفلاتر التصنيف',
             textFr: 'Affiche le nombre total de clients, achats enregistrés et chiffre d’affaires.',
+            textEn: 'Shows total customers, recorded purchases, and total revenue.',
             textAr: 'يعرض إجمالي العملاء وقيمة مشترياتهم وتصنيفهم.',
             rect: { x: 18, y: 118, w: 354, h: 158 },
           },
           {
             num: 2,
             titleFr: 'Cartes clients & actions WhatsApp / Galerie',
+            titleEn: 'Customer Cards & WhatsApp / Gallery Actions',
             titleAr: 'بطاقات العملاء وروابط واتساب والمعرض',
             textFr: 'Touchez le téléphone pour ouvrir WhatsApp ou ouvrez directement son dossier complet.',
+            textEn: 'Tap the phone number to open WhatsApp or view the full customer file.',
             textAr: 'اضغط على رقم الهاتف لفتح واتساب مباشرة أو اعرض تفاصيل العميل.',
             rect: { x: 18, y: 296, w: 354, h: 364 },
           },
@@ -1502,31 +1872,39 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '31-customer-detail',
         titleFr: 'Dossier Client (Achats, Crédit & Galerie)',
+        titleEn: 'Customer File (Purchases, Credit & Gallery)',
         titleAr: 'الملف الشخصي للعميل (المشتريات، الائتمان، المعرض)',
         subtitleFr: 'Historique complet des achats, mouvements crédit/avance et galerie médias.',
+        subtitleEn: 'Full purchase history, credit/advance entries, and media gallery.',
         subtitleAr: 'استعرض المشتريات المسجلة وسجل الديون والدفعات ومعرض الصور الخاص به.',
         steps: [
           {
             num: 1,
             titleFr: 'Coordonnées, Réseaux & Export Excel client',
+            titleEn: 'Contact Info, Social Links & Excel Export',
             titleAr: 'بيانات التواصل والروابط وتصدير Excel',
             textFr: 'Regroupe WhatsApp, réseaux sociaux, ville et bouton d’export individuel.',
+            textEn: 'Groups WhatsApp, social links, city, and individual Excel export.',
             textAr: 'يجمع الهاتف وروابط التواصل وزر تصدير سجل العميل منفرداً.',
             rect: { x: 18, y: 110, w: 354, h: 152 },
           },
           {
             num: 2,
             titleFr: 'Onglets Achats / Galerie / Portefeuille Crédit',
+            titleEn: 'Purchases / Gallery / Credit Portfolio Tabs',
             titleAr: 'تبويبات المشتريات والمعرض ومحفظة الائتمان',
             textFr: 'Suivez les avances reçues, factures impayées et plafond d’alerte crédit.',
+            textEn: 'Track received advances, unpaid invoices, and credit alert thresholds.',
             textAr: 'تنقّل بين سجل المشتريات والصور وتتبع الديون المتبقية.',
             rect: { x: 18, y: 280, w: 354, h: 110 },
           },
           {
             num: 3,
             titleFr: 'Liste des transactions & ajout rapide',
+            titleEn: 'Transaction List & Quick Add',
             titleAr: 'قائمة العمليات وإضافة دفعة أو شراء',
             textFr: 'Enregistrez une nouvelle acquisition ou un versement en espèces/chèque.',
+            textEn: 'Record a new purchase or cash/check payment entry.',
             textAr: 'أضف عملية شراء جديدة أو سجّل دفعة مالية للعميل.',
             rect: { x: 18, y: 412, w: 354, h: 254 },
           },
@@ -1538,11 +1916,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-10',
     num: 10,
     navLabelFr: 'Fournisseurs',
+    navLabelEn: 'Suppliers',
     navLabelAr: 'الموردون والمشتريات',
     titleFr: 'Fournisseurs, Bons de Commande & Réceptions',
+    titleEn: 'Suppliers, Purchase Orders & Receipts',
     titleAr: 'الموردون وبونات الطلب والاستلام',
     introFr:
       'Centralisez vos vendeurs d’antiquités, artisans et brocanteurs : suivez vos achats, créez des Bons de Commande (BC), réceptionnez en stock avec BE et archivez leur galerie.',
+    introEn:
+      'Centralize your antique dealers, artisans, and pickers: track purchases, create Purchase Orders (BC), receive stock with Entry Slips (BE), and archive their media gallery.',
     introAr:
       'أدر قاعدة الموردين والحرفيين: تتبع المشتريات، أنشئ بونات الطلب (BC) وبونات الاستلام، واحفظ معرض صور أعمال كل مورد.',
     highlightsFr: [
@@ -1550,6 +1932,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Suivi des sommes dépensées et règlements effectués',
       'Lien avec les Bons de Commande (BC) et Bons d’Entrée (BE)',
       'Galerie photos/vidéos des pièces proposées + export Excel',
+    ],
+    highlightsEn: [
+      'Categorized supplier profiles (Dealer, Picker, Artisan, Individual)',
+      'Track total amounts spent and settled payments',
+      'Integrated with Purchase Orders (BC) and Goods Entry Slips (BE)',
+      'Photo/video gallery of offered pieces + Excel export',
     ],
     highlightsAr: [
       'تصنيف الموردين (تاجر، حرفي، جامع تحف، أفراد) مع تواصل مباشر',
@@ -1561,23 +1949,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '32-suppliers',
         titleFr: 'Répertoire Fournisseurs & Achats',
+        titleEn: 'Suppliers & Purchases Directory',
         titleAr: 'قائمة الموردين وإحصائيات الشراء',
         subtitleFr: 'Retrouvez vos fournisseurs, accédez aux BC/BE et exportez vers Excel.',
+        subtitleEn: 'Find suppliers, open purchase orders/entry slips, and export to Excel.',
         subtitleAr: 'ابحث عن الموردين وافتح بونات الشراء أو صدّر جدول الموردين.',
         steps: [
           {
             num: 1,
             titleFr: 'Totaux Fournisseurs & Dépenses cumulées',
+            titleEn: 'Supplier Totals & Cumulative Spend',
             titleAr: 'إجمالي الموردين ومبالغ الشراء',
             textFr: 'Affiche le nombre de partenaires, achats enregistrés et montant total engagé.',
+            textEn: 'Shows partner count, recorded purchases, and total spend.',
             textAr: 'يعرض عدد الموردين وإجمالي المشتريات المسجلة معهم.',
             rect: { x: 18, y: 118, w: 354, h: 158 },
           },
           {
             num: 2,
             titleFr: 'Fiches fournisseurs & bouton Nouveau',
+            titleEn: 'Supplier Cards & New Button',
             titleAr: 'بطاقات الموردين وإضافة مورد جديد',
             textFr: 'Contactez par WhatsApp, ouvrez les détails ou créez un nouveau fournisseur.',
+            textEn: 'Contact on WhatsApp, open full details, or create a new supplier.',
             textAr: 'تواصل عبر واتساب أو افتح الملف الكامل لكل مورد.',
             rect: { x: 18, y: 296, w: 354, h: 364 },
           },
@@ -1586,23 +1980,29 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '33-supplier-detail',
         titleFr: 'Dossier Fournisseur & Galerie achats',
+        titleEn: 'Supplier File & Purchase Gallery',
         titleAr: 'ملف المورد وسجل المشتريات والمعرض',
         subtitleFr: 'Enregistrez les achats effectués, règlements et photos d’articles proposés.',
+        subtitleEn: 'Record completed purchases, payments, and photos of proposed items.',
         subtitleAr: 'سجّل مشترياتك من المورد والدفعات ومعرض الصور المرفقة.',
         steps: [
           {
             num: 1,
             titleFr: 'En-tête fournisseur & liens directs',
+            titleEn: 'Supplier Header & Direct Links',
             titleAr: 'معلومات المورد وروابط التواصل',
             textFr: 'Affiche téléphone WhatsApp, spécialité et bouton d’export Excel individuel.',
+            textEn: 'Displays WhatsApp number, specialty, and individual Excel export button.',
             textAr: 'يعرض رقم الهاتف وزر واتساب وتصدير سجل المورد.',
             rect: { x: 18, y: 110, w: 354, h: 152 },
           },
           {
             num: 2,
             titleFr: 'Historique achats, BC/BE & Galerie',
+            titleEn: 'Purchase History, BC/BE & Gallery',
             titleAr: 'تبويبات سجل الشراء والمعرض',
             textFr: 'Basculez entre la liste des achats chiffrés et la galerie d’articles.',
+            textEn: 'Switch between itemized purchases and the supplier media gallery.',
             textAr: 'راجع عمليات الشراء المسجلة أو صوّر البضائع في معرض المورد.',
             rect: { x: 18, y: 280, w: 354, h: 380 },
           },
@@ -1614,11 +2014,15 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: 'chap-11',
     num: 11,
     navLabelFr: 'Rapports & Calculatrice',
+    navLabelEn: 'Reports & Calculator',
     navLabelAr: 'التقارير والآلة الحاسبة',
     titleFr: 'Rapports PDF / Impression & Calculatrice Convertisseur',
+    titleEn: 'PDF Reports / Printing & Currency Converter Calculator',
     titleAr: 'التقارير والطباعة والآلة الحاسبة المحوّلة للعملات',
     introFr:
       'Générez des états professionnels imprimables ou PDF (Inventaire, Ventes, Bénéfices, Clients, Fournisseurs, Fiche unitaire) et utilisez la calculatrice intégrée avec conversion instantanée MAD · EUR · USD.',
+    introEn:
+      'Generate professional printable or PDF reports (Inventory, Sales, Profits, Customers, Suppliers, Single Item Sheet) and use the built-in calculator with live MAD · EUR · USD conversion.',
     introAr:
       'أصدر تقارير احترافية للطباعة أو بصيغة PDF (المخزون، المبيعات، الأرباح، العملاء، الموردين) واستخدم الآلة الحاسبة مع التحويل الفوري بين العملات.',
     highlightsFr: [
@@ -1626,6 +2030,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'Export direct PDF, impression système ou partage mobile natif',
       'Calculatrice boutique tactile avec pourcentages (%) et remises rapides',
       'Conversion instantanée MAD ⇄ EUR ⇄ USD + historique des calculs',
+    ],
+    highlightsEn: [
+      'Multi-report print center filterable by date, warehouse, customer, or category',
+      'Direct PDF export, system printing, or native mobile sharing',
+      'Touch-friendly shop calculator with percentages (%) and quick discounts',
+      'Live MAD ⇄ EUR ⇄ USD currency conversion + calculation history',
     ],
     highlightsAr: [
       'مركز تقارير متكامل قابل للتصفية حسب التاريخ أو المستودع أو الفئة',
@@ -1637,32 +2047,40 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '34-reports',
         titleFr: 'Centre de Rapports & Impression PDF',
+        titleEn: 'Reports Center & PDF Printing',
         titleAr: 'مركز التقارير والطباعة بصيغة PDF',
         subtitleFr: 'Choisissez le type de rapport, appliquez vos filtres et exportez en PDF.',
+        subtitleEn: 'Select the report type, apply filters, and export to PDF.',
         subtitleAr: 'اختر نوع التقرير وحدّد الفلاتر ثم اطبع أو صدّر ملف PDF مباشرة.',
         quickAction: 'open-reports',
         steps: [
           {
             num: 1,
             titleFr: 'Choix du type de rapport',
+            titleEn: 'Select Report Type',
             titleAr: 'اختيار نوع التقرير المطلوب',
             textFr: 'Inventaire valorisé, Ventes & marges, Factures cumulées, Clients ou Fournisseurs.',
+            textEn: 'Valued inventory, Sales & margins, Consolidated invoices, Customers, or Suppliers.',
             textAr: 'تقرير المخزون، المبيعات والأرباح، الفواتير المجمعة، العملاء أو الموردين.',
             rect: { x: 18, y: 120, w: 354, h: 174 },
           },
           {
             num: 2,
             titleFr: 'Filtres période, entrepôt & catégorie',
+            titleEn: 'Date Range, Warehouse & Category Filters',
             titleAr: 'فلاتر الفترة الزمنية والمستودع والفئة',
             textFr: 'Affinez l’état comptable exactement sur la période ou la famille souhaitée.',
+            textEn: 'Narrow the report accurately to any period, depot, or category.',
             textAr: 'حدّد تاريخ البداية والنهاية أو اختر مخزناً أو فئة معينة.',
             rect: { x: 18, y: 314, w: 354, h: 184 },
           },
           {
             num: 3,
             titleFr: 'Aperçu & Boutons Imprimer / Exporter PDF',
+            titleEn: 'Preview & Print / Export PDF Buttons',
             titleAr: 'المعاينة وأزرار الطباعة وحفظ PDF',
             textFr: 'Prévisualisez les totaux puis imprimez en A4 ou téléchargez le PDF.',
+            textEn: 'Preview totals, then print in A4 or download the PDF file.',
             textAr: 'عاين الأرقام الإجمالية ثم اطبع الورقة أو صدّر ملف PDF.',
             rect: { x: 18, y: 520, w: 354, h: 146 },
           },
@@ -1671,16 +2089,20 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       {
         screenId: '35-calculator',
         titleFr: 'Calculatrice Boutique & Convertisseur Devises',
+        titleEn: 'Shop Calculator & Currency Converter',
         titleAr: 'الآلة الحاسبة وتحويل العملات الفوري',
         subtitleFr: 'Calculez prix nets et remises (%) avec équivalent simultané MAD / EUR / USD.',
+        subtitleEn: 'Calculate net prices and discounts (%) with live MAD / EUR / USD equivalents.',
         subtitleAr: 'احسب الأسعار والخصومات مع عرض المعادل الفوري بالدرهم والأورو والدولار.',
         quickAction: 'open-calculator',
         steps: [
           {
             num: 1,
             titleFr: 'Écran de calcul & conversion en direct',
+            titleEn: 'Calculation Screen & Live Conversion',
             titleAr: 'شاشة النتيجة والتحويل المتزامن',
             textFr: 'Affiche simultanément le résultat converti en MAD, EUR et USD.',
+            textEn: 'Displays the result converted simultaneously into MAD, EUR, and USD.',
             textAr: 'تعرض النتيجة ومقابلها الفوري بالعملات الثلاث في نفس الوقت.',
             rect: { x: 20, y: 118, w: 350, h: 146 },
             zoom: {
@@ -1689,22 +2111,27 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
               w: 350,
               h: 144,
               captionFr: 'Conversion instantanée MAD · EUR · USD + Copier',
+              captionEn: 'Live MAD · EUR · USD conversion + Copy',
               captionAr: 'التحويل الفوري للعملات وزر نسخ النتيجة',
             },
           },
           {
             num: 2,
             titleFr: 'Pavé numérique & touche remise (%)',
+            titleEn: 'Keypad & Percentage Discount (%) Key',
             titleAr: 'لوحة المفاتيح وزر النسبة المئوية (%)',
             textFr: 'Exécutez rapidement un rabais (ex. 1200 − 15 % = 1020).',
+            textEn: 'Quickly apply a discount (e.g., 1200 − 15% = 1020).',
             textAr: 'احسب الخصومات بسرعة (مثال: 1200 − 15% = 1020).',
             rect: { x: 20, y: 286, w: 350, h: 274 },
           },
           {
             num: 3,
             titleFr: 'Historique des derniers calculs',
+            titleEn: 'Recent Calculation History',
             titleAr: 'سجل العمليات الحسابية الأخيرة',
             textFr: 'Retrouvez et réutilisez vos calculs récents sans tout retaper.',
+            textEn: 'Review and reuse recent calculations without retyping.',
             textAr: 'راجع العمليات السابقة وانسخ نتائجها بسهولة.',
             rect: { x: 20, y: 580, w: 350, h: 116 },
           },
@@ -1719,15 +2146,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-qr-client',
     category: 'qr',
     questionFr: 'Pourquoi le client ne voit pas la fiche quand il scanne le QR Code avec son téléphone ?',
+    questionEn: 'Why can’t the customer see the item sheet when scanning the QR Code on their phone?',
     questionAr: 'لماذا لا تفتح بطاقة المنتج عندما يمسح الزبون رمز QR بهاتفه؟',
     answerFr:
       'Un QR Code imprimé contient un lien web. S’il pointe vers une adresse locale (localhost ou 127.0.0.1), le téléphone d’un client externe ne peut pas joindre votre ordinateur. Il faut configurer une URL publique HTTPS et publier/synchroniser vos données.',
+    answerEn:
+      'A printed QR Code contains a web link. If it points to a local address (localhost or 127.0.0.1), an external customer phone cannot reach your computer. Configure a public HTTPS URL and sync/publish your data.',
     answerAr:
       'يحتوي رمز QR المطبوع على رابط ويب. إذا كان يشير إلى عنوان محلي (localhost أو 127.0.0.1) فلن يتمكن هاتف الزبون من فتحه. يجب ضبط الرابط العام HTTPS ومزامنة البيانات.',
     bulletsFr: [
       'Ouvrez Paramètres → URL publique de l’app pour QR et saisissez votre lien HTTPS (ex. GitHub Pages).',
       'Synchronisez vos fiches vers le Cloud ou exportez l’application vers votre hébergement public.',
       'Au magasin sur le même Wi-Fi, utilisez plutôt l’adresse IP locale du Centre de Synchronisation.',
+    ],
+    bulletsEn: [
+      'Open Settings → Public App URL for QR and enter your HTTPS URL (e.g., GitHub Pages).',
+      'Sync your catalog to the Cloud or publish the app to your public host.',
+      'In-store on the same Wi-Fi without public internet, use the local IP shown in Sync Center.',
     ],
     bulletsAr: [
       'افتح الإعدادات ← الرابط العام للتطبيق وأدخل رابط HTTPS الصحيح (مثل GitHub Pages).',
@@ -1742,15 +2177,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-add-photo',
     category: 'inventory',
     questionFr: 'Comment ajouter rapidement un nouvel article avec plusieurs photos ou une vidéo ?',
+    questionEn: 'How do I quickly add a new item with multiple photos or a video?',
     questionAr: 'كيف أضيف تحفة جديدة بسرعة مع عدة صور أو مقطع فيديو؟',
     answerFr:
       'Utilisez le module Nouvel article : vous pouvez photographier directement la pièce depuis le téléphone ou le PC, ou importer plusieurs médias qui seront compressés automatiquement.',
+    answerEn:
+      'Use the New Item module: you can take photos or video directly from your phone or PC, or import multiple media files that are compressed automatically.',
     answerAr:
       'من بوابة «إضافة منتج»، يمكنك التصوير المباشر بالكاميرا أو استيراد عدة صور وفيديو ليتم ضغطها وحفظها مع توليد رمز القطعة تلقائياً.',
     bulletsFr: [
       'Touchez Nouvel article sur l’écran d’accueil.',
       'Appuyez sur Caméra (Photo / Vidéo) pour filmer sur place ou Importer pour choisir plusieurs fichiers.',
       'Complétez nom, dimensions et prix de vente puis validez : le code série et le QR sont créés automatiquement.',
+    ],
+    bulletsEn: [
+      'Tap New Item on the Home screen.',
+      'Tap Camera (Photo / Video) to shoot on the spot or Import to select multiple files.',
+      'Fill in name, dimensions, and sale price then save: serial code and QR are generated automatically.',
     ],
     bulletsAr: [
       'اضغط على «إضافة منتج» من الشاشة الرئيسية.',
@@ -1765,15 +2208,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-license-trial',
     category: 'security',
     questionFr: 'Que se passe-t-il à la fin de l’essai gratuit et comment activer un code LIC1 ?',
+    questionEn: 'What happens when the free trial ends and how do I activate a LIC1 code?',
     questionAr: 'ماذا يحدث عند انتهاء فترة التجربة المجانية وكيف أفعّل كود LIC1؟',
     answerFr:
       'À l’expiration de l’essai, vos données restent 100 % conservées mais l’application passe en lecture seule jusqu’à l’activation d’un code LIC1 hors-ligne ou d’une licence en ligne.',
+    answerEn:
+      'When the trial expires, 100% of your data stays safe, and the app switches to read-only mode until you activate an offline LIC1 code or online license.',
     answerAr:
       'بعد انتهاء التجربة تبقى بياناتك محفوظة بالكامل لكن يتحول التطبيق إلى وضع القراءة فقط حتى تدخل كود التفعيل LIC1 أو تجدّد عبر الإنترنت.',
     bulletsFr: [
       'Ouvrez la bannière Licence ou Paramètres → Licence & Activation.',
       'Copiez votre Install ID et transmettez-le à votre revendeur.',
       'Collez le code reçu commençant par LIC1... et appuyez sur Activer (fonctionne même sans Internet).',
+    ],
+    bulletsEn: [
+      'Open the License banner or Settings → License & Activation.',
+      'Copy your Install ID and send it to your vendor.',
+      'Paste the received LIC1... code and tap Activate (works even offline).',
     ],
     bulletsAr: [
       'افتح نافذة الترخيص من الشريط العلوي أو من الإعدادات.',
@@ -1788,15 +2239,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-admin-recovery',
     category: 'security',
     questionFr: 'Mot de passe Administrateur oublié : comment récupérer l’accès sans perdre les données ?',
+    questionEn: 'Forgot Admin password: how can I recover access without losing any data?',
     questionAr: 'نسيت كلمة مرور المدير: كيف أستعيد الوصول دون فقدان أي بيانات؟',
     answerFr:
       'Trois méthodes sécurisées sont intégrées dès l’écran de connexion : votre question secrète, la clé hors-ligne GAREC-... ou un défi chiffré validé par le vendeur.',
+    answerEn:
+      'Three secure recovery options are built right into the login screen: your secret question, your offline GAREC-... key, or a vendor-signed challenge response.',
     answerAr:
       'تتوفر ثلاث طرق آمنة في شاشة الدخول: الإجابة عن سؤال الأمان، أو إدخال مفتاح الاسترجاع GAREC، أو رمز التحدي الموقّع من الدعم.',
     bulletsFr: [
       'Cliquez sur « Mot de passe oublié ? » sous le formulaire de connexion Admin.',
       'Répondez à votre question secrète ou collez votre clé de récupération GAREC.',
       'Définissez un nouveau mot de passe : tout votre inventaire et vos ventes restent intacts.',
+    ],
+    bulletsEn: [
+      'Click "Forgot password?" beneath the Admin login form.',
+      'Answer your secret question or paste your GAREC recovery key.',
+      'Set a new password: all your inventory and sales stay completely intact.',
     ],
     bulletsAr: [
       'اضغط على «نسيت كلمة المرور؟» في شاشة الدخول.',
@@ -1811,15 +2270,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-multi-sync',
     category: 'sync',
     questionFr: 'Comment synchroniser PC, Android et iPhone sans écraser les nouvelles ventes ?',
+    questionEn: 'How do I sync PC, Android, and iPhone without overwriting new sales?',
     questionAr: 'كيف أزامن الحاسوب والهاتف (أندرويد وآيفون) بدون مسح المبيعات الجديدة؟',
     answerFr:
       'Le moteur de synchronisation compare chaque enregistrement par horodatage et fusionne les deux appareils sans écrasement destructif, soit via GitHub Cloud chiffré, soit en Wi-Fi LAN local ou par archive ZIP.',
+    answerEn:
+      'The sync engine compares each record by timestamp and merges both devices without destructive overwrites, via encrypted GitHub Cloud, local Wi-Fi LAN, or ZIP backup.',
     answerAr:
       'يقوم محرك المزامنة بمقارنة توقيت كل سجل ودمج التعديلات من الجانبين بدون حذف الإضافات الحديثة، سواء عبر السحابة المشفرة أو Wi-Fi المتجر أو ملف ZIP.',
     bulletsFr: [
       'Ouvrez le Centre Sync (ou Paramètres → Sync) et configurez GitHub chiffré ou le mode Wi-Fi LAN.',
       'Sur le 2e appareil, scannez simplement le QR Code GASYNC1 affiché sur le 1er appareil.',
       'Appuyez sur « Synchroniser maintenant » : les produits, clients et factures récents sont fusionnés des deux côtés.',
+    ],
+    bulletsEn: [
+      'Open Sync Center (or Settings → Sync) and set up encrypted GitHub or Wi-Fi LAN mode.',
+      'On the 2nd device, simply scan the GASYNC1 QR Code displayed on the 1st device.',
+      'Tap "Sync Now": recent products, customers, and invoices are safely merged on both sides.',
     ],
     bulletsAr: [
       'افتح مركز المزامنة واضبط السحابة المشفرة أو خادم Wi-Fi المحلي على الحاسوب.',
@@ -1834,15 +2301,23 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-pos-bl',
     category: 'caisse',
     questionFr: 'Comment encaisser une vente rapide et transformer des Bons de Livraison (BL) en Facture ?',
+    questionEn: 'How do I process a quick sale and convert Delivery Notes (BL) into an Invoice?',
     questionAr: 'كيف أسجل عملية بيع في الكاشير وأحوّل بونات التسليم (BL) إلى فاتورة؟',
     answerFr:
       'Depuis la Caisse POS, scannez ou sélectionnez les pièces, choisissez BL ou Facture et validez le paiement. Les BL d’un même client peuvent ensuite être convertis en une seule Facture officielle.',
+    answerEn:
+      'From the POS Register, scan or select items, choose Delivery Note or Invoice, and confirm payment. Multiple Delivery Notes for the same customer can later be consolidated into one official Invoice.',
     answerAr:
       'من نقطة البيع أضف التحف واختر بون تسليم أو فاتورة ثم أكّد الدفع. ويمكنك لاحقاً تجميع عدة بونات تسليم لنفس العميل وتحويلها إلى فاتورة رسمية واحدة.',
     bulletsFr: [
       'Ouvrez Caisse POS, sélectionnez BL ou Facture et ajoutez les articles au panier.',
       'Choisissez Espèces, Carte, Chèque ou Mixte et confirmez pour déduire le stock.',
       'Dans l’onglet Factures & BL, cochez un ou plusieurs BL et cliquez sur Convertir en Facture.',
+    ],
+    bulletsEn: [
+      'Open POS Register, choose BL or Invoice, and add items to the cart.',
+      'Select Cash, Card, Check, or Split Payment and confirm to deduct stock.',
+      'In the Invoices & BL tab, select one or more BLs and click Convert to Invoice.',
     ],
     bulletsAr: [
       'افتح الكاشير، اختر نوع الوثيقة (BL أو فاتورة) وأضف المنتجات للسلة.',
@@ -1857,14 +2332,21 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-bs-shipments',
     category: 'inventory',
     questionFr: 'Quelle est la différence entre un Bon de Sortie (BS) et une Expédition ?',
+    questionEn: 'What is the difference between an Exit Slip (BS) and a Shipment?',
     questionAr: 'ما الفرق بين بون الإخراج (BS) والشحنات (Expéditions)؟',
     answerFr:
       'Le Bon de Sortie (BS) sert aux mouvements internes, prêts, restaurations ou transferts d’entrepôt. Le module Expéditions gère l’envoi postal/transporteur au client avec numéro de suivi et statut de livraison.',
+    answerEn:
+      'An Exit Slip (BS) tracks internal movements, loans, restorations, or warehouse transfers. The Shipments module handles carrier deliveries to customers with tracking numbers and delivery statuses.',
     answerAr:
       'يُستخدم بون الإخراج (BS) للتحويل بين المخازن أو الإرسال للورشة والمعارض، بينما تتابع الشحنات إرسال الطرود للعملاء مع شركة النقل ورقم التتبع وحالة التسليم.',
     bulletsFr: [
       'Utilisez Bons de Sortie depuis Inventaire pour tracer une sortie provisoire ou un transfert interne.',
       'Utilisez Expéditions depuis l’Accueil (ou directement depuis une facture/BL) pour suivre les colis clients.',
+    ],
+    bulletsEn: [
+      'Use Exit Slips from Inventory to log temporary dispatches or internal transfers.',
+      'Use Shipments from Home (or directly from an Invoice/BL) to track customer parcels.',
     ],
     bulletsAr: [
       'استخدم «بونات الإخراج BS» من صفحة المخزون لتوثيق التحويلات أو الصيانة.',
@@ -1877,14 +2359,21 @@ export const GUIDE_FAQ_ITEMS: GuideFaqItem[] = [
     id: 'faq-reports-calc',
     category: 'general',
     questionFr: 'Comment imprimer un rapport PDF mensuel ou convertir rapidement un prix en EUR/USD ?',
+    questionEn: 'How do I print a monthly PDF report or quickly convert a price to EUR/USD?',
     questionAr: 'كيف أطبع تقريراً شهرياً بصيغة PDF أو أحوّل سعراً سريعاً للأورو والدولار؟',
     answerFr:
       'Le module Rapports génère vos états PDF filtrés par date et dépôt. La Calculatrice intégrée affiche en temps réel l’équivalent exact de tout calcul en MAD, EUR et USD.',
+    answerEn:
+      'The Reports module generates PDF statements filtered by date and warehouse. The built-in Calculator shows live MAD, EUR, and USD equivalents for every calculation.',
     answerAr:
       'يتيح مركز التقارير تصدير كشوفات PDF مفلترة بالتاريخ والمستودع، كما تعرض الآلة الحاسبة التحويل الفوري بين الدرهم والأورو والدولار.',
     bulletsFr: [
       'Ouvrez Rapports, choisissez Inventaire, Ventes ou Clients, réglez les dates et cliquez sur Exporter PDF.',
       'Ouvrez Calculatrice depuis l’accueil pour calculer remises (%) et voir la conversion MAD / EUR / USD.',
+    ],
+    bulletsEn: [
+      'Open Reports, choose Inventory, Sales, or Customers, set the dates, and click Export PDF.',
+      'Open Calculator from Home to calculate discounts (%) and view live MAD / EUR / USD conversions.',
     ],
     bulletsAr: [
       'افتح «التقارير»، اختر نوع التقرير وحدد الفترة الزمنية ثم اضغط طباعة أو PDF.',

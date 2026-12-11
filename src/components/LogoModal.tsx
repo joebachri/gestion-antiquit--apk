@@ -134,6 +134,7 @@ interface LogoModalProps {
   onOpenUpdateModal?: (info: AppUpdateCheckResult) => void;
   onOpenSyncCenter?: () => void;
   initialTab?: 'general' | 'branches' | 'users' | 'security' | 'sync';
+  onChangeLanguage?: (nextLang: Language) => void;
   onToggleLanguage?: () => void;
   onToggleTheme?: () => void;
   exportingBackupZip?: boolean;
@@ -208,6 +209,7 @@ export function LogoModal({
   onOpenUpdateModal,
   onOpenSyncCenter,
   initialTab = 'general',
+  onChangeLanguage,
   onToggleLanguage,
   onToggleTheme,
   exportingBackupZip = false,
@@ -494,7 +496,7 @@ export function LogoModal({
     if (!lastAutoBackupAt) return t.backupNeverRun;
     const d = new Date(lastAutoBackupAt);
     if (Number.isNaN(d.getTime())) return t.backupNeverRun;
-    return d.toLocaleString(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
+    return d.toLocaleString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR', {
       dateStyle: 'short',
       timeStyle: 'short',
     });
@@ -564,7 +566,16 @@ export function LogoModal({
       onNotify?.(t.adminSecurityUpdatedToast);
     } catch (err) {
       setUnlockError(
-        formatSecurityAuthError(err, err instanceof Error ? err.message : 'Erreur')
+        formatSecurityAuthError(
+          err,
+          err instanceof Error
+            ? err.message
+            : lang === 'ar'
+              ? 'حدث خطأ'
+              : lang === 'en'
+                ? 'Error'
+                : 'Erreur'
+        )
       );
     } finally {
       setUnlockSubmitting(false);
@@ -889,7 +900,7 @@ export function LogoModal({
                         <span className="font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                           {liveSyncConfig.lastSyncAt
                             ? new Date(liveSyncConfig.lastSyncAt).toLocaleString(
-                                lang === 'ar' ? 'ar-MA' : 'fr-FR',
+                                lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
                                 { dateStyle: 'short', timeStyle: 'short' }
                               )
                             : t.syncNeverSynced}
@@ -943,7 +954,7 @@ export function LogoModal({
                     </div>
                   )}
 
-                  {(onOpenGuide || onToggleLanguage || onToggleTheme) && (
+                  {(onOpenGuide || onChangeLanguage || onToggleLanguage || onToggleTheme) && (
             <div className="mb-5 grid grid-cols-3 gap-2.5">
               {onOpenGuide && (
                 <button
@@ -964,20 +975,45 @@ export function LogoModal({
                 </button>
               )}
 
-              {onToggleLanguage && (
-                <button
-                  type="button"
-                  onClick={onToggleLanguage}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 py-3 text-center transition-colors hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:hover:bg-[#162E23]"
-                >
+              {onChangeLanguage ? (
+                <div className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] px-2 py-2.5 text-center dark:border-[#1E3A2D] dark:bg-[#091611]">
                   <Languages className="h-5 w-5 text-[#115E3B] dark:text-[#34D399]" />
                   <span className="text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {t.launcherLanguageLabel}
                   </span>
-                  <span className="text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
-                    {t.launcherLanguageValue}
-                  </span>
-                </button>
+                  <div className="flex w-full items-center justify-center gap-1">
+                    {(['fr', 'en', 'ar'] as const).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => onChangeLanguage(code)}
+                        className={`min-h-[26px] flex-1 rounded-lg px-1 text-[10px] font-bold transition-colors ${
+                          lang === code
+                            ? 'bg-[#115E3B] text-white dark:bg-[#10B981] dark:text-[#052E1C]'
+                            : 'bg-white text-[#335947] hover:bg-[#ECF7F1] dark:bg-[#0F2119] dark:text-[#9EC0AE]'
+                        }`}
+                      >
+                        {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'AR'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                onToggleLanguage && (
+                  <button
+                    type="button"
+                    onClick={onToggleLanguage}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 py-3 text-center transition-colors hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:hover:bg-[#162E23]"
+                  >
+                    <Languages className="h-5 w-5 text-[#115E3B] dark:text-[#34D399]" />
+                    <span className="text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
+                      {t.launcherLanguageLabel}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
+                      {t.launcherLanguageValue}
+                    </span>
+                  </button>
+                )
               )}
 
               {onToggleTheme && (

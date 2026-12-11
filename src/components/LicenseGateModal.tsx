@@ -203,23 +203,33 @@ export function LicenseGateModal({
 
   const isLifetime = license?.plan === 'FULL' && !license.expiresAt;
   const expiryFormatted = license?.expiresAt
-    ? new Date(license.expiresAt).toLocaleDateString(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
-        dateStyle: 'medium',
-      })
+    ? new Date(license.expiresAt).toLocaleDateString(
+        lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
+        {
+          dateStyle: 'medium',
+        }
+      )
     : '';
 
   const lastCheckedFormatted = license?.remoteLastCheckedAt
-    ? new Date(license.remoteLastCheckedAt).toLocaleString(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      })
+    ? new Date(license.remoteLastCheckedAt).toLocaleString(
+        lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
+        {
+          dateStyle: 'short',
+          timeStyle: 'short',
+        }
+      )
     : '';
 
   const whatsappDigits = (license?.supportWhatsapp || '').replace(/[^0-9]/g, '');
+  const whatsappMsg =
+    lang === 'en'
+      ? `Hello, I would like to activate my license.\nEdition: ${license?.edition || 'ALPHA'}\nInstall ID: ${license?.installId || ''}`
+      : lang === 'ar'
+        ? `مرحباً، أرغب في تفعيل الترخيص الخاص بي.\nالإصدار: ${license?.edition || 'ALPHA'}\nمعرّف التثبيت: ${license?.installId || ''}`
+        : `Bonjour, je souhaite activer ma licence.\nÉdition : ${license?.edition || 'ALPHA'}\nID Installation : ${license?.installId || ''}`;
   const whatsappUrl = whatsappDigits
-    ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-        `Bonjour, je souhaite activer ma licence.\nÉdition : ${license?.edition || 'ALPHA'}\nID Installation : ${license?.installId || ''}`
-      )}`
+    ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(whatsappMsg)}`
     : '';
 
   return (
@@ -302,7 +312,7 @@ export function LicenseGateModal({
                   {t.licenseRemainingLabel}
                 </span>
                 <span className="tabular-nums font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                  {license?.daysRemaining ?? 0} j ({license?.hoursRemaining ?? 0} h)
+                  {license?.daysRemaining ?? 0} {lang === 'ar' ? 'ي' : lang === 'en' ? 'd' : 'j'} ({license?.hoursRemaining ?? 0} {lang === 'ar' ? 'س' : 'h'})
                 </span>
               </div>
               <div className="rounded-xl border border-[#DCE7E0] bg-white p-2.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">

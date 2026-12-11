@@ -554,7 +554,14 @@ export async function parseBackupZip(
   const rawUi = isObjectRecord(rawData.uiPreferences) ? rawData.uiPreferences : undefined;
   const uiPreferences = rawUi
     ? {
-        lang: rawUi.lang === 'ar' ? ('ar' as const) : rawUi.lang === 'fr' ? ('fr' as const) : undefined,
+        lang:
+          rawUi.lang === 'ar'
+            ? ('ar' as const)
+            : rawUi.lang === 'en'
+            ? ('en' as const)
+            : rawUi.lang === 'fr'
+            ? ('fr' as const)
+            : undefined,
         theme:
           rawUi.theme === 'dark'
             ? ('dark' as const)

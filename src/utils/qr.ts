@@ -278,7 +278,9 @@ export async function buildQrStickerBlob(
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 28px Georgia, serif';
   ctx.textAlign = 'center';
-  const titleText = storeName.trim() || (lang === 'ar' ? 'إدارة التحف' : 'Gestion Antiquités');
+  const titleText =
+    storeName.trim() ||
+    (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités');
   ctx.fillText(titleText, canvas.width / 2, 68);
 
   ctx.fillStyle = '#A7F3D0';
@@ -318,7 +320,11 @@ export async function buildQrStickerBlob(
   ctx.fillStyle = '#6B8A79';
   ctx.font = '18px sans-serif';
   ctx.fillText(
-    lang === 'ar' ? 'امسح الرمز لعرض الملف الرقمي للمنتج' : 'Scannez pour ouvrir la fiche numérique',
+    lang === 'ar'
+      ? 'امسح الرمز لعرض الملف الرقمي للمنتج'
+      : lang === 'en'
+      ? 'Scan to open the digital item sheet'
+      : 'Scannez pour ouvrir la fiche numérique',
     canvas.width / 2,
     766
   );
@@ -434,7 +440,9 @@ export async function buildInvoiceReceiptBlob(
     const contactLine = [
       cs?.companyMobile?.trim() ? `${isAr ? 'موبايل' : 'Mobile'}: ${cs.companyMobile.trim()}` : '',
       cs?.whatsappPhone?.trim() ? `WhatsApp: ${cs.whatsappPhone.trim()}` : '',
-      cs?.companyPhone?.trim() ? `${isAr ? 'الهاتف' : 'Tél'}: ${cs.companyPhone.trim()}` : '',
+      cs?.companyPhone?.trim()
+        ? `${isAr ? 'الهاتف' : lang === 'en' ? 'Tel' : 'Tél'}: ${cs.companyPhone.trim()}`
+        : '',
       cs?.companyWebsite?.trim() ? cs.companyWebsite.trim() : '',
     ]
       .filter(Boolean)
@@ -497,12 +505,29 @@ export async function buildInvoiceReceiptBlob(
   ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'left';
   ctx.font = 'bold 30px Georgia, serif';
-  ctx.fillText(storeName.trim() || (isAr ? 'إدارة التحف' : 'Gestion Antiquités'), 44, 62);
+  ctx.fillText(
+    storeName.trim() ||
+      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités'),
+    44,
+    62
+  );
 
   ctx.fillStyle = '#A7F3D0';
   ctx.font = 'bold 21px monospace';
   ctx.fillText(
-    `${isBlDoc ? (isAr ? 'بيان تسليم (BL)' : 'BON DE LIVRAISON') : (isAr ? 'فاتورة' : 'FACTURE')}  ${invoice.invoiceNumber} · ${invoice.saleDate}`,
+    `${
+      isBlDoc
+        ? isAr
+          ? 'بيان تسليم (BL)'
+          : lang === 'en'
+          ? 'DELIVERY NOTE (DN)'
+          : 'BON DE LIVRAISON'
+        : isAr
+        ? 'فاتورة'
+        : lang === 'en'
+        ? 'INVOICE'
+        : 'FACTURE'
+    }  ${invoice.invoiceNumber} · ${invoice.saleDate}`,
     44,
     110
   );
@@ -517,7 +542,7 @@ export async function buildInvoiceReceiptBlob(
     ctx.fillStyle = '#92400E';
     ctx.font = 'bold 22px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isAr ? 'نسخة / COPIE' : 'COPIE', canvas.width - 127, 72);
+    ctx.fillText(isAr ? 'نسخة / COPIE' : lang === 'en' ? 'COPY' : 'COPIE', canvas.width - 127, 72);
 
     // Subtle diagonal watermark
     ctx.save();
@@ -526,7 +551,7 @@ export async function buildInvoiceReceiptBlob(
     ctx.fillStyle = 'rgba(217, 119, 6, 0.08)';
     ctx.font = 'bold 110px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isAr ? 'نسخة' : 'COPIE', 0, 0);
+    ctx.fillText(isAr ? 'نسخة' : lang === 'en' ? 'COPY' : 'COPIE', 0, 0);
     ctx.restore();
   }
 
@@ -553,22 +578,30 @@ export async function buildInvoiceReceiptBlob(
   };
 
   if (!isBlDoc && invoice.blNumber && invoice.blNumber !== invoice.invoiceNumber) {
-    drawMetaRow(isAr ? 'بيان التسليم المرتبط / BL' : 'BL lié', invoice.blNumber);
+    drawMetaRow(
+      isAr ? 'بيان التسليم المرتبط / BL' : lang === 'en' ? 'Linked Delivery Note' : 'BL lié',
+      invoice.blNumber
+    );
   }
   drawMetaRow(
-    isAr ? 'العميل / Client' : 'Client',
+    isAr ? 'العميل / Client' : lang === 'en' ? 'Customer' : 'Client',
     invoice.customerName
       ? `${invoice.customerName}${invoice.customerPhone ? ` (${invoice.customerPhone})` : ''}`
       : isAr
       ? 'زبون عابر'
+      : lang === 'en'
+      ? 'Walk-in customer'
       : 'Client de passage',
     true
   );
   if (!isBlDoc && invoice.customerAddress) {
-    drawMetaRow(isAr ? 'العنوان / Adresse' : 'Adresse', invoice.customerAddress);
+    drawMetaRow(isAr ? 'العنوان / Adresse' : lang === 'en' ? 'Address' : 'Adresse', invoice.customerAddress);
   }
   if (isBlDoc && invoice.warehouseName) {
-    drawMetaRow(isAr ? 'المستودع / Entrepôt' : 'Entrepôt / Magasin', invoice.warehouseName);
+    drawMetaRow(
+      isAr ? 'المستودع / Entrepôt' : lang === 'en' ? 'Warehouse / Store' : 'Entrepôt / Magasin',
+      invoice.warehouseName
+    );
   }
   if (invoice.notes) {
     drawMetaRow(isAr ? 'ملاحظات / Notes' : 'Notes', invoice.notes);
@@ -584,9 +617,17 @@ export async function buildInvoiceReceiptBlob(
   ctx.fillStyle = '#115E3B';
   ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(isAr ? 'المنتج / Article' : 'Article', 56, y + 27);
+  ctx.fillText(isAr ? 'المنتج / Article' : lang === 'en' ? 'Item' : 'Article', 56, y + 27);
   ctx.textAlign = 'right';
-  ctx.fillText(isAr ? 'الكمية × السعر = المجموع' : 'Qté × P.U. (R%) = Total', canvas.width - 56, y + 27);
+  ctx.fillText(
+    isAr
+      ? 'الكمية × السعر = المجموع'
+      : lang === 'en'
+      ? 'Qty × Unit Price (Disc.%) = Total'
+      : 'Qté × P.U. (R%) = Total',
+    canvas.width - 56,
+    y + 27
+  );
   y += 60;
 
   for (const line of items) {
@@ -629,7 +670,7 @@ export async function buildInvoiceReceiptBlob(
   ctx.font = 'bold 23px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(
-    `${isAr ? 'المجموع' : 'TOTAL'} (${invoice.quantity} ${isAr ? 'ق' : 'art.'})`,
+    `${isAr ? 'المجموع' : 'TOTAL'} (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : 'art.'})`,
     68,
     y + 55
   );
@@ -654,6 +695,21 @@ export async function buildInvoiceReceiptBlob(
         damancash: 'ضمان كاش',
         other: 'أخرى',
       }
+    : lang === 'en'
+    ? {
+        cash: 'Cash',
+        check: 'Check',
+        bill_of_exchange: 'Promissory Note',
+        card: 'Bank Card',
+        credit: 'Credit',
+        transfer: 'Bank Transfer',
+        wafacash: 'Wafacash',
+        cashplus: 'Cashplus',
+        chaabicash: 'Chaabicash',
+        baridcash: 'Baridcash',
+        damancash: 'Damancash',
+        other: 'Other',
+      }
     : {
         cash: 'Espèces',
         check: 'Chèque',
@@ -668,16 +724,17 @@ export async function buildInvoiceReceiptBlob(
         damancash: 'Damancash',
         other: 'Autre',
       };
+  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : 'MODE DE PAIEMENT';
   const payLines =
     activeSplits.length > 1
       ? [
-          `${isAr ? 'طريقة الدفع' : 'MODE DE PAIEMENT'} :`,
+          `${payModePrefix} :`,
           ...activeSplits.map(
             (b) => `${payNameMap[b.method] || b.method} ........ ${formatCurrency(b.amount, currency, lang)}`
           ),
         ]
       : [
-          `${isAr ? 'طريقة الدفع' : 'MODE DE PAIEMENT'} : ${
+          `${payModePrefix} : ${
             payNameMap[activeSplits[0]?.method || invoice.paymentMethod] || invoice.paymentMethod
           } ........ ${formatCurrency(invoice.totalPrice, currency, lang)}`,
         ];
@@ -685,11 +742,17 @@ export async function buildInvoiceReceiptBlob(
   const tvaAmount = Math.round(invoice.totalPrice * 0.2 * 100) / 100;
   const htAmount = Math.round((invoice.totalPrice - tvaAmount) * 100) / 100;
   const vatLines = !isBlDoc
-    ? [
-        `TOTAL T.V.A. 20 % = ${formatCurrency(tvaAmount, currency, lang)}`,
-        `TOTAL H.T. = ${formatCurrency(htAmount, currency, lang)}`,
-        `TOTAL GÉNÉRAL = ${formatCurrency(invoice.totalPrice, currency, lang)}`,
-      ]
+    ? lang === 'en'
+      ? [
+          `TOTAL VAT 20% = ${formatCurrency(tvaAmount, currency, lang)}`,
+          `TOTAL EXCL. TAX = ${formatCurrency(htAmount, currency, lang)}`,
+          `GRAND TOTAL = ${formatCurrency(invoice.totalPrice, currency, lang)}`,
+        ]
+      : [
+          `TOTAL T.V.A. 20 % = ${formatCurrency(tvaAmount, currency, lang)}`,
+          `TOTAL H.T. = ${formatCurrency(htAmount, currency, lang)}`,
+          `TOTAL GÉNÉRAL = ${formatCurrency(invoice.totalPrice, currency, lang)}`,
+        ]
     : [];
 
   const summaryLines = [...vatLines, ...payLines];
@@ -707,6 +770,8 @@ export async function buildInvoiceReceiptBlob(
   ctx.fillText(
     isAr
       ? `شكراً لثقتكم${isCopy ? ' — نسخة مطابقة للأصل' : isBlDoc ? ' — بيان تسليم' : ''}`
+      : lang === 'en'
+      ? `Thank you for your trust${isCopy ? ' — COPY' : isBlDoc ? ' — Delivery Note' : ''}`
       : `Merci pour votre confiance${isCopy ? ' — COPIE' : isBlDoc ? ' — Bon de livraison' : ''}`,
     canvas.width / 2,
     thanksY

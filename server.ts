@@ -8728,7 +8728,7 @@ async function startServer() {
   });
 
   const collectFullBackupPayload = (uiPreferences?: {
-    lang?: 'fr' | 'ar';
+    lang?: 'fr' | 'ar' | 'en';
     theme?: 'light' | 'dark';
   }): AppFullBackupPayload => {
     const productRows = db
@@ -9859,7 +9859,14 @@ async function startServer() {
 
   app.get('/api/backup/export-zip', async (req: Request, res: Response) => {
     try {
-      const langParam = req.query.lang === 'ar' ? 'ar' : req.query.lang === 'fr' ? 'fr' : undefined;
+      const langParam =
+        req.query.lang === 'ar'
+          ? 'ar'
+          : req.query.lang === 'en'
+          ? 'en'
+          : req.query.lang === 'fr'
+          ? 'fr'
+          : undefined;
       const themeParam =
         req.query.theme === 'dark' ? 'dark' : req.query.theme === 'light' ? 'light' : undefined;
       const isAuto = req.query.auto === '1';
@@ -10668,7 +10675,7 @@ async function startServer() {
   });
 
   app.get('/api/export/excel', async (req: Request, res: Response) => {
-    const lang = req.query.lang === 'ar' ? 'ar' : 'fr';
+    const lang = req.query.lang === 'ar' ? 'ar' : req.query.lang === 'en' ? 'en' : 'fr';
     const settingsRow = db.prepare("SELECT value FROM shop_settings WHERE key = 'currency'").get() as
       | { value: string }
       | undefined;
@@ -10702,6 +10709,29 @@ async function startServer() {
             `القيمة الإجمالية (${currency})`,
             'عدد الصور',
             'تاريخ الإضافة',
+          ]
+        : lang === 'en'
+        ? [
+            'Code',
+            'QR Code',
+            'Name',
+            'Category',
+            'Color',
+            'Warehouse',
+            'Supplier',
+            'Description',
+            'Length (cm)',
+            'Width (cm)',
+            'Height (cm)',
+            'Thickness (cm)',
+            'Pieces Count',
+            'Quantity',
+            `Reference Price (${currency})`,
+            `Expenses (${currency})`,
+            `Selling Price (${currency})`,
+            `Total Value (${currency})`,
+            'Photos Count',
+            'Date Added',
           ]
         : [
             'Code',
@@ -10758,7 +10788,11 @@ async function startServer() {
     sheetRows.push([
       lang === 'ar' ? 'المجموع' : 'TOTAL',
       '',
-      lang === 'ar' ? `${summary.totalReferences} أصناف` : `${summary.totalReferences} références`,
+      lang === 'ar'
+        ? `${summary.totalReferences} أصناف`
+        : lang === 'en'
+        ? `${summary.totalReferences} references`
+        : `${summary.totalReferences} références`,
       '',
       '',
       '',
@@ -11609,7 +11643,7 @@ async function startServer() {
   });
 
   app.get('/api/export/customers/excel', async (req: Request, res: Response) => {
-    const lang = req.query.lang === 'ar' ? 'ar' : 'fr';
+    const lang = req.query.lang === 'ar' ? 'ar' : req.query.lang === 'en' ? 'en' : 'fr';
     const customerId = typeof req.query.customerId === 'string' ? req.query.customerId.trim() : '';
     const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : '';
     const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.trim() : '';
@@ -11640,6 +11674,12 @@ async function startServer() {
         if (cat === 'regular') return 'عميل دائم';
         return 'أخرى';
       }
+      if (lang === 'en') {
+        if (cat === 'seller') return 'Seller / Reseller';
+        if (cat === 'hobbyist') return 'Hobbyist / Collector';
+        if (cat === 'regular') return 'Regular customer';
+        return 'Other';
+      }
       if (cat === 'seller') return 'Vendeur / Revendeur';
       if (cat === 'hobbyist') return 'Amateur / Collectionneur';
       if (cat === 'regular') return 'Client régulier';
@@ -11653,6 +11693,13 @@ async function startServer() {
         if (method === 'check') return 'شيك';
         if (method === 'card') return 'بطاقة بنكية';
         return 'أخرى';
+      }
+      if (lang === 'en') {
+        if (method === 'cash') return 'Cash';
+        if (method === 'transfer') return 'Bank transfer';
+        if (method === 'check') return 'Check';
+        if (method === 'card') return 'Credit card';
+        return 'Other';
       }
       if (method === 'cash') return 'Espèces';
       if (method === 'transfer') return 'Virement';
@@ -11677,6 +11724,22 @@ async function startServer() {
             `إجمالي المشتريات (${currency})`,
             'آخر شراء',
             'ملاحظات',
+          ]
+        : lang === 'en'
+        ? [
+            'Customer Code',
+            'Full Name',
+            'Category',
+            'Phone',
+            'City',
+            'Address',
+            'Facebook',
+            'Instagram',
+            'Website',
+            'Purchases Count',
+            `Total Spent (${currency})`,
+            'Last Purchase',
+            'Notes',
           ]
         : [
             'Code Client',
@@ -11728,7 +11791,11 @@ async function startServer() {
 
     profileRows.push([
       lang === 'ar' ? 'المجموع' : 'TOTAL',
-      lang === 'ar' ? `${customers.length} عملاء` : `${customers.length} client(s)`,
+      lang === 'ar'
+        ? `${customers.length} عملاء`
+        : lang === 'en'
+        ? `${customers.length} customer(s)`
+        : `${customers.length} client(s)`,
       '',
       '',
       '',
@@ -11758,6 +11825,22 @@ async function startServer() {
             `المجموع (${currency})`,
             'طريقة الدفع',
             'تفاصيل',
+          ]
+        : lang === 'en'
+        ? [
+            'Customer Code',
+            'Customer Name',
+            'Phone',
+            'City',
+            'Category',
+            'Purchase Date',
+            'Product Code',
+            'Product Name',
+            'Quantity',
+            `Unit Price (${currency})`,
+            `Total (${currency})`,
+            'Payment',
+            'Details',
           ]
         : [
             'Code Client',
@@ -11809,7 +11892,11 @@ async function startServer() {
       '',
       '',
       '',
-      lang === 'ar' ? `${grandPurchasesCount} عمليات` : `${grandPurchasesCount} achat(s)`,
+      lang === 'ar'
+        ? `${grandPurchasesCount} عمليات`
+        : lang === 'en'
+        ? `${grandPurchasesCount} purchase(s)`
+        : `${grandPurchasesCount} achat(s)`,
       totalQty,
       '',
       convertServerAmountFromMad(totalPurchasesMad, currency, rates),
@@ -11859,12 +11946,12 @@ async function startServer() {
     XLSX.utils.book_append_sheet(
       workbook,
       profileSheet,
-      lang === 'ar' ? 'ملفات العملاء' : 'Profils Clients'
+      lang === 'ar' ? 'ملفات العملاء' : lang === 'en' ? 'Customer Profiles' : 'Profils Clients'
     );
     XLSX.utils.book_append_sheet(
       workbook,
       purchaseSheet,
-      lang === 'ar' ? 'سجل المشتريات' : 'Historique Achats'
+      lang === 'ar' ? 'سجل المشتريات' : lang === 'en' ? 'Purchase History' : 'Historique Achats'
     );
 
     const raw = XLSX.write(workbook, {

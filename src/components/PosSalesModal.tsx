@@ -341,6 +341,8 @@ export function PosSalesModal({
   onDeleteReturnSlip,
 }: PosSalesModalProps) {
   const t = translations[lang];
+  const isAr = lang === 'ar';
+  const isEn = lang === 'en';
   const isCaisseMode = initialView === 'caisse';
   const perms = permissions || createFullPermissions();
   const scannerConfig = useMemo(
@@ -693,25 +695,25 @@ export function PosSalesModal({
       {
         key: 'BL',
         qnt: blInvs.length,
-        designation: 'BL',
+        designation: isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : 'BL',
         total: blInvs.reduce((s, i) => s + (Number(i.totalPrice) || 0), 0),
       },
       {
         key: 'FAC',
         qnt: facInvs.length,
-        designation: 'FAC',
+        designation: isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : 'FAC',
         total: facInvs.reduce((s, i) => s + (Number(i.totalPrice) || 0), 0),
       },
       {
         key: 'B de crédit',
         qnt: dayBcrts.length,
-        designation: 'B de crédit',
+        designation: isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : 'B de crédit',
         total: dayBcrts.reduce((s, b) => s + (Number(b.totalAmount) || 0), 0),
       },
       {
         key: 'autres',
         qnt: inVouchers.length,
-        designation: 'autres',
+        designation: isAr ? 'أخرى' : isEn ? 'Other' : 'autres',
         total: inVouchers.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
       },
     ];
@@ -751,17 +753,17 @@ export function PosSalesModal({
       }
     }
     const payDefs: Array<{ key: string; designation: string }> = [
-      { key: 'check', designation: 'chèque' },
-      { key: 'card', designation: 'carte de crédit' },
-      { key: 'bill_of_exchange', designation: 'lettre de change' },
-      { key: 'cash', designation: 'espèces' },
-      { key: 'transfer', designation: 'virement' },
-      { key: 'wafacash', designation: 'Wafacash' },
-      { key: 'cashplus', designation: 'Cashplus' },
-      { key: 'chaabicash', designation: 'Chaabicash' },
-      { key: 'baridcash', designation: 'Baridcash' },
-      { key: 'damancash', designation: 'Damancash' },
-      { key: 'other', designation: 'autre' },
+      { key: 'check', designation: t.paymentCheck },
+      { key: 'card', designation: t.paymentCard },
+      { key: 'bill_of_exchange', designation: t.paymentBillOfExchange },
+      { key: 'cash', designation: t.paymentCash },
+      { key: 'transfer', designation: t.paymentTransfer },
+      { key: 'wafacash', designation: t.paymentWafacash },
+      { key: 'cashplus', designation: t.paymentCashplus },
+      { key: 'chaabicash', designation: t.paymentChaabicash },
+      { key: 'baridcash', designation: t.paymentBaridcash },
+      { key: 'damancash', designation: t.paymentDamancash },
+      { key: 'other', designation: t.paymentOther },
     ];
     const allPaymentRows = payDefs.map((d) => ({
       key: d.key,
@@ -794,7 +796,7 @@ export function PosSalesModal({
         return {
           key: 'RETOUR',
           qnt: rets.length + vRets.length,
-          designation: 'RETOUR',
+          designation: isAr ? 'مرتجع' : isEn ? 'RETURN' : 'RETOUR',
           total:
             rets.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0) +
             vRets.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
@@ -806,7 +808,7 @@ export function PosSalesModal({
         return {
           key: 'AVOIR',
           qnt: avs.length + vAvs.length,
-          designation: 'AVOIR',
+          designation: isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : 'AVOIR',
           total:
             avs.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0) +
             vAvs.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
@@ -852,6 +854,9 @@ export function PosSalesModal({
     payCatFilter,
     expCatFilter,
     lang,
+    isAr,
+    isEn,
+    t,
   ]);
 
   const blHistoryMatches = useMemo(() => {
@@ -1531,7 +1536,7 @@ export function PosSalesModal({
         const outcome = await executeReportOutput({
           mode,
           spec: dailyReportSpec,
-          filename: `bilan-caisse-${stamp}.pdf`,
+          filename: `${isEn ? 'daily-cash-balance' : 'bilan-caisse'}-${stamp}.pdf`,
           lang,
         });
         if (outcome === 'pdf_fallback') {
@@ -1551,7 +1556,11 @@ export function PosSalesModal({
     try {
       const blob = buildSalesReportExcelBlob(filteredInvoices, activeSummary, currency, lang);
       const dateStamp = new Date().toISOString().slice(0, 10);
-      await saveOrShareBlob(blob, `bilan-ventes-${dateStamp}.xlsx`, t.salesReportTitle);
+      await saveOrShareBlob(
+        blob,
+        `${isEn ? 'sales-report' : 'bilan-ventes'}-${dateStamp}.xlsx`,
+        t.salesReportTitle
+      );
     } finally {
       setExportingSales(false);
     }
@@ -3106,8 +3115,8 @@ export function PosSalesModal({
                           <option value="supplier">{expenseCategoryLabel('supplier', lang)}</option>
                           <option value="rent">{expenseCategoryLabel('rent', lang)}</option>
                           <option value="transport">{expenseCategoryLabel('transport', lang)}</option>
-                          <option value="RETOUR">RETOUR</option>
-                          <option value="AVOIR">AVOIR</option>
+                          <option value="RETOUR">{isAr ? 'مرتجع' : isEn ? 'RETURN' : 'RETOUR'}</option>
+                          <option value="AVOIR">{isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : 'AVOIR'}</option>
                           <option value="other">{expenseCategoryLabel('other', lang)}</option>
                         </select>
                       </div>
@@ -3115,9 +3124,15 @@ export function PosSalesModal({
                         <table className="w-full border-collapse text-xs">
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
-                              <th className="w-16 px-2.5 py-2 text-end font-bold">QNT</th>
-                              <th className="px-2.5 py-2 text-start font-bold">DESIGNATION</th>
-                              <th className="px-2.5 py-2 text-end font-bold">TOTAL</th>
+                              <th className="w-16 px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                              </th>
+                              <th className="px-2.5 py-2 text-start font-bold">
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                              </th>
+                              <th className="px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'المجموع' : 'TOTAL'}
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#DCE7E0] dark:divide-[#1E3A2D]">
@@ -3134,7 +3149,7 @@ export function PosSalesModal({
                               <td className="tabular-nums px-2.5 py-2 text-end">
                                 {formatNumber(dailyCashBalanceData.expensesRows.reduce((s, r) => s + r.qnt, 0), lang)}
                               </td>
-                              <td className="px-2.5 py-2">TOTAL</td>
+                              <td className="px-2.5 py-2">{isAr ? 'المجموع' : 'TOTAL'}</td>
                               <td className="tabular-nums px-2.5 py-2 text-end">{formatCurrency(dailyCashBalanceData.expensesTotal, currency, lang)}</td>
                             </tr>
                           </tfoot>
@@ -3154,19 +3169,25 @@ export function PosSalesModal({
                           className="min-h-[34px] rounded-lg border border-[#DCE7E0] bg-white px-2 text-xs text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
                         >
                           <option value="all">{t.facturesTabAll}</option>
-                          <option value="BL">BL</option>
-                          <option value="FAC">FAC</option>
-                          <option value="B de crédit">B de crédit</option>
-                          <option value="autres">autres</option>
+                          <option value="BL">{isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : 'BL'}</option>
+                          <option value="FAC">{isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : 'FAC'}</option>
+                          <option value="B de crédit">{isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : 'B de crédit'}</option>
+                          <option value="autres">{isAr ? 'أخرى' : isEn ? 'Other' : 'autres'}</option>
                         </select>
                       </div>
                       <div className="overflow-hidden rounded-xl border border-[#DCE7E0] bg-white dark:border-[#1E3A2D] dark:bg-[#0F2119]">
                         <table className="w-full border-collapse text-xs">
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
-                              <th className="w-16 px-2.5 py-2 text-end font-bold">QNT</th>
-                              <th className="px-2.5 py-2 text-start font-bold">DESIGNATION</th>
-                              <th className="px-2.5 py-2 text-end font-bold">TOTAL</th>
+                              <th className="w-16 px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                              </th>
+                              <th className="px-2.5 py-2 text-start font-bold">
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                              </th>
+                              <th className="px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'المجموع' : 'TOTAL'}
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#DCE7E0] dark:divide-[#1E3A2D]">
@@ -3183,7 +3204,7 @@ export function PosSalesModal({
                               <td className="tabular-nums px-2.5 py-2 text-end">
                                 {formatNumber(dailyCashBalanceData.salesRows.reduce((s, r) => s + r.qnt, 0), lang)}
                               </td>
-                              <td className="px-2.5 py-2">TOTAL</td>
+                              <td className="px-2.5 py-2">{isAr ? 'المجموع' : 'TOTAL'}</td>
                               <td className="tabular-nums px-2.5 py-2 text-end">{formatCurrency(dailyCashBalanceData.salesTotal, currency, lang)}</td>
                             </tr>
                           </tfoot>
@@ -3200,26 +3221,32 @@ export function PosSalesModal({
                           className="min-h-[34px] rounded-lg border border-[#DCE7E0] bg-white px-2 text-xs text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
                         >
                           <option value="all">{t.facturesTabAll}</option>
-                          <option value="check">chèque</option>
-                          <option value="card">carte de crédit</option>
-                          <option value="bill_of_exchange">lettre de change</option>
-                          <option value="cash">espèces</option>
-                          <option value="transfer">virement</option>
-                          <option value="wafacash">Wafacash</option>
-                          <option value="cashplus">Cashplus</option>
-                          <option value="chaabicash">Chaabicash</option>
-                          <option value="baridcash">Baridcash</option>
-                          <option value="damancash">Damancash</option>
-                          <option value="other">autre</option>
+                          <option value="check">{t.paymentCheck}</option>
+                          <option value="card">{t.paymentCard}</option>
+                          <option value="bill_of_exchange">{t.paymentBillOfExchange}</option>
+                          <option value="cash">{t.paymentCash}</option>
+                          <option value="transfer">{t.paymentTransfer}</option>
+                          <option value="wafacash">{t.paymentWafacash}</option>
+                          <option value="cashplus">{t.paymentCashplus}</option>
+                          <option value="chaabicash">{t.paymentChaabicash}</option>
+                          <option value="baridcash">{t.paymentBaridcash}</option>
+                          <option value="damancash">{t.paymentDamancash}</option>
+                          <option value="other">{t.paymentOther}</option>
                         </select>
                       </div>
                       <div className="overflow-hidden rounded-xl border border-[#DCE7E0] bg-white dark:border-[#1E3A2D] dark:bg-[#0F2119]">
                         <table className="w-full border-collapse text-xs">
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
-                              <th className="w-16 px-2.5 py-2 text-end font-bold">QNT</th>
-                              <th className="px-2.5 py-2 text-start font-bold">DESIGNATION</th>
-                              <th className="px-2.5 py-2 text-end font-bold">TOTAL</th>
+                              <th className="w-16 px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                              </th>
+                              <th className="px-2.5 py-2 text-start font-bold">
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                              </th>
+                              <th className="px-2.5 py-2 text-end font-bold">
+                                {isAr ? 'المجموع' : 'TOTAL'}
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#DCE7E0] dark:divide-[#1E3A2D]">
@@ -3236,7 +3263,7 @@ export function PosSalesModal({
                               <td className="tabular-nums px-2.5 py-2 text-end">
                                 {formatNumber(dailyCashBalanceData.paymentRows.reduce((s, r) => s + r.qnt, 0), lang)}
                               </td>
-                              <td className="px-2.5 py-2">TOTAL</td>
+                              <td className="px-2.5 py-2">{isAr ? 'المجموع' : 'TOTAL'}</td>
                               <td className="tabular-nums px-2.5 py-2 text-end">{formatCurrency(dailyCashBalanceData.paymentTotal, currency, lang)}</td>
                             </tr>
                           </tfoot>
@@ -3526,15 +3553,15 @@ export function PosSalesModal({
                 {posDocumentType === 'facture' && (
                   <div className="mt-2 space-y-0.5 border-t border-[#115E3B]/20 pt-2 text-[11px] tabular-nums text-[#335947] dark:text-[#9EC0AE]">
                     <div className="flex justify-between">
-                      <span>TOTAL T.V.A. 20 % =</span>
+                      <span>{isAr ? 'الضريبة 20% =' : isEn ? 'TOTAL VAT 20% =' : 'TOTAL T.V.A. 20 % ='}</span>
                       <strong>{formatNumber(Math.round(cartGrandTotalDisplay * 0.2 * 100) / 100, lang)} {currency}</strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>TOTAL H.T. =</span>
+                      <span>{isAr ? 'المجموع بدون ضريبة =' : isEn ? 'TOTAL EXCL. TAX =' : 'TOTAL H.T. ='}</span>
                       <strong>{formatNumber(Math.round((cartGrandTotalDisplay - cartGrandTotalDisplay * 0.2) * 100) / 100, lang)} {currency}</strong>
                     </div>
                     <div className="flex justify-between font-bold text-[#115E3B] dark:text-[#34D399]">
-                      <span>TOTAL GÉNÉRAL =</span>
+                      <span>{isAr ? 'المجموع الإجمالي =' : isEn ? 'GRAND TOTAL =' : 'TOTAL GÉNÉRAL ='}</span>
                       <span>{formatNumber(cartGrandTotalDisplay, lang)} {currency}</span>
                     </div>
                   </div>
@@ -3715,7 +3742,7 @@ export function PosSalesModal({
                                   : 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200'
                               }`}
                             >
-                              {savedDetail ? '✓' : '+ Infos'}
+                              {savedDetail ? '✓' : isAr ? '+ بيانات' : isEn ? '+ Info' : '+ Infos'}
                             </button>
                           )}
                           <button
@@ -3723,7 +3750,7 @@ export function PosSalesModal({
                             onClick={() => handleFillSplitRemaining(method)}
                             className="min-h-[42px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
                           >
-                            = Reste
+                            {isAr ? '= الباقي' : isEn ? '= Rem.' : '= Reste'}
                           </button>
                         </div>
                       </div>
@@ -4272,7 +4299,7 @@ export function PosSalesModal({
                                 );
                                 await saveOrShareBlob(
                                   blob,
-                                  `${blNumDisplay.toLowerCase()}-copie.png`,
+                                  `${blNumDisplay.toLowerCase()}-${isEn ? 'copy' : 'copie'}.png`,
                                   `${blNumDisplay} (${t.invoiceCopyBadge})`
                                 );
                               }}
