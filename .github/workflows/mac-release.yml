@@ -8,6 +8,15 @@ on:
     tags:
       - 'mac-v*'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner macOS'
+        required: false
+        default: 'macos-26-intel'
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
 
 permissions:
   contents: write
@@ -19,7 +28,7 @@ concurrency:
 jobs:
   build-macos:
     name: Build Mac DMG (Apple Silicon & Intel)
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
 
     steps:
