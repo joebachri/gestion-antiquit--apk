@@ -180,7 +180,7 @@ import {
 } from './storage';
 import { parseBackupZip } from './backup';
 import { getExchangeRates, setExchangeRates } from './currency';
-import { buildDigitalFileFromQrSnapshot } from './qr';
+import { buildDigitalFileFromQrSnapshot, extractSnapshotExtrasFromQrInput } from './qr';
 import { mergeAppPayloadsBidirectional } from './syncMerge';
 
 const isStaticHostedEnv = () => {
@@ -1115,9 +1115,17 @@ export async function lookupProductByQrApi(
   logScan = false,
   clientOnly = false
 ): Promise<ProductDigitalFile> {
+  const snapExtras = extractSnapshotExtrasFromQrInput(codeOrUrl);
+  const attachExtras = (file: ProductDigitalFile): ProductDigitalFile => {
+    if (file.snapshotExtras || (!snapExtras.storeName && !snapExtras.whatsappPhone)) {
+      return file;
+    }
+    return { ...file, snapshotExtras: snapExtras };
+  };
+
   if (isNative()) {
     try {
-      return await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly);
+      return attachExtras(await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly));
     } catch {
       const snap = buildDigitalFileFromQrSnapshot(codeOrUrl);
       if (snap) return snap;
@@ -1130,13 +1138,13 @@ export async function lookupProductByQrApi(
     if (clientOnly) params.set('clientOnly', '1');
     const res = await apiFetch(`/api/products/by-qr?${params.toString()}`);
     if (res.ok) {
-      return (await res.json()) as ProductDigitalFile;
+      return attachExtras((await res.json()) as ProductDigitalFile);
     }
   } catch {
     // fallback to local IndexedDB below
   }
   try {
-    return await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly);
+    return attachExtras(await localGetProductDigitalFileByQr(codeOrUrl, logScan, clientOnly));
   } catch {
     const snap = buildDigitalFileFromQrSnapshot(codeOrUrl);
     if (snap) return snap;

@@ -7,17 +7,15 @@ declare const __DEFAULT_PUBLIC_APP_URL__: string;
 interface CompactQrSnapshot {
   c: string; // code
   n?: string; // name
-  d?: string; // truncated description
+  d?: string; // truncated short description
   cat?: string; // category
   col?: string; // color
-  wh?: string; // warehouseName
   p?: number; // sellingPrice (MAD)
-  q?: number; // quantity
+  q?: number; // available quantity
   dt?: string; // addedDate
   dim?: string; // LxWxH
   th?: number; // thicknessCm
   pc?: number; // piecesCount
-  sp?: string; // supplier
   st?: string; // storeName
   wa?: string; // whatsappPhone
 }
@@ -102,33 +100,42 @@ export function buildProductQrUrl(
   const origin = getPublicQrOrigin(extras?.publicAppUrl);
   if (origin) {
     const base = `${origin}/?qr=${encodeURIComponent(code)}`;
-    if (product.name) {
-      const snap: CompactQrSnapshot = {
-        c: code,
-        n: product.name.slice(0, 64),
-        ...(product.description ? { d: product.description.slice(0, 90) } : {}),
-        ...(product.category ? { cat: product.category.slice(0, 32) } : {}),
-        ...(product.color ? { col: product.color.slice(0, 28) } : {}),
-        ...(product.warehouseName ? { wh: product.warehouseName.slice(0, 32) } : {}),
-        ...(typeof product.sellingPrice === 'number' ? { p: product.sellingPrice } : {}),
-        ...(typeof product.quantity === 'number' ? { q: product.quantity } : {}),
-        ...(product.addedDate ? { dt: product.addedDate } : {}),
-        ...(product.lengthCm || product.widthCm || product.heightCm
-          ? { dim: `${product.lengthCm || 0}x${product.widthCm || 0}x${product.heightCm || 0}` }
-          : {}),
-        ...(product.thicknessCm ? { th: product.thicknessCm } : {}),
-        ...(product.piecesCount ? { pc: product.piecesCount } : {}),
-        ...(product.supplier ? { sp: product.supplier.slice(0, 40) } : {}),
-        ...(extras?.storeName ? { st: extras.storeName.slice(0, 36) } : {}),
-        ...(extras?.whatsappPhone ? { wa: extras.whatsappPhone.slice(0, 24) } : {}),
-      };
-      try {
-        return `${base}#d=${toBase64Url(JSON.stringify(snap))}`;
-      } catch {
-        return base;
-      }
+    const sellingPrice =
+      typeof product.sellingPrice === 'number' && Number.isFinite(product.sellingPrice)
+        ? Math.max(0, product.sellingPrice)
+        : undefined;
+    const quantity =
+      typeof product.quantity === 'number' && Number.isFinite(product.quantity)
+        ? Math.max(0, Math.floor(product.quantity))
+        : undefined;
+    const lengthCm = Number(product.lengthCm) || 0;
+    const widthCm = Number(product.widthCm) || 0;
+    const heightCm = Number(product.heightCm) || 0;
+    const thicknessCm = Number(product.thicknessCm) || 0;
+    const piecesCount = Number(product.piecesCount) || 0;
+
+    // Strictly public, non-sensitive product & store contact snapshot ONLY.
+    // Never include purchase cost, expenses, margin, supplier, warehouse, invoices, customers, or history.
+    const snap: CompactQrSnapshot = {
+      c: code,
+      ...(product.name ? { n: product.name.trim().slice(0, 64) } : {}),
+      ...(product.description ? { d: product.description.trim().slice(0, 100) } : {}),
+      ...(product.category ? { cat: product.category.trim().slice(0, 32) } : {}),
+      ...(product.color ? { col: product.color.trim().slice(0, 28) } : {}),
+      ...(sellingPrice !== undefined ? { p: sellingPrice } : {}),
+      ...(quantity !== undefined ? { q: quantity } : {}),
+      ...(product.addedDate ? { dt: String(product.addedDate).slice(0, 20) } : {}),
+      ...(lengthCm || widthCm || heightCm ? { dim: `${lengthCm}x${widthCm}x${heightCm}` } : {}),
+      ...(thicknessCm > 0 ? { th: thicknessCm } : {}),
+      ...(piecesCount > 0 ? { pc: piecesCount } : {}),
+      ...(extras?.storeName?.trim() ? { st: extras.storeName.trim().slice(0, 36) } : {}),
+      ...(extras?.whatsappPhone?.trim() ? { wa: extras.whatsappPhone.trim().slice(0, 24) } : {}),
+    };
+    try {
+      return `${base}#d=${toBase64Url(JSON.stringify(snap))}`;
+    } catch {
+      return base;
     }
-    return base;
   }
   return product.qrToken || `GA-QR-${code}`;
 }
@@ -159,78 +166,119 @@ export function extractQrParamFromLocation(loc: { search?: string; hash?: string
   };
 }
 
-export function extractSnapshotExtrasFromQrInput(rawInput: string): {
-  storeName?: string;
-  whatsappPhone?: string;
-} {
+function parseSnapshotFromRawInput(rawInput: string): CompactQrSnapshot | null {
   try {
-    const idx = rawInput.indexOf('#d=');
-    const altIdx = rawInput.indexOf('&d=');
-    const start = idx >= 0 ? idx + 3 : altIdx >= 0 ? altIdx + 3 : -1;
-    if (start < 0) return {};
-    const token = rawInput.slice(start).split(/[&#]/)[0].trim();
-    if (!token) return {};
-    const parsed = JSON.parse(fromBase64Url(token)) as CompactQrSnapshot;
-    return {
-      storeName: parsed?.st,
-      whatsappPhone: parsed?.wa,
-    };
-  } catch {
-    return {};
-  }
-}
-
-export function buildDigitalFileFromQrSnapshot(rawInput: string): ProductDigitalFile | null {
-  try {
-    const idx = rawInput.indexOf('#d=');
-    const altIdx = rawInput.indexOf('&d=');
-    const start = idx >= 0 ? idx + 3 : altIdx >= 0 ? altIdx + 3 : -1;
-    if (start < 0) return null;
-    const token = rawInput.slice(start).split(/[&#]/)[0].trim();
-    if (!token) return null;
-    const parsed = JSON.parse(fromBase64Url(token)) as CompactQrSnapshot;
-    if (!parsed || !parsed.c) return null;
-
-    const dims = (parsed.dim || '').split('x').map((n) => Number(n) || 0);
-    const now = new Date().toISOString();
-    const product: Product = {
-      id: `qr-snap-${parsed.c}`,
-      code: parsed.c,
-      qrToken: `GA-QR-${parsed.c}`,
-      name: parsed.n || parsed.c,
-      description: parsed.d || '',
-      category: parsed.cat || '',
-      color: parsed.col || '',
-      warehouseName: parsed.wh || '',
-      supplier: parsed.sp || '',
-      lengthCm: dims[0] || 0,
-      widthCm: dims[1] || 0,
-      heightCm: dims[2] || 0,
-      thicknessCm: parsed.th || 0,
-      piecesCount: parsed.pc || 1,
-      quantity: typeof parsed.q === 'number' ? parsed.q : 1,
-      referencePrice: 0,
-      expenses: 0,
-      sellingPrice: typeof parsed.p === 'number' ? parsed.p : 0,
-      addedDate: parsed.dt || now.slice(0, 10),
-      createdAt: now,
-      updatedAt: now,
-      photos: [],
+    const normalized = (rawInput || '').trim();
+    if (!normalized) return null;
+    const idx = normalized.indexOf('#d=');
+    const altIdx = normalized.indexOf('&d=');
+    const encIdx = normalized.indexOf('%23d%3D');
+    let token = '';
+    if (idx >= 0) {
+      token = normalized.slice(idx + 3).split(/[&#]/)[0].trim();
+    } else if (altIdx >= 0) {
+      token = normalized.slice(altIdx + 3).split(/[&#]/)[0].trim();
+    } else if (encIdx >= 0) {
+      token = decodeURIComponent(normalized.slice(encIdx + 7)).split(/[&#]/)[0].trim();
+    }
+    if (!token || token.length > 4096) return null;
+    const parsed = JSON.parse(fromBase64Url(token)) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.c !== 'string' || !obj.c.trim()) return null;
+    const safeStr = (v: unknown, maxLen: number) =>
+      typeof v === 'string' ? v.trim().slice(0, maxLen) : undefined;
+    const safeNum = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
     };
     return {
-      product,
-      invoices: [],
-      history: [],
-      salesStats: {
-        totalUnitsSold: 0,
-        totalRevenueMad: 0,
-        totalInvoices: 0,
-        lastSaleDate: '',
-      },
+      c: obj.c.trim().slice(0, 64),
+      n: safeStr(obj.n, 80),
+      d: safeStr(obj.d, 160),
+      cat: safeStr(obj.cat, 48),
+      col: safeStr(obj.col, 48),
+      p: safeNum(obj.p),
+      q: safeNum(obj.q),
+      dt: safeStr(obj.dt, 24),
+      dim: safeStr(obj.dim, 40),
+      th: safeNum(obj.th),
+      pc: safeNum(obj.pc),
+      st: safeStr(obj.st, 64),
+      wa: safeStr(obj.wa, 32),
     };
   } catch {
     return null;
   }
+}
+
+export function extractSnapshotExtrasFromQrInput(rawInput: string): {
+  storeName?: string;
+  whatsappPhone?: string;
+} {
+  const parsed = parseSnapshotFromRawInput(rawInput);
+  if (!parsed) return {};
+  return {
+    storeName: parsed.st,
+    whatsappPhone: parsed.wa,
+  };
+}
+
+export function buildDigitalFileFromQrSnapshot(rawInput: string): ProductDigitalFile | null {
+  const parsed = parseSnapshotFromRawInput(rawInput);
+  if (!parsed) return null;
+
+  const dims = (parsed.dim || '').split('x').map((n) => {
+    const val = Number(n);
+    return Number.isFinite(val) && val >= 0 ? val : 0;
+  });
+  const now = new Date().toISOString();
+  const product: Product = {
+    id: `qr-snap-${parsed.c}`,
+    code: parsed.c,
+    qrToken: `GA-QR-${parsed.c}`,
+    name: parsed.n || parsed.c,
+    description: parsed.d || '',
+    category: parsed.cat || '',
+    color: parsed.col || '',
+    warehouseId: '',
+    warehouseName: '',
+    supplierId: '',
+    supplier: '',
+    lengthCm: dims[0] || 0,
+    widthCm: dims[1] || 0,
+    heightCm: dims[2] || 0,
+    thicknessCm: parsed.th || 0,
+    piecesCount: parsed.pc || 1,
+    quantity: typeof parsed.q === 'number' ? parsed.q : 1,
+    referencePrice: 0,
+    expenses: 0,
+    sellingPrice: typeof parsed.p === 'number' ? parsed.p : 0,
+    addedDate: parsed.dt || now.slice(0, 10),
+    createdAt: now,
+    updatedAt: now,
+    photos: [],
+  };
+  return {
+    product,
+    invoices: [],
+    shipments: [],
+    history: [],
+    salesStats: {
+      totalUnitsSold: 0,
+      totalRevenueMad: 0,
+      totalInvoices: 0,
+      lastSaleDate: '',
+    },
+    ...(parsed.st || parsed.wa
+      ? {
+          snapshotExtras: {
+            ...(parsed.st ? { storeName: parsed.st } : {}),
+            ...(parsed.wa ? { whatsappPhone: parsed.wa } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 export async function generateQrDataUrl(text: string, size = 320): Promise<string> {

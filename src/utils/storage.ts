@@ -2810,10 +2810,15 @@ async function buildLocalDigitalFile(
         expenses: 0,
         supplier: '',
         supplierId: '',
+        warehouseId: '',
+        warehouseName: '',
+        branchId: '',
+        branchName: '',
         createdByUserId: '',
         createdByUserName: '',
       },
       invoices: [],
+      shipments: [],
       history: [],
       salesStats: {
         totalUnitsSold: 0,
@@ -2831,6 +2836,18 @@ async function buildLocalDigitalFile(
         (Array.isArray(inv.items) && inv.items.some((item) => item.productId === product.id))
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const invoiceIds = new Set(invoices.map((inv) => inv.id));
+  const allShipments = await getAllFromStore<ShippingSlip>(db, STORE_SHIPMENTS);
+  const normalizedCode = (product.code || '').trim().toLowerCase();
+  const shipments = allShipments
+    .filter(
+      (sh) =>
+        sh.productId === product.id ||
+        (normalizedCode && (sh.productCode || '').trim().toLowerCase() === normalizedCode) ||
+        (sh.invoiceId && invoiceIds.has(sh.invoiceId))
+    )
+    .sort((a, b) => (b.shipDate || b.createdAt).localeCompare(a.shipDate || a.createdAt));
 
   const allHistory = await getAllFromStore<ProductHistoryEvent>(db, STORE_HISTORY);
   let history = allHistory
@@ -2869,6 +2886,7 @@ async function buildLocalDigitalFile(
   return {
     product,
     invoices,
+    shipments,
     history,
     salesStats: {
       totalUnitsSold,

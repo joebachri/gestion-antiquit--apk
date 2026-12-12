@@ -290,12 +290,17 @@ export interface PosSalePayload {
 export interface ProductDigitalFile {
   product: Product;
   invoices: PosInvoice[];
+  shipments?: ShippingSlip[];
   history: ProductHistoryEvent[];
   salesStats: {
     totalUnitsSold: number;
     totalRevenueMad: number;
     totalInvoices: number;
     lastSaleDate: string;
+  };
+  snapshotExtras?: {
+    storeName?: string;
+    whatsappPhone?: string;
   };
 }
 

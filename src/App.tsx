@@ -332,6 +332,12 @@ export default function App() {
       Boolean(extractQrParamFromLocation(window.location).qrCode)
     );
   });
+  const [clientPortalLoading, setClientPortalLoading] = useState<boolean>(() => {
+    return (
+      typeof window !== 'undefined' &&
+      Boolean(extractQrParamFromLocation(window.location).qrCode)
+    );
+  });
   const [qrSnapshotExtras, setQrSnapshotExtras] = useState<{
     storeName?: string;
     whatsappPhone?: string;
@@ -704,6 +710,7 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    if (clientPortalMode) return;
     void refreshAuthStatus();
     void refreshLicenseStatus();
     setUnauthorizedListener(() => {
@@ -716,9 +723,10 @@ export default function App() {
       setUnauthorizedListener(null);
       setLicenseExpiredListener(null);
     };
-  }, [handleLicenseReadOnlyBlock, refreshAuthStatus, refreshLicenseStatus]);
+  }, [clientPortalMode, handleLicenseReadOnlyBlock, refreshAuthStatus, refreshLicenseStatus]);
 
   useEffect(() => {
+    if (clientPortalMode) return;
     const remoteUrl = licenseStatus?.remoteUrl;
     if (!remoteUrl) return;
 
@@ -748,7 +756,7 @@ export default function App() {
     return () => {
       window.removeEventListener('online', onOnline);
     };
-  }, [licenseStatus?.remoteUrl]);
+  }, [clientPortalMode, licenseStatus?.remoteUrl]);
 
   useEffect(() => {
     if (!settingsLoaded || clientPortalMode || startupUpdateCheckedRef.current) return;
@@ -802,6 +810,8 @@ export default function App() {
 
   useEffect(() => {
     void fetchSettings();
+    void fetchExchangeRatesApi().then(() => setRatesVersion((v) => v + 1));
+    if (clientPortalMode) return;
     void refreshMetaStatus();
     void fetchPosSales();
     void fetchWarehouses();
@@ -815,8 +825,8 @@ export default function App() {
     void fetchSalesQuotes();
     void fetchReturnSlips();
     void fetchShipments();
-    void fetchExchangeRatesApi().then(() => setRatesVersion((v) => v + 1));
   }, [
+    clientPortalMode,
     fetchSettings,
     refreshMetaStatus,
     fetchPosSales,
@@ -840,28 +850,36 @@ export default function App() {
 
     qrHandledOnMountRef.current = true;
     setClientPortalMode(true);
+    setClientPortalLoading(true);
     const fullHref = window.location.href;
     const snapExtras = extractSnapshotExtrasFromQrInput(fullHref);
     if (snapExtras.storeName || snapExtras.whatsappPhone) {
       setQrSnapshotExtras(snapExtras);
     }
-    void lookupProductByQrApi(fullHref, true, true)
+    void lookupProductByQrApi(fullHref, false, true)
       .then((file) => {
+        if (file.snapshotExtras?.storeName || file.snapshotExtras?.whatsappPhone) {
+          setQrSnapshotExtras(file.snapshotExtras);
+        }
         setDigitalFileLockedClient(true);
         setDigitalFileView('client');
         setDigitalFileData(file);
       })
       .catch(() => {
-        showToast(translations[lang].qrScannerNotFound);
+        showToast(translations[lang].qrScannerNotFound, 'warning');
+      })
+      .finally(() => {
+        setClientPortalLoading(false);
       });
   }, [lang, showToast]);
 
   useEffect(() => {
+    if (clientPortalMode) return;
     const timer = setTimeout(() => {
       void fetchProducts(searchQuery);
     }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, fetchProducts]);
+  }, [clientPortalMode, searchQuery, fetchProducts]);
 
   const fetchCustomers = useCallback(
     async (query: string, category: 'all' | CustomerCategory) => {
@@ -882,11 +900,12 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (clientPortalMode) return;
     const timer = setTimeout(() => {
       void fetchCustomers(customerSearch, customerCategory);
     }, 150);
     return () => clearTimeout(timer);
-  }, [customerSearch, customerCategory, fetchCustomers]);
+  }, [clientPortalMode, customerSearch, customerCategory, fetchCustomers]);
 
   const fetchSuppliers = useCallback(
     async (query: string, category: 'all' | SupplierCategory) => {
@@ -907,11 +926,12 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (clientPortalMode) return;
     const timer = setTimeout(() => {
       void fetchSuppliers(supplierSearch, supplierCategory);
     }, 150);
     return () => clearTimeout(timer);
-  }, [supplierSearch, supplierCategory, fetchSuppliers]);
+  }, [clientPortalMode, supplierSearch, supplierCategory, fetchSuppliers]);
 
   const refreshAllBusinessData = useCallback(async () => {
     await Promise.all([
@@ -2073,10 +2093,13 @@ export default function App() {
     enabled: !isAnyBlockingModalOpenForScanner,
     config: globalScannerConfig,
     paused: isAnyBlockingModalOpenForScanner,
-    onScan: (lookupCode) => {
-      void lookupProductByQrApi(lookupCode, true, false)
+    onScan: (lookupCode, meta) => {
+      void lookupProductByQrApi(meta.normalized || lookupCode, true, false)
         .then((file) => {
           playScanTone('ok', globalScannerConfig.soundBeep);
+          if (file.snapshotExtras?.storeName || file.snapshotExtras?.whatsappPhone) {
+            setQrSnapshotExtras(file.snapshotExtras);
+          }
           setDigitalFileLockedClient(false);
           setDigitalFileView('management');
           setDigitalFileData(file);
@@ -2449,19 +2472,26 @@ export default function App() {
               {t.clientPortalSubtitle}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setQrScannerLockedCustomer(null);
-              setQrScannerInitialMode('view');
-              setQrScannerClientOnly(true);
-              setQrScannerOpen(true);
-            }}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#115E3B] px-5 text-sm font-bold text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]"
-          >
-            <QrCode className="h-5 w-5" />
-            <span>{t.clientPortalScanButton}</span>
-          </button>
+          {clientPortalLoading && !digitalFileData ? (
+            <div className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-5 text-sm font-semibold text-[#115E3B] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#34D399]">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#115E3B] border-t-transparent dark:border-[#34D399] dark:border-t-transparent" />
+              <span>{t.loading}</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setQrScannerLockedCustomer(null);
+                setQrScannerInitialMode('view');
+                setQrScannerClientOnly(true);
+                setQrScannerOpen(true);
+              }}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#115E3B] px-5 text-sm font-bold text-white hover:bg-[#0D4A2E] dark:bg-[#10B981] dark:text-[#052E1C]"
+            >
+              <QrCode className="h-5 w-5" />
+              <span>{t.clientPortalScanButton}</span>
+            </button>
+          )}
 
           <div className="grid grid-cols-4 gap-1.5 pt-1">
             {(['fr', 'en', 'es', 'ar'] as const).map((code) => (
@@ -2492,10 +2522,14 @@ export default function App() {
             setQrScannerOpen(false);
             setQrScannerClientOnly(false);
           }}
-          onLookupQr={lookupProductByQrApi}
-          onExecuteQrSale={handleExecuteQrSale}
+          onLookupQr={(code) => lookupProductByQrApi(code, false, true)}
+          onExecuteQrSale={() => Promise.reject(new Error('FORBIDDEN'))}
           onOpenDigitalFile={(file) => {
+            if (file.snapshotExtras?.storeName || file.snapshotExtras?.whatsappPhone) {
+              setQrSnapshotExtras(file.snapshotExtras);
+            }
             setQrScannerOpen(false);
+            setQrScannerClientOnly(false);
             setDigitalFileLockedClient(true);
             setDigitalFileView('client');
             setDigitalFileData(file);
@@ -2514,8 +2548,8 @@ export default function App() {
           customers={[]}
           onClose={() => setDigitalFileData(null)}
           onEditProduct={() => undefined}
-          onRecordSale={handleRecordPosSale}
-          onCancelInvoice={handleCancelPosInvoice}
+          onRecordSale={async () => null}
+          onCancelInvoice={async () => undefined}
           onOpenClientQrScanner={() => {
             setDigitalFileData(null);
             setQrScannerLockedCustomer(null);
@@ -4029,7 +4063,9 @@ export default function App() {
           setQrScannerInitialMode('view');
           setQrScannerClientOnly(false);
         }}
-        onLookupQr={lookupProductByQrApi}
+        onLookupQr={(code, logScan) =>
+          lookupProductByQrApi(code, qrScannerClientOnly ? false : logScan, qrScannerClientOnly)
+        }
         onExecuteQrSale={handleExecuteQrSale}
         onPickProductForPos={(digitalFile) => {
           qrPosPickHandlerRef.current?.(localizeProduct(digitalFile.product, lang));
@@ -4037,7 +4073,10 @@ export default function App() {
         onPrintInvoice={handlePrintInvoice}
         onOpenDigitalFile={(file, view) => {
           qrPosPickHandlerRef.current = null;
-          const keepClientLock = qrScannerClientOnly;
+          const keepClientLock = qrScannerClientOnly || view === 'client';
+          if (file.snapshotExtras?.storeName || file.snapshotExtras?.whatsappPhone) {
+            setQrSnapshotExtras(file.snapshotExtras);
+          }
           setQrScannerOpen(false);
           setQrScannerClientOnly(false);
           setDigitalFileLockedClient(keepClientLock);

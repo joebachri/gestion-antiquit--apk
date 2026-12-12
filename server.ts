@@ -3230,10 +3230,15 @@ function buildProductDigitalFile(row: ProductRow, clientOnly = false) {
         expenses: 0,
         supplier: '',
         supplierId: '',
+        warehouseId: '',
+        warehouseName: '',
+        branchId: '',
+        branchName: '',
         createdByUserId: '',
         createdByUserName: '',
       },
       invoices: [],
+      shipments: [],
       history: [],
       salesStats: {
         totalUnitsSold: 0,
@@ -3253,6 +3258,19 @@ function buildProductDigitalFile(row: ProductRow, clientOnly = false) {
         inv.productId === row.id ||
         (Array.isArray(inv.items) && inv.items.some((item) => item.productId === row.id))
     );
+  const invoiceIds = new Set(invoices.map((inv) => inv.id));
+  const allShipments = (
+    db
+      .prepare('SELECT * FROM shipping_slips ORDER BY ship_date DESC, created_at DESC')
+      .all() as ShippingSlipRow[]
+  ).map(mapShippingSlipRow);
+  const normalizedCode = (row.code || '').trim().toLowerCase();
+  const shipments = allShipments.filter(
+    (sh) =>
+      sh.productId === row.id ||
+      (normalizedCode && (sh.productCode || '').trim().toLowerCase() === normalizedCode) ||
+      (sh.invoiceId && invoiceIds.has(sh.invoiceId))
+  );
   const history = (
     db
       .prepare('SELECT * FROM product_history WHERE product_id = ? ORDER BY created_at DESC')
@@ -3278,6 +3296,7 @@ function buildProductDigitalFile(row: ProductRow, clientOnly = false) {
   return {
     product,
     invoices,
+    shipments,
     history,
     salesStats: {
       totalUnitsSold,
@@ -8431,7 +8450,20 @@ async function startServer() {
   };
 
   app.get('/api/settings', (_req: Request, res: Response) => {
-    res.json(buildSettingsPayload());
+    const payload = buildSettingsPayload();
+    const ctx = getCurrentAudit();
+    if (!ctx.authenticated && (isMultiUserActive() || isAdminConfigured())) {
+      res.json({
+        ...payload,
+        syncServerUrl: '',
+        syncWorkspaceId: '',
+        syncWorkspaceSecret: '',
+        syncDeviceName: '',
+        adminRecoveryQuestion: '',
+      });
+      return;
+    }
+    res.json(payload);
   });
 
   app.put('/api/settings', (req: Request, res: Response) => {

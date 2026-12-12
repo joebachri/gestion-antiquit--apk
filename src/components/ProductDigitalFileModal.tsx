@@ -45,6 +45,7 @@ import {
   generateQrDataUrl,
 } from '../utils/qr';
 import { copyTextWithFallback, saveOrShareBlob } from '../utils/download';
+import { getCustomerWhatsAppUrl } from '../utils/phone';
 import { localizeProduct, localizeProductHistoryEvent } from '../utils/productTranslation';
 
 interface ProductDigitalFileModalProps {
@@ -127,7 +128,7 @@ export function ProductDigitalFileModal({
   }, [digitalFile?.product.id, currency]);
 
   useEffect(() => {
-    if (!digitalFile) {
+    if (!digitalFile || lockedToClient) {
       setQrDataUrl('');
       return;
     }
@@ -143,7 +144,7 @@ export function ProductDigitalFileModal({
     return () => {
       active = false;
     };
-  }, [digitalFile, storeName, whatsappPhone, publicAppUrl]);
+  }, [digitalFile, lockedToClient, storeName, whatsappPhone, publicAppUrl]);
 
   if (!digitalFile) return null;
 
@@ -151,26 +152,32 @@ export function ProductDigitalFileModal({
   const product = localizeProduct(rawProduct, lang);
   const history = digitalFile.history.map((ev) => localizeProductHistoryEvent(ev, lang));
   const { invoices, salesStats } = digitalFile;
+  const shipments = digitalFile.shipments || [];
   const photos = product.photos || [];
   const videoPhotos = photos.filter((ph) => isVideoMedia(ph.imageData));
   const activePhoto = photos[photoIdx] || photos[0];
   const isAvailable = (Number(product.quantity) || 0) > 0;
-  const totalPurchaseCost =
-    (Number(product.referencePrice) || 0) + (Number(product.expenses) || 0);
+  const basePurchaseCost = Number(product.referencePrice) || 0;
+  const expensesCost = Number(product.expenses) || 0;
+  const totalPurchaseCost = basePurchaseCost + expensesCost;
   const unitMargin = (Number(product.sellingPrice) || 0) - totalPurchaseCost;
 
+  const effectiveStoreName = (storeName || digitalFile.snapshotExtras?.storeName || '').trim();
+  const effectiveWhatsappPhone = (
+    whatsappPhone ||
+    digitalFile.snapshotExtras?.whatsappPhone ||
+    ''
+  ).trim();
+
   // WhatsApp contact URL for Customer Interface
-  const waDigits = (whatsappPhone || '').replace(/[^\d]/g, '');
-  const waText = encodeURIComponent(
-    `${t.digitalWhatsappMessagePrefix} ${product.name} (${product.code}) — ${formatCurrency(
-      product.sellingPrice,
-      currency,
-      lang
-    )}`
-  );
-  const waHref = waDigits
-    ? `https://wa.me/${waDigits}?text=${waText}`
-    : `https://wa.me/?text=${waText}`;
+  const waPrefillText = `${t.digitalWhatsappMessagePrefix} ${product.name} (${product.code}) — ${formatCurrency(
+    product.sellingPrice,
+    currency,
+    lang
+  )}`;
+  const waHref =
+    getCustomerWhatsAppUrl(effectiveWhatsappPhone, waPrefillText) ||
+    `https://wa.me/?text=${encodeURIComponent(waPrefillText)}`;
 
   const handleQuickSellSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -237,11 +244,15 @@ export function ProductDigitalFileModal({
   const inputClass =
     'min-h-[44px] w-full rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 py-2 text-sm text-[#0B1F16] placeholder:text-[#6B8A79] focus:border-[#115E3B] focus:bg-white focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5] dark:placeholder:text-[#8FB39E] dark:focus:border-[#10B981] dark:focus:bg-[#0D1E16]';
 
+  const isStrictLockedPortal = Boolean(lockedToClient && onOpenClientQrScanner);
+
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-      onClick={onClose}
+      onClick={() => {
+        if (!isStrictLockedPortal) onClose();
+      }}
     >
       <div
         className="flex max-h-[95vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-[#DCE7E0] bg-white shadow-2xl sm:rounded-3xl dark:border-[#1E3A2D] dark:bg-[#0F2119]"
@@ -264,14 +275,16 @@ export function ProductDigitalFileModal({
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.close}
-            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {!isStrictLockedPortal && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.close}
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
         {/* Dual Interface Switcher: hidden when opened externally by customer (?qr=) */}
@@ -397,6 +410,36 @@ export function ProductDigitalFileModal({
                     )}
                   </button>
                 ))}
+              </div>
+            )}
+
+            {videoPhotos.length > 0 && (
+              <div className="mt-3 space-y-2.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-4 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                <div className="flex items-center justify-between text-xs font-bold text-[#115E3B] dark:text-[#34D399]">
+                  <span className="flex items-center gap-1.5">
+                    <Video className="h-4 w-4" />
+                    <span>{t.productVideosSectionTitle}</span>
+                  </span>
+                  <span className="tabular-nums">
+                    {videoPhotos.length} {t.productVideosCountLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {videoPhotos.map((vid) => (
+                    <div
+                      key={vid.id}
+                      className="overflow-hidden rounded-xl border border-[#DCE7E0] bg-black dark:border-[#1E3A2D]"
+                    >
+                      <video
+                        src={vid.imageData}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="aspect-video w-full object-contain"
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -526,37 +569,6 @@ export function ProductDigitalFileModal({
                 </div>
               </div>
 
-              {/* Customer Video Showcase */}
-              {videoPhotos.length > 0 && (
-                <div className="space-y-2.5 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-4 dark:border-[#1E3A2D] dark:bg-[#091611]">
-                  <div className="flex items-center justify-between text-xs font-bold text-[#115E3B] dark:text-[#34D399]">
-                    <span className="flex items-center gap-1.5">
-                      <Video className="h-4 w-4" />
-                      <span>{t.productVideosSectionTitle}</span>
-                    </span>
-                    <span className="tabular-nums">
-                      {videoPhotos.length} {t.productVideosCountLabel}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {videoPhotos.map((vid) => (
-                      <div
-                        key={vid.id}
-                        className="overflow-hidden rounded-xl border border-[#DCE7E0] bg-black dark:border-[#1E3A2D]"
-                      >
-                        <video
-                          src={vid.imageData}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          className="aspect-video w-full object-contain"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* WhatsApp Contact Button */}
               <div className="rounded-2xl border border-[#10B981]/30 bg-[#ECF7F1]/70 p-4 dark:border-[#10B981]/30 dark:bg-[#132B20]/60">
                 <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
@@ -564,10 +576,10 @@ export function ProductDigitalFileModal({
                     <Store className="h-5 w-5 shrink-0 text-[#115E3B] dark:text-[#34D399]" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
-                        {storeName.trim() || t.brandName}
+                        {effectiveStoreName || t.brandName}
                       </p>
                       <p className="text-xs text-[#335947] dark:text-[#9EC0AE]">
-                        {whatsappPhone ? whatsappPhone : t.digitalWhatsappContact}
+                        {effectiveWhatsappPhone || t.digitalWhatsappContact}
                       </p>
                     </div>
                   </div>
@@ -659,33 +671,76 @@ export function ProductDigitalFileModal({
                       <Copy className="h-3.5 w-3.5" />
                       <span>{t.qrCopyLink}</span>
                     </button>
-
-                    {onCreateShipping && (
-                      <button
-                        type="button"
-                        onClick={() => onCreateShipping(rawProduct)}
-                        className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#0E7490]/30 bg-[#ECFEFF] px-3 text-xs font-semibold text-[#155E75] hover:bg-[#CFFAFE] dark:border-[#22D3EE]/30 dark:bg-[#0A252E] dark:text-[#67E8F9]"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>{t.shippingNavLabel}</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Financial, Supplier, Inventory & Sales Grid */}
+              {/* Management Quick Actions (Modifier, Vente rapide, Expédier, Imprimer) */}
+              <div className="rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-3.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                <span className="mb-2.5 block text-[11px] font-bold uppercase tracking-wider text-[#335947] dark:text-[#9EC0AE]">
+                  {t.digitalMgmtQuickActions}
+                </span>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onEditProduct(rawProduct);
+                    }}
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs font-bold text-[#0B1F16] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5] dark:hover:bg-[#162E23]"
+                  >
+                    <Edit3 className="h-3.5 w-3.5 text-[#115E3B] dark:text-[#34D399]" />
+                    <span>{t.edit}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!isAvailable}
+                    onClick={() => setShowQuickSell((v) => !v)}
+                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#115E3B] px-3 text-xs font-bold text-white hover:bg-[#0D4A2E] disabled:opacity-45 dark:bg-[#10B981] dark:text-[#052E1C]"
+                  >
+                    <ShoppingBag className="h-3.5 w-3.5" />
+                    <span>{t.digitalMgmtQuickSellShort}</span>
+                  </button>
+
+                  {onCreateShipping && (
+                    <button
+                      type="button"
+                      onClick={() => onCreateShipping(rawProduct)}
+                      className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#0E7490]/35 bg-[#ECFEFF] px-3 text-xs font-bold text-[#155E75] hover:bg-[#CFFAFE] dark:border-[#22D3EE]/30 dark:bg-[#0A252E] dark:text-[#67E8F9]"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{t.digitalMgmtShipAction}</span>
+                    </button>
+                  )}
+
+                  {onPrintProductReport && (
+                    <button
+                      type="button"
+                      onClick={() => onPrintProductReport(product)}
+                      className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs font-bold text-[#115E3B] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#34D399] dark:hover:bg-[#162E23]"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>{t.digitalMgmtPrintAction}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Financial, Supplier, Warehouse, Inventory & Sales Grid */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-[#DCE7E0] p-3.5 dark:border-[#1E3A2D]">
                   <span className="block text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
-                    {t.digitalMgmtPurchasePrice}
+                    {t.digitalMgmtTotalCostLabel}
                   </span>
                   <span className="tabular-nums mt-1 block text-base font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {formatCurrency(totalPurchaseCost, currency, lang)}
                   </span>
                   <span className="tabular-nums mt-0.5 block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
-                    {formatCurrency(product.referencePrice, currency, lang)} +{' '}
-                    {formatCurrency(product.expenses, currency, lang)}
+                    {t.digitalMgmtBasePurchaseLabel}: {formatCurrency(basePurchaseCost, currency, lang)}
+                  </span>
+                  <span className="tabular-nums block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                    {t.digitalMgmtExpensesLabel}: {formatCurrency(expensesCost, currency, lang)}
                   </span>
                 </div>
 
@@ -696,7 +751,7 @@ export function ProductDigitalFileModal({
                   <span className="tabular-nums mt-1 block text-base font-bold text-[#115E3B] dark:text-[#34D399]">
                     {formatCurrency(product.sellingPrice, currency, lang)}
                   </span>
-                  <span className="tabular-nums mt-0.5 block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                  <span className="tabular-nums mt-0.5 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
                     {t.marginLabel}: {formatCurrency(unitMargin, currency, lang)}
                   </span>
                 </div>
@@ -709,9 +764,9 @@ export function ProductDigitalFileModal({
                   <span className="mt-1 block truncate text-sm font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {product.supplier?.trim() || t.digitalMgmtNotSpecified}
                   </span>
-                  {(product.category || product.color || product.warehouseName) && (
+                  {(product.category || product.color) && (
                     <span className="mt-1 block truncate text-[11px] text-[#335947] dark:text-[#9EC0AE]">
-                      {[product.category, product.color, product.warehouseName].filter(Boolean).join(' · ')}
+                      {[product.category, product.color].filter(Boolean).join(' · ')}
                     </span>
                   )}
                 </div>
@@ -719,24 +774,19 @@ export function ProductDigitalFileModal({
                 <div className="rounded-xl border border-[#DCE7E0] p-3.5 dark:border-[#1E3A2D]">
                   <span className="flex items-center gap-1 text-[11px] font-medium text-[#335947] dark:text-[#9EC0AE]">
                     <Package className="h-3.5 w-3.5" />
-                    <span>{t.digitalMgmtInventory}</span>
+                    <span>{t.digitalMgmtWarehouseLabel} & {t.digitalMgmtInventory}</span>
+                  </span>
+                  <span className="mt-1 block truncate text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                    {product.warehouseName?.trim() || t.digitalMgmtNotSpecified}
                   </span>
                   <span
-                    className={`tabular-nums mt-1 block text-base font-bold ${
+                    className={`tabular-nums mt-0.5 block text-sm font-bold ${
                       isAvailable
                         ? 'text-[#115E3B] dark:text-[#34D399]'
                         : 'text-amber-700 dark:text-amber-300'
                     }`}
                   >
-                    {formatNumber(product.quantity, lang)} {t.articlesUnit}
-                  </span>
-                  <span
-                    className={`mt-0.5 block text-[11px] font-semibold ${
-                      isAvailable
-                        ? 'text-[#115E3B] dark:text-[#34D399]'
-                        : 'text-amber-700 dark:text-amber-300'
-                    }`}
-                  >
+                    {formatNumber(product.quantity, lang)} {t.articlesUnit} ·{' '}
                     {isAvailable ? t.digitalStatusAvailable : t.digitalStatusSold}
                   </span>
                 </div>
@@ -748,6 +798,9 @@ export function ProductDigitalFileModal({
                   <span className="tabular-nums mt-1 block text-base font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {formatNumber(salesStats.totalUnitsSold, lang)} {t.articlesUnit}
                   </span>
+                  <span className="tabular-nums mt-0.5 block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                    {formatNumber(salesStats.totalInvoices, lang)} doc.
+                  </span>
                 </div>
 
                 <div className="rounded-xl border border-[#DCE7E0] p-3.5 dark:border-[#1E3A2D]">
@@ -757,6 +810,11 @@ export function ProductDigitalFileModal({
                   <span className="tabular-nums mt-1 block text-base font-bold text-[#115E3B] dark:text-[#34D399]">
                     {formatCurrency(salesStats.totalRevenueMad, currency, lang)}
                   </span>
+                  {salesStats.lastSaleDate && (
+                    <span className="tabular-nums mt-0.5 block text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                      {t.digitalMgmtLastSaleLabel}: {salesStats.lastSaleDate}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -928,12 +986,12 @@ export function ProductDigitalFileModal({
                 </div>
               )}
 
-              {/* Invoices Section */}
+              {/* Invoices & BL Section */}
               <section className="space-y-2.5">
                 <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#115E3B] dark:text-[#34D399]">
                   <Receipt className="h-4 w-4" />
                   <span>
-                    {t.digitalMgmtInvoices} ({formatNumber(invoices.length, lang)})
+                    {t.digitalMgmtInvoicesAndBl} ({formatNumber(invoices.length, lang)})
                   </span>
                 </h4>
 
@@ -949,10 +1007,18 @@ export function ProductDigitalFileModal({
                         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE7E0] bg-white px-3.5 py-2.5 dark:border-[#1E3A2D] dark:bg-[#091611]"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="rounded-md bg-[#ECF7F1] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#115E3B] dark:bg-[#132B20] dark:text-[#34D399]">
+                              {inv.documentType === 'bl' ? 'BL' : 'FC'}
+                            </span>
                             <span className="font-mono-code font-bold text-[#115E3B] dark:text-[#34D399]">
                               {inv.invoiceNumber}
                             </span>
+                            {inv.blNumber && inv.blNumber !== inv.invoiceNumber && (
+                              <span className="font-mono-code text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                                ({inv.blNumber})
+                              </span>
+                            )}
                             <span aria-hidden="true">·</span>
                             <span className="tabular-nums text-[#335947] dark:text-[#9EC0AE]">
                               {inv.saleDate}
@@ -1031,6 +1097,73 @@ export function ProductDigitalFileModal({
                 )}
               </section>
 
+              {/* Linked Shipments Section */}
+              <section className="space-y-2.5">
+                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#115E3B] dark:text-[#34D399]">
+                  <Send className="h-4 w-4" />
+                  <span>
+                    {t.digitalMgmtShipments} ({formatNumber(shipments.length, lang)})
+                  </span>
+                </h4>
+
+                {shipments.length === 0 ? (
+                  <p className="rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-4 py-3 text-xs text-[#335947] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]">
+                    {t.digitalMgmtNoShipments}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {shipments.map((sh) => {
+                      const statusLabel =
+                        sh.status === 'delivered'
+                          ? t.shippingStatusDelivered
+                          : sh.status === 'shipped'
+                          ? t.shippingStatusShipped
+                          : sh.status === 'cancelled'
+                          ? t.shippingStatusCancelled
+                          : t.shippingStatusPending;
+                      const statusCls =
+                        sh.status === 'delivered'
+                          ? 'bg-[#ECF7F1] text-[#115E3B] dark:bg-[#132B20] dark:text-[#34D399]'
+                          : sh.status === 'shipped'
+                          ? 'bg-[#ECFEFF] text-[#155E75] dark:bg-[#0A252E] dark:text-[#67E8F9]'
+                          : sh.status === 'cancelled'
+                          ? 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
+                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300';
+                      return (
+                        <div
+                          key={sh.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE7E0] bg-white px-3.5 py-2.5 text-xs dark:border-[#1E3A2D] dark:bg-[#091611]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-code font-bold text-[#115E3B] dark:text-[#34D399]">
+                                {sh.shippingNumber}
+                              </span>
+                              <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${statusCls}`}>
+                                {statusLabel}
+                              </span>
+                              <span className="tabular-nums text-[#335947] dark:text-[#9EC0AE]">
+                                {sh.shipDate}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[#0B1F16] dark:text-[#D1E7DA]">
+                              {sh.recipientName}
+                              {sh.recipientPhone ? ` · ${sh.recipientPhone}` : ''}
+                              {sh.trackingNumber ? ` · #${sh.trackingNumber}` : ''}
+                            </p>
+                            {sh.blNumber && (
+                              <p className="font-mono-code mt-0.5 text-[11px] text-[#335947] dark:text-[#9EC0AE]">
+                                {sh.blNumber}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
               {/* Product History Timeline */}
               <section className="space-y-2.5">
                 <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#115E3B] dark:text-[#34D399]">
@@ -1097,13 +1230,15 @@ export function ProductDigitalFileModal({
 
         {/* Sticky Footer */}
         <div className="pb-safe flex items-center justify-between gap-2.5 border-t border-[#DCE7E0] bg-white px-5 py-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[46px] flex-1 rounded-xl border border-[#DCE7E0] text-sm font-semibold text-[#335947] hover:bg-[#F7FAF8] dark:border-[#1E3A2D] dark:text-[#9EC0AE]"
-          >
-            {t.close}
-          </button>
+          {!isStrictLockedPortal && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[46px] flex-1 rounded-xl border border-[#DCE7E0] text-sm font-semibold text-[#335947] hover:bg-[#F7FAF8] dark:border-[#1E3A2D] dark:text-[#9EC0AE]"
+            >
+              {t.close}
+            </button>
+          )}
 
           {!lockedToClient && activeView === 'management' && onPrintProductReport && (
             <button

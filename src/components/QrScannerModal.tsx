@@ -331,7 +331,7 @@ export function QrScannerModal({
       setNoticeMsg('');
       try {
         if (clientOnly || scanMode === 'view') {
-          const digitalFile = await onLookupQr(clean, true);
+          const digitalFile = await onLookupQr(clean, !clientOnly);
           playScanTone('ok', scannerConfig.soundBeep);
           stopCamera();
           onClose();
@@ -394,8 +394,8 @@ export function QrScannerModal({
     enabled: isOpen,
     config: scannerConfig,
     paused: Boolean(pendingSaleFile || soldReceipt || saleSubmitting),
-    onScan: (lookupCode) => {
-      void handleDecodedCode(lookupCode);
+    onScan: (lookupCode, meta) => {
+      void handleDecodedCode(meta.normalized || lookupCode);
     },
   });
 
@@ -697,7 +697,7 @@ export function QrScannerModal({
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = cleanScannedPayload(manualInput, scannerConfig);
-    const codeToLookup = cleaned.lookupCode || manualInput.trim();
+    const codeToLookup = cleaned.normalized || cleaned.lookupCode || manualInput.trim();
     if (!codeToLookup) return;
     void handleDecodedCode(codeToLookup);
   };
