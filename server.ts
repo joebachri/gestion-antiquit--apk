@@ -8728,7 +8728,7 @@ async function startServer() {
   });
 
   const collectFullBackupPayload = (uiPreferences?: {
-    lang?: 'fr' | 'ar' | 'en';
+    lang?: 'fr' | 'ar' | 'en' | 'es';
     theme?: 'light' | 'dark';
   }): AppFullBackupPayload => {
     const productRows = db
@@ -9864,6 +9864,8 @@ async function startServer() {
           ? 'ar'
           : req.query.lang === 'en'
           ? 'en'
+          : req.query.lang === 'es'
+          ? 'es'
           : req.query.lang === 'fr'
           ? 'fr'
           : undefined;
@@ -10675,7 +10677,14 @@ async function startServer() {
   });
 
   app.get('/api/export/excel', async (req: Request, res: Response) => {
-    const lang = req.query.lang === 'ar' ? 'ar' : req.query.lang === 'en' ? 'en' : 'fr';
+    const lang =
+      req.query.lang === 'ar'
+        ? 'ar'
+        : req.query.lang === 'en'
+        ? 'en'
+        : req.query.lang === 'es'
+        ? 'es'
+        : 'fr';
     const settingsRow = db.prepare("SELECT value FROM shop_settings WHERE key = 'currency'").get() as
       | { value: string }
       | undefined;
@@ -10732,6 +10741,29 @@ async function startServer() {
             `Total Value (${currency})`,
             'Photos Count',
             'Date Added',
+          ]
+        : lang === 'es'
+        ? [
+            'Código',
+            'Código QR',
+            'Nombre',
+            'Categoría',
+            'Color',
+            'Almacén',
+            'Proveedor',
+            'Descripción',
+            'Largo (cm)',
+            'Ancho (cm)',
+            'Alto (cm)',
+            'Grosor (cm)',
+            'N.º de piezas',
+            'Cantidad',
+            `Precio de compra (${currency})`,
+            `Gastos (${currency})`,
+            `Precio de venta (${currency})`,
+            `Valor total (${currency})`,
+            'N.º de fotos',
+            'Fecha de alta',
           ]
         : [
             'Code',
@@ -10792,6 +10824,8 @@ async function startServer() {
         ? `${summary.totalReferences} أصناف`
         : lang === 'en'
         ? `${summary.totalReferences} references`
+        : lang === 'es'
+        ? `${summary.totalReferences} referencias`
         : `${summary.totalReferences} références`,
       '',
       '',
@@ -11643,7 +11677,14 @@ async function startServer() {
   });
 
   app.get('/api/export/customers/excel', async (req: Request, res: Response) => {
-    const lang = req.query.lang === 'ar' ? 'ar' : req.query.lang === 'en' ? 'en' : 'fr';
+    const lang =
+      req.query.lang === 'ar'
+        ? 'ar'
+        : req.query.lang === 'en'
+        ? 'en'
+        : req.query.lang === 'es'
+        ? 'es'
+        : 'fr';
     const customerId = typeof req.query.customerId === 'string' ? req.query.customerId.trim() : '';
     const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : '';
     const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.trim() : '';
@@ -11680,6 +11721,12 @@ async function startServer() {
         if (cat === 'regular') return 'Regular customer';
         return 'Other';
       }
+      if (lang === 'es') {
+        if (cat === 'seller') return 'Vendedor / Revendedor';
+        if (cat === 'hobbyist') return 'Coleccionista / Aficionado';
+        if (cat === 'regular') return 'Cliente habitual';
+        return 'Otro';
+      }
       if (cat === 'seller') return 'Vendeur / Revendeur';
       if (cat === 'hobbyist') return 'Amateur / Collectionneur';
       if (cat === 'regular') return 'Client régulier';
@@ -11700,6 +11747,13 @@ async function startServer() {
         if (method === 'check') return 'Check';
         if (method === 'card') return 'Credit card';
         return 'Other';
+      }
+      if (lang === 'es') {
+        if (method === 'cash') return 'Efectivo';
+        if (method === 'transfer') return 'Transferencia';
+        if (method === 'check') return 'Cheque';
+        if (method === 'card') return 'Tarjeta bancaria';
+        return 'Otro';
       }
       if (method === 'cash') return 'Espèces';
       if (method === 'transfer') return 'Virement';
@@ -11740,6 +11794,22 @@ async function startServer() {
             `Total Spent (${currency})`,
             'Last Purchase',
             'Notes',
+          ]
+        : lang === 'es'
+        ? [
+            'Código Cliente',
+            'Nombre completo',
+            'Categoría',
+            'Teléfono',
+            'Ciudad',
+            'Dirección',
+            'Facebook',
+            'Instagram',
+            'Sitio web',
+            'N.º de compras',
+            `Total gastado (${currency})`,
+            'Última compra',
+            'Notas',
           ]
         : [
             'Code Client',
@@ -11795,6 +11865,8 @@ async function startServer() {
         ? `${customers.length} عملاء`
         : lang === 'en'
         ? `${customers.length} customer(s)`
+        : lang === 'es'
+        ? `${customers.length} cliente(s)`
         : `${customers.length} client(s)`,
       '',
       '',
@@ -11841,6 +11913,22 @@ async function startServer() {
             `Total (${currency})`,
             'Payment',
             'Details',
+          ]
+        : lang === 'es'
+        ? [
+            'Código Cliente',
+            'Nombre Cliente',
+            'Teléfono',
+            'Ciudad',
+            'Categoría',
+            'Fecha de compra',
+            'Código Producto',
+            'Nombre Producto',
+            'Cantidad',
+            `Precio unitario (${currency})`,
+            `Total (${currency})`,
+            'Pago',
+            'Detalles',
           ]
         : [
             'Code Client',
@@ -11896,6 +11984,8 @@ async function startServer() {
         ? `${grandPurchasesCount} عمليات`
         : lang === 'en'
         ? `${grandPurchasesCount} purchase(s)`
+        : lang === 'es'
+        ? `${grandPurchasesCount} compra(s)`
         : `${grandPurchasesCount} achat(s)`,
       totalQty,
       '',
@@ -11946,12 +12036,12 @@ async function startServer() {
     XLSX.utils.book_append_sheet(
       workbook,
       profileSheet,
-      lang === 'ar' ? 'ملفات العملاء' : lang === 'en' ? 'Customer Profiles' : 'Profils Clients'
+      lang === 'ar' ? 'ملفات العملاء' : lang === 'en' ? 'Customer Profiles' : lang === 'es' ? 'Fichas Clientes' : 'Profils Clients'
     );
     XLSX.utils.book_append_sheet(
       workbook,
       purchaseSheet,
-      lang === 'ar' ? 'سجل المشتريات' : lang === 'en' ? 'Purchase History' : 'Historique Achats'
+      lang === 'ar' ? 'سجل المشتريات' : lang === 'en' ? 'Purchase History' : lang === 'es' ? 'Historial Compras' : 'Historique Achats'
     );
 
     const raw = XLSX.write(workbook, {

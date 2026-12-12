@@ -170,7 +170,7 @@ async function renderMonochromeStickerRaster(
   ctx.fillText(
     (
       storeName.trim() ||
-      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités')
     ).slice(0, 26),
     widthPx / 2,
     26
@@ -317,7 +317,7 @@ export async function printThermalTicketBluetooth(
     const taxIf = (companySettings.companyIf || '').trim();
     const cnss = (companySettings.companyCnss || '').trim();
     if (addr) ticketCompanyLines.push(addr);
-    const phones = [mob && `Mob:${mob}`, wa && `WA:${wa}`, fix && `${lang === 'en' ? 'Tel' : 'Tél'}:${fix}`]
+    const phones = [mob && `Mob:${mob}`, wa && `WA:${wa}`, fix && `${lang === 'en' || lang === 'es' ? 'Tel' : 'Tél'}:${fix}`]
       .filter(Boolean)
       .join(' ');
     if (phones) ticketCompanyLines.push(phones);
@@ -347,7 +347,7 @@ export async function printThermalTicketBluetooth(
   ctx.fillText(
     (
       storeName.trim() ||
-      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités')
     ).slice(0, 28),
     widthPx / 2,
     y
@@ -364,13 +364,17 @@ export async function printThermalTicketBluetooth(
           ? 'بيان تسليم'
           : lang === 'en'
           ? 'DELIVERY NOTE'
+          : lang === 'es'
+          ? 'ALBARÁN DE ENTREGA'
           : 'BON DE LIVRAISON'
         : isAr
         ? 'فاتورة'
         : lang === 'en'
         ? 'INVOICE'
+        : lang === 'es'
+        ? 'FACTURA'
         : 'FACTURE'
-    } ${invoice.invoiceNumber}${isCopy ? (isAr ? ' [نسخة]' : lang === 'en' ? ' [COPY]' : ' [COPIE]') : ''}`,
+    } ${invoice.invoiceNumber}${isCopy ? (isAr ? ' [نسخة]' : lang === 'en' ? ' [COPY]' : lang === 'es' ? ' [COPIA]' : ' [COPIE]') : ''}`,
     widthPx / 2,
     y
   );
@@ -379,7 +383,7 @@ export async function printThermalTicketBluetooth(
   ctx.font = '15px sans-serif';
   ctx.fillText(
     `${invoice.saleDate} · ${
-      invoice.customerName || (isAr ? 'زبون عابر' : lang === 'en' ? 'Walk-in customer' : 'Client de passage')
+      invoice.customerName || (isAr ? 'زبون عابر' : lang === 'en' ? 'Walk-in customer' : lang === 'es' ? 'Cliente de mostrador' : 'Client de passage')
     }`,
     widthPx / 2,
     y
@@ -415,7 +419,7 @@ export async function printThermalTicketBluetooth(
 
   ctx.textAlign = 'left';
   ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`TOTAL (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : 'art.'})`, 10, y);
+  ctx.fillText(`TOTAL (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : lang === 'es' ? 'art.' : 'art.'})`, 10, y);
   ctx.textAlign = 'right';
   ctx.fillText(formatCurrency(invoice.totalPrice, currency, lang), widthPx - 10, y);
   y += 24;
@@ -424,8 +428,10 @@ export async function printThermalTicketBluetooth(
     ? { cash: 'نقداً', check: 'شيك', bill_of_exchange: 'كمبيالة', card: 'بطاقة', credit: 'آجل', transfer: 'تحويل', other: 'أخرى' }
     : lang === 'en'
     ? { cash: 'Cash', check: 'Check', bill_of_exchange: 'Note', card: 'Card', credit: 'Credit', transfer: 'Transfer', other: 'Other' }
+    : lang === 'es'
+    ? { cash: 'Efectivo', check: 'Cheque', bill_of_exchange: 'Pagaré', card: 'Tarjeta', credit: 'Crédito', transfer: 'Transferencia', other: 'Otro' }
     : { cash: 'Espèces', check: 'Chèque', bill_of_exchange: 'Lettre de change', card: 'Carte bancaire', credit: 'Crédit', transfer: 'Virement', other: 'Autre' };
-  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : 'MODE DE PAIEMENT';
+  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : lang === 'es' ? 'MÉTODO DE PAGO' : 'MODE DE PAIEMENT';
   const payLines =
     splits.length > 1
       ? [
@@ -450,7 +456,7 @@ export async function printThermalTicketBluetooth(
   ctx.textAlign = 'center';
   ctx.font = '14px sans-serif';
   ctx.fillText(
-    isAr ? 'شكراً لزيارتكم' : lang === 'en' ? 'Thank you for your visit' : 'Merci pour votre visite',
+    isAr ? 'شكراً لزيارتكم' : lang === 'en' ? 'Thank you for your visit' : lang === 'es' ? 'Gracias por su visita' : 'Merci pour votre visite',
     widthPx / 2,
     y
   );
@@ -626,7 +632,7 @@ async function tryIsolatedIframePrint(
   const count = Math.max(1, Math.min(100, Math.floor(qty || 1)));
   const titleText = escapeHtml(
     storeName.trim() ||
-      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités')
+      (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités')
   );
   const prodCode = escapeHtml(product.code);
   const qrToken = escapeHtml(product.qrToken || `GA-QR-${product.code}`);

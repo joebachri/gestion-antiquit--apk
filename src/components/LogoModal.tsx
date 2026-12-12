@@ -496,10 +496,13 @@ export function LogoModal({
     if (!lastAutoBackupAt) return t.backupNeverRun;
     const d = new Date(lastAutoBackupAt);
     if (Number.isNaN(d.getTime())) return t.backupNeverRun;
-    return d.toLocaleString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    return d.toLocaleString(
+      lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'fr-FR',
+      {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }
+    );
   })();
 
   const isLocked = Boolean(authInfo?.adminConfigured && !authInfo?.adminUnlocked);
@@ -572,7 +575,7 @@ export function LogoModal({
             ? err.message
             : lang === 'ar'
               ? 'حدث خطأ'
-              : lang === 'en'
+              : lang === 'en' || lang === 'es'
                 ? 'Error'
                 : 'Erreur'
         )
@@ -900,7 +903,13 @@ export function LogoModal({
                         <span className="font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                           {liveSyncConfig.lastSyncAt
                             ? new Date(liveSyncConfig.lastSyncAt).toLocaleString(
-                                lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
+                                lang === 'ar'
+                                  ? 'ar-MA'
+                                  : lang === 'en'
+                                    ? 'en-US'
+                                    : lang === 'es'
+                                      ? 'es-ES'
+                                      : 'fr-FR',
                                 { dateStyle: 'short', timeStyle: 'short' }
                               )
                             : t.syncNeverSynced}
@@ -981,8 +990,8 @@ export function LogoModal({
                   <span className="text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
                     {t.launcherLanguageLabel}
                   </span>
-                  <div className="flex w-full items-center justify-center gap-1">
-                    {(['fr', 'en', 'ar'] as const).map((code) => (
+                  <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:items-center sm:justify-center">
+                    {(['fr', 'en', 'es', 'ar'] as const).map((code) => (
                       <button
                         key={code}
                         type="button"
@@ -993,7 +1002,7 @@ export function LogoModal({
                             : 'bg-white text-[#335947] hover:bg-[#ECF7F1] dark:bg-[#0F2119] dark:text-[#9EC0AE]'
                         }`}
                       >
-                        {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'AR'}
+                        {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : code === 'es' ? 'ES' : 'AR'}
                       </button>
                     ))}
                   </div>

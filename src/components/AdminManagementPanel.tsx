@@ -378,15 +378,17 @@ export function AdminManagementPanel({
       resetUserForm();
       onNotify?.(t.userSavedToast);
     } catch (err) {
-      const fallbackErr = lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
+      const fallbackErr = lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
       const code = err instanceof Error ? err.message : fallbackErr;
       setUserFormError(
         code === 'USERNAME_EXISTS'
           ? lang === 'en'
             ? 'Username already in use.'
-            : lang === 'ar'
-              ? 'اسم المستخدم مستعمل بالفعل.'
-              : 'Identifiant déjà utilisé.'
+            : lang === 'es'
+              ? 'Nombre de usuario ya en uso.'
+              : lang === 'ar'
+                ? 'اسم المستخدم مستعمل بالفعل.'
+                : 'Identifiant déjà utilisé.'
           : code === 'WEAK_PASSWORD'
             ? t.securityWeakPasswordError
             : code === 'PASSWORD_TOO_SHORT'
@@ -410,7 +412,7 @@ export function AdminManagementPanel({
       await onRefreshAuth();
       onNotify?.(t.userDeletedToast);
     } catch (err) {
-      const fallbackErr = lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
+      const fallbackErr = lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
       setUsersError(err instanceof Error ? err.message : fallbackErr);
     } finally {
       setUserSaving(false);
@@ -445,7 +447,7 @@ export function AdminManagementPanel({
     if (code === 'WEAK_PASSWORD') return t.securityWeakPasswordError;
     if (code === 'PASSWORD_TOO_SHORT') return t.adminPasswordMinError;
     if (code === 'INVALID_ADMIN_PASSWORD') return t.adminWrongPasswordError;
-    return code || (lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur');
+    return code || (lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur');
   };
 
   const handleUpdateSecurity = async (regenerateKey = false) => {
@@ -586,10 +588,13 @@ export function AdminManagementPanel({
     if (!iso) return '—';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    return d.toLocaleString(
+      lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'fr-FR',
+      {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }
+    );
   };
 
   const branchNameById = (branchId?: string) => {
@@ -1151,7 +1156,7 @@ export function AdminManagementPanel({
                         )}
                         {!u.isActive && (
                           <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300">
-                            {lang === 'ar' ? 'غير نشط' : lang === 'en' ? 'Inactive' : 'Inactif'}
+                            {lang === 'ar' ? 'غير نشط' : lang === 'en' ? 'Inactive' : lang === 'es' ? 'Inactivo' : 'Inactif'}
                           </span>
                         )}
                       </div>
@@ -1160,7 +1165,7 @@ export function AdminManagementPanel({
                           {t.branchMetaLabel}: {branchNameById(u.defaultBranchId)}
                         </span>
                         <span>
-                          {visibleCount}/{ALL_APP_SECTIONS.length} {lang === 'ar' ? 'أقسام' : 'sections'}
+                          {visibleCount}/{ALL_APP_SECTIONS.length} {lang === 'ar' ? 'أقسام' : lang === 'es' ? 'secciones' : 'sections'}
                         </span>
                       </div>
                     </div>

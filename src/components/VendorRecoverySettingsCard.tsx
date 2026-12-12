@@ -71,7 +71,7 @@ export function VendorRecoverySettingsCard({
       } else if (code === 'INVALID_VENDOR_PUBLIC_KEY') {
         setErrorMsg(t.vendorInvalidPubKeyErr);
       } else {
-        setErrorMsg(code || (lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur'));
+        setErrorMsg(code || (lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur'));
       }
     } finally {
       setSaving(false);

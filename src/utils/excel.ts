@@ -64,6 +64,29 @@ export function buildExcelBlob(
           'Photos Count',
           'Added Date',
         ]
+      : lang === 'es'
+      ? [
+          'Código',
+          'Código QR',
+          'Nombre',
+          'Categoría',
+          'Color',
+          'Almacén / Tienda',
+          'Proveedor',
+          'Descripción',
+          'Longitud (cm)',
+          'Ancho (cm)',
+          'Altura (cm)',
+          'Grosor (cm)',
+          'Número de piezas',
+          'Cantidad',
+          `Precio de referencia (${currency})`,
+          `Gastos (${currency})`,
+          `Precio de venta (${currency})`,
+          `Valor total (${currency})`,
+          'Número de fotos',
+          'Fecha de adición',
+        ]
       : [
           'Code',
           'Code QR',
@@ -123,6 +146,8 @@ export function buildExcelBlob(
       ? `${summary.totalReferences} أصناف`
       : lang === 'en'
       ? `${summary.totalReferences} items`
+      : lang === 'es'
+      ? `${summary.totalReferences} referencias`
       : `${summary.totalReferences} références`,
     '',
     '',
@@ -197,6 +222,12 @@ function getCustomerCategoryExportLabel(category: string, lang: Language): strin
     if (category === 'regular') return 'Regular customer';
     return 'Other';
   }
+  if (lang === 'es') {
+    if (category === 'seller') return 'Vendedor / Revendedor';
+    if (category === 'hobbyist') return 'Aficionado / Coleccionista';
+    if (category === 'regular') return 'Cliente habitual';
+    return 'Otro';
+  }
   if (category === 'seller') return 'Vendeur / Revendeur';
   if (category === 'hobbyist') return 'Amateur / Collectionneur';
   if (category === 'regular') return 'Client régulier';
@@ -233,6 +264,21 @@ function getPaymentMethodExportLabel(method: string, lang: Language): string {
     if (method === 'damancash') return 'Damancash';
     if (method === 'mixed') return 'Mixed payment';
     return 'Other';
+  }
+  if (lang === 'es') {
+    if (method === 'cash') return 'Efectivo';
+    if (method === 'transfer') return 'Transferencia bancaria';
+    if (method === 'check') return 'Cheque';
+    if (method === 'bill_of_exchange') return 'Letra de cambio';
+    if (method === 'card') return 'Tarjeta bancaria';
+    if (method === 'credit') return 'Crédito';
+    if (method === 'wafacash') return 'Wafacash';
+    if (method === 'cashplus') return 'Cashplus';
+    if (method === 'chaabicash') return 'Chaabicash';
+    if (method === 'baridcash') return 'Baridcash';
+    if (method === 'damancash') return 'Damancash';
+    if (method === 'mixed') return 'Pago mixto';
+    return 'Otro';
   }
   if (method === 'cash') return 'Espèces';
   if (method === 'transfer') return 'Virement';
@@ -286,6 +332,22 @@ export function buildCustomersExcelBlob(
           `Total Spent (${currency})`,
           'Last Purchase',
           'Notes',
+        ]
+      : lang === 'es'
+      ? [
+          'Código Cliente',
+          'Nombre completo',
+          'Categoría',
+          'Teléfono',
+          'Ciudad',
+          'Dirección',
+          'Facebook',
+          'Instagram',
+          'Sitio web',
+          'N.º de compras',
+          `Total comprado (${currency})`,
+          'Última compra',
+          'Notas',
         ]
       : [
           'Code Client',
@@ -341,6 +403,8 @@ export function buildCustomersExcelBlob(
       ? `${customers.length} عملاء`
       : lang === 'en'
       ? `${customers.length} customer(s)`
+      : lang === 'es'
+      ? `${customers.length} cliente(s)`
       : `${customers.length} client(s)`,
     '',
     '',
@@ -387,6 +451,22 @@ export function buildCustomersExcelBlob(
           `Total (${currency})`,
           'Payment',
           'Details',
+        ]
+      : lang === 'es'
+      ? [
+          'Código Cliente',
+          'Nombre Cliente',
+          'Teléfono',
+          'Ciudad',
+          'Categoría',
+          'Fecha de compra',
+          'Código Producto',
+          'Nombre Producto',
+          'Cantidad',
+          `Precio unitario (${currency})`,
+          `Total (${currency})`,
+          'Pago',
+          'Detalles',
         ]
       : [
           'Code Client',
@@ -442,6 +522,8 @@ export function buildCustomersExcelBlob(
       ? `${grandPurchasesCount} عمليات`
       : lang === 'en'
       ? `${grandPurchasesCount} purchase(s)`
+      : lang === 'es'
+      ? `${grandPurchasesCount} compra(s)`
       : `${grandPurchasesCount} achat(s)`,
     totalQty,
     '',
@@ -492,12 +574,24 @@ export function buildCustomersExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     profileSheet,
-    lang === 'ar' ? 'ملفات العملاء' : lang === 'en' ? 'Customer Profiles' : 'Profils Clients'
+    lang === 'ar'
+      ? 'ملفات العملاء'
+      : lang === 'en'
+      ? 'Customer Profiles'
+      : lang === 'es'
+      ? 'Perfiles Clientes'
+      : 'Profils Clients'
   );
   XLSX.utils.book_append_sheet(
     workbook,
     purchaseSheet,
-    lang === 'ar' ? 'سجل المشتريات' : lang === 'en' ? 'Purchase History' : 'Historique Achats'
+    lang === 'ar'
+      ? 'سجل المشتريات'
+      : lang === 'en'
+      ? 'Purchase History'
+      : lang === 'es'
+      ? 'Historial Compras'
+      : 'Historique Achats'
   );
 
   const out = XLSX.write(workbook, {
@@ -590,26 +684,40 @@ export function buildSalesReportExcelBlob(
     summary.totalInvoices > 0 ? summary.totalRevenueMad / summary.totalInvoices : 0;
 
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const summaryRows: Array<Array<string | number>> = [
     [
       isAr
         ? 'تقرير وميزانية المبيعات التفصيلي'
         : isEn
         ? 'DETAILED POS SALES REPORT'
+        : isEs
+        ? 'BALANCE DETALLADO DE VENTAS (TPV)'
         : 'BILAN DÉTAILLÉ DES VENTES (POS)',
       '',
-      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : `Devise: ${currency}`,
+      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : isEs ? `Moneda: ${currency}` : `Devise: ${currency}`,
       new Date().toISOString().slice(0, 10),
     ],
     [],
-    [isAr ? 'المؤشر' : isEn ? 'Metric' : 'Indicateur', isAr ? 'القيمة' : isEn ? 'Value' : 'Valeur'],
-    [isAr ? 'إجمالي الفواتير' : isEn ? 'Issued Invoices' : 'Factures émises', summary.totalInvoices],
-    [isAr ? 'إجمالي القطع المباعة' : isEn ? 'Units Sold' : 'Unités vendues', summary.totalUnitsSold],
+    [
+      isAr ? 'المؤشر' : isEn ? 'Metric' : isEs ? 'Indicador' : 'Indicateur',
+      isAr ? 'القيمة' : isEn ? 'Value' : isEs ? 'Valor' : 'Valeur',
+    ],
+    [
+      isAr ? 'إجمالي الفواتير' : isEn ? 'Issued Invoices' : isEs ? 'Facturas emitidas' : 'Factures émises',
+      summary.totalInvoices,
+    ],
+    [
+      isAr ? 'إجمالي القطع المباعة' : isEn ? 'Units Sold' : isEs ? 'Unidades vendidas' : 'Unités vendues',
+      summary.totalUnitsSold,
+    ],
     [
       isAr
         ? `إجمالي المبيعات (${currency})`
         : isEn
         ? `Total Revenue (${currency})`
+        : isEs
+        ? `Facturación total (${currency})`
         : `Chiffre d'affaires total (${currency})`,
       convertFromMad(summary.totalRevenueMad, currency),
     ],
@@ -618,6 +726,8 @@ export function buildSalesReportExcelBlob(
         ? `إجمالي تكلفة الشراء (${currency})`
         : isEn
         ? `Total Purchase Cost (${currency})`
+        : isEs
+        ? `Costo total de compra (${currency})`
         : `Coût d'achat total (${currency})`,
       convertFromMad(totalCostMad, currency),
     ],
@@ -626,15 +736,22 @@ export function buildSalesReportExcelBlob(
         ? `صافي الربح التقديري (${currency})`
         : isEn
         ? `Estimated Net Profit (${currency})`
+        : isEs
+        ? `Beneficio neto estimado (${currency})`
         : `Bénéfice net estimé (${currency})`,
       convertFromMad(netProfitMad, currency),
     ],
-    [isAr ? 'نسبة هامش الربح (%)' : isEn ? 'Margin Rate (%)' : 'Taux de marge (%)', `${marginPct}%`],
+    [
+      isAr ? 'نسبة هامش الربح (%)' : isEn ? 'Margin Rate (%)' : isEs ? 'Tasa de margen (%)' : 'Taux de marge (%)',
+      `${marginPct}%`,
+    ],
     [
       isAr
         ? `متوسط الفاتورة (${currency})`
         : isEn
         ? `Average Invoice (${currency})`
+        : isEs
+        ? `Ticket promedio por factura (${currency})`
         : `Panier moyen par facture (${currency})`,
       convertFromMad(avgInvoiceMad, currency),
     ],
@@ -644,10 +761,12 @@ export function buildSalesReportExcelBlob(
         ? 'التوزيع حسب طريقة الدفع'
         : isEn
         ? 'Breakdown by Payment Method'
+        : isEs
+        ? 'Desglose por método de pago'
         : 'Répartition par mode de paiement',
-      isAr ? 'الفواتير' : isEn ? 'Invoices' : 'Factures',
-      isAr ? 'القطع' : isEn ? 'Units' : 'Unités',
-      isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : `Montant (${currency})`,
+      isAr ? 'الفواتير' : isEn ? 'Invoices' : isEs ? 'Facturas' : 'Factures',
+      isAr ? 'القطع' : isEn ? 'Units' : isEs ? 'Unidades' : 'Unités',
+      isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : isEs ? `Importe (${currency})` : `Montant (${currency})`,
     ],
   ];
 
@@ -662,13 +781,13 @@ export function buildSalesReportExcelBlob(
 
   summaryRows.push([]);
   summaryRows.push([
-    isAr ? 'رمز المنتج' : isEn ? 'Item Code' : 'Code Produit',
-    isAr ? 'اسم المنتج' : isEn ? 'Item' : 'Produit',
-    isAr ? 'عدد الفواتير' : isEn ? 'Sales' : 'Ventes',
-    isAr ? 'الكمية المباعة' : isEn ? 'Quantity' : 'Quantité',
-    isAr ? `إجمالي المبيعات (${currency})` : isEn ? `Revenue (${currency})` : `CA (${currency})`,
-    isAr ? `التكلفة (${currency})` : isEn ? `Cost (${currency})` : `Coût (${currency})`,
-    isAr ? `الربح (${currency})` : isEn ? `Profit (${currency})` : `Marge (${currency})`,
+    isAr ? 'رمز المنتج' : isEn ? 'Item Code' : isEs ? 'Código Producto' : 'Code Produit',
+    isAr ? 'اسم المنتج' : isEn ? 'Item' : isEs ? 'Producto' : 'Produit',
+    isAr ? 'عدد الفواتير' : isEn ? 'Sales' : isEs ? 'Ventas' : 'Ventes',
+    isAr ? 'الكمية المباعة' : isEn ? 'Quantity' : isEs ? 'Cantidad' : 'Quantité',
+    isAr ? `إجمالي المبيعات (${currency})` : isEn ? `Revenue (${currency})` : isEs ? `Facturación (${currency})` : `CA (${currency})`,
+    isAr ? `التكلفة (${currency})` : isEn ? `Cost (${currency})` : isEs ? `Costo (${currency})` : `Coût (${currency})`,
+    isAr ? `الربح (${currency})` : isEn ? `Profit (${currency})` : isEs ? `Margen (${currency})` : `Marge (${currency})`,
   ]);
 
   for (const prod of Array.from(byProduct.values()).sort((a, b) => b.revenueMad - a.revenueMad)) {
@@ -715,6 +834,22 @@ export function buildSalesReportExcelBlob(
         `Net Profit (${currency})`,
         'Notes',
       ]
+    : isEs
+    ? [
+        'N.º Factura',
+        'Fecha',
+        'Código Producto',
+        'Producto',
+        'Cliente',
+        'Teléfono',
+        'Pago',
+        'Cantidad',
+        `Precio unitario (${currency})`,
+        `Total venta (${currency})`,
+        `Costo total (${currency})`,
+        `Margen neto (${currency})`,
+        'Notas',
+      ]
     : [
         'N° Facture',
         'Date',
@@ -740,7 +875,8 @@ export function buildSalesReportExcelBlob(
       inv.saleDate,
       inv.productCode,
       inv.productName,
-      inv.customerName || (isAr ? 'عميل عابر' : isEn ? 'Walk-in customer' : 'Client de passage'),
+      inv.customerName ||
+        (isAr ? 'عميل عابر' : isEn ? 'Walk-in customer' : isEs ? 'Cliente de paso' : 'Client de passage'),
       inv.customerPhone || '',
       getPaymentMethodExportLabel(inv.paymentMethod, lang),
       qty,
@@ -760,6 +896,8 @@ export function buildSalesReportExcelBlob(
       ? `${summary.totalInvoices} فاتورة`
       : isEn
       ? `${summary.totalInvoices} invoice(s)`
+      : isEs
+      ? `${summary.totalInvoices} factura(s)`
       : `${summary.totalInvoices} facture(s)`,
     '',
     '',
@@ -808,12 +946,12 @@ export function buildSalesReportExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     summarySheet,
-    isAr ? 'ميزانية المبيعات' : isEn ? 'Sales Summary' : 'Bilan Ventes'
+    isAr ? 'ميزانية المبيعات' : isEn ? 'Sales Summary' : isEs ? 'Balance Ventas' : 'Bilan Ventes'
   );
   XLSX.utils.book_append_sheet(
     workbook,
     detailSheet,
-    isAr ? 'تفاصيل الفواتير' : isEn ? 'Invoice Details' : 'Détail Factures'
+    isAr ? 'تفاصيل الفواتير' : isEn ? 'Invoice Details' : isEs ? 'Detalle Facturas' : 'Détail Factures'
   );
 
   const out = XLSX.write(workbook, {
@@ -898,6 +1036,7 @@ export function buildPurchasesReportExcelBlob(
   }
 
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const avgPurchaseMad = totalPurchases > 0 ? totalRevenueMad / totalPurchases : 0;
   const periodLabel =
     start || end
@@ -906,6 +1045,8 @@ export function buildPurchasesReportExcelBlob(
       ? 'جميع التواريخ'
       : isEn
       ? 'All dates'
+      : isEs
+      ? 'Todas las fechas'
       : 'Toutes dates';
 
   const summaryRows: Array<Array<string | number>> = [
@@ -914,22 +1055,41 @@ export function buildPurchasesReportExcelBlob(
         ? 'التقرير التفصيلي لمشتريات العملاء'
         : isEn
         ? 'DETAILED CUSTOMER PURCHASES REPORT'
+        : isEs
+        ? 'BALANCE DETALLADO DE COMPRAS DE CLIENTES'
         : 'BILAN DÉTAILLÉ DES ACHATS CLIENTS',
       periodLabel,
-      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : `Devise: ${currency}`,
+      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : isEs ? `Moneda: ${currency}` : `Devise: ${currency}`,
       new Date().toISOString().slice(0, 10),
     ],
     [],
-    [isAr ? 'المؤشر' : isEn ? 'Metric' : 'Indicateur', isAr ? 'القيمة' : isEn ? 'Value' : 'Valeur'],
-    [isAr ? 'إجمالي العملاء' : isEn ? 'Total customers' : 'Total clients', targetCustomers.length],
-    [isAr ? 'العملاء المشترون' : isEn ? 'Active buyers' : 'Clients acheteurs', activeCustomersCount],
-    [isAr ? 'عدد عمليات الشراء' : isEn ? 'Purchases count' : 'Nombre d’achats', totalPurchases],
-    [isAr ? 'إجمالي القطع المشتراة' : isEn ? 'Units purchased' : 'Unités achetées', totalUnits],
+    [
+      isAr ? 'المؤشر' : isEn ? 'Metric' : isEs ? 'Indicador' : 'Indicateur',
+      isAr ? 'القيمة' : isEn ? 'Value' : isEs ? 'Valor' : 'Valeur',
+    ],
+    [
+      isAr ? 'إجمالي العملاء' : isEn ? 'Total customers' : isEs ? 'Total clientes' : 'Total clients',
+      targetCustomers.length,
+    ],
+    [
+      isAr ? 'العملاء المشترون' : isEn ? 'Active buyers' : isEs ? 'Clientes compradores' : 'Clients acheteurs',
+      activeCustomersCount,
+    ],
+    [
+      isAr ? 'عدد عمليات الشراء' : isEn ? 'Purchases count' : isEs ? 'Número de compras' : 'Nombre d’achats',
+      totalPurchases,
+    ],
+    [
+      isAr ? 'إجمالي القطع المشتراة' : isEn ? 'Units purchased' : isEs ? 'Unidades compradas' : 'Unités achetées',
+      totalUnits,
+    ],
     [
       isAr
         ? `إجمالي مبلغ المشتريات (${currency})`
         : isEn
         ? `Total purchases amount (${currency})`
+        : isEs
+        ? `Importe total de compras (${currency})`
         : `Montant total des achats (${currency})`,
       convertFromMad(totalRevenueMad, currency),
     ],
@@ -938,6 +1098,8 @@ export function buildPurchasesReportExcelBlob(
         ? `متوسط عملية الشراء (${currency})`
         : isEn
         ? `Average purchase (${currency})`
+        : isEs
+        ? `Compra media (${currency})`
         : `Achat moyen (${currency})`,
       convertFromMad(avgPurchaseMad, currency),
     ],
@@ -947,10 +1109,12 @@ export function buildPurchasesReportExcelBlob(
         ? 'التوزيع حسب طريقة الدفع'
         : isEn
         ? 'Breakdown by payment method'
+        : isEs
+        ? 'Desglose por método de pago'
         : 'Répartition par mode de paiement',
-      isAr ? 'العمليات' : isEn ? 'Purchases' : 'Achats',
-      isAr ? 'القطع' : isEn ? 'Units' : 'Unités',
-      isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : `Montant (${currency})`,
+      isAr ? 'العمليات' : isEn ? 'Purchases' : isEs ? 'Compras' : 'Achats',
+      isAr ? 'القطع' : isEn ? 'Units' : isEs ? 'Unidades' : 'Unités',
+      isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : isEs ? `Importe (${currency})` : `Montant (${currency})`,
     ],
   ];
 
@@ -969,11 +1133,13 @@ export function buildPurchasesReportExcelBlob(
       ? 'التوزيع حسب فئة العميل'
       : isEn
       ? 'Breakdown by customer category'
+      : isEs
+      ? 'Desglose por categoría de cliente'
       : 'Répartition par catégorie client',
-    isAr ? 'العملاء' : isEn ? 'Customers' : 'Clients',
-    isAr ? 'العمليات' : isEn ? 'Purchases' : 'Achats',
-    isAr ? 'القطع' : isEn ? 'Units' : 'Unités',
-    isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : `Montant (${currency})`,
+    isAr ? 'العملاء' : isEn ? 'Customers' : isEs ? 'Clientes' : 'Clients',
+    isAr ? 'العمليات' : isEn ? 'Purchases' : isEs ? 'Compras' : 'Achats',
+    isAr ? 'القطع' : isEn ? 'Units' : isEs ? 'Unidades' : 'Unités',
+    isAr ? `المبلغ (${currency})` : isEn ? `Amount (${currency})` : isEs ? `Importe (${currency})` : `Montant (${currency})`,
   ]);
 
   for (const [cat, data] of byCategory.entries()) {
@@ -1015,6 +1181,21 @@ export function buildPurchasesReportExcelBlob(
         `Total (${currency})`,
         'Payment',
         'Details',
+      ]
+    : isEs
+    ? [
+        'Código Cliente',
+        'Cliente',
+        'Categoría',
+        'Teléfono',
+        'Fecha de compra',
+        'Código Producto',
+        'Producto',
+        'Cantidad',
+        `Precio unitario (${currency})`,
+        `Total (${currency})`,
+        'Pago',
+        'Detalles',
       ]
     : [
         'Code Client',
@@ -1060,6 +1241,8 @@ export function buildPurchasesReportExcelBlob(
       ? `${totalPurchases} عملية`
       : isEn
       ? `${totalPurchases} purchase(s)`
+      : isEs
+      ? `${totalPurchases} compra(s)`
       : `${totalPurchases} achat(s)`,
     totalUnits,
     '',
@@ -1095,12 +1278,12 @@ export function buildPurchasesReportExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     summarySheet,
-    isAr ? 'ميزانية المشتريات' : isEn ? 'Purchases Summary' : 'Bilan Achats'
+    isAr ? 'ميزانية المشتريات' : isEn ? 'Purchases Summary' : isEs ? 'Balance Compras' : 'Bilan Achats'
   );
   XLSX.utils.book_append_sheet(
     workbook,
     detailSheet,
-    isAr ? 'تفاصيل المشتريات' : isEn ? 'Purchase Details' : 'Détail Achats'
+    isAr ? 'تفاصيل المشتريات' : isEn ? 'Purchase Details' : isEs ? 'Detalle Compras' : 'Détail Achats'
   );
 
   const out = XLSX.write(workbook, {
@@ -1121,6 +1304,7 @@ export function buildStockPurchasesExcelBlob(
 ): Blob {
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   let totalStockUnits = 0;
   let baseCostMad = 0;
   let expensesMad = 0;
@@ -1147,7 +1331,7 @@ export function buildStockPurchasesExcelBlob(
 
     const supName =
       (prod.supplier || '').trim() ||
-      (isAr ? 'مورد غير محدد' : isEn ? 'Unspecified' : 'Non renseigné');
+      (isAr ? 'مورد غير محدد' : isEn ? 'Unspecified' : isEs ? 'Sin especificar' : 'Non renseigné');
     const supEntry = bySupplier.get(supName) || {
       refs: 0,
       units: 0,
@@ -1169,20 +1353,33 @@ export function buildStockPurchasesExcelBlob(
         ? 'التقرير التفصيلي لمشتريات المخزون والموردين'
         : isEn
         ? 'DETAILED STOCK PURCHASES & SUPPLIERS REPORT'
+        : isEs
+        ? 'BALANCE DETALLADO DE COMPRAS DE STOCK Y PROVEEDORES'
         : 'BILAN DÉTAILLÉ DES ACHATS STOCK & FOURNISSEURS',
       '',
-      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : `Devise: ${currency}`,
+      isAr ? `العملة: ${currency}` : isEn ? `Currency: ${currency}` : isEs ? `Moneda: ${currency}` : `Devise: ${currency}`,
       new Date().toISOString().slice(0, 10),
     ],
     [],
-    [isAr ? 'المؤشر' : isEn ? 'Metric' : 'Indicateur', isAr ? 'القيمة' : isEn ? 'Value' : 'Valeur'],
-    [isAr ? 'إجمالي الأصناف' : isEn ? 'Registered items' : 'Références enregistrées', products.length],
-    [isAr ? 'الوحدات المتوفرة بالمخزون' : isEn ? 'Units in stock' : 'Unités en stock', totalStockUnits],
+    [
+      isAr ? 'المؤشر' : isEn ? 'Metric' : isEs ? 'Indicador' : 'Indicateur',
+      isAr ? 'القيمة' : isEn ? 'Value' : isEs ? 'Valor' : 'Valeur',
+    ],
+    [
+      isAr ? 'إجمالي الأصناف' : isEn ? 'Registered items' : isEs ? 'Referencias registradas' : 'Références enregistrées',
+      products.length,
+    ],
+    [
+      isAr ? 'الوحدات المتوفرة بالمخزون' : isEn ? 'Units in stock' : isEs ? 'Unidades en stock' : 'Unités en stock',
+      totalStockUnits,
+    ],
     [
       isAr
         ? `تكلفة الشراء الأساسية (${currency})`
         : isEn
         ? `Base purchase cost (${currency})`
+        : isEs
+        ? `Costo de compra base (${currency})`
         : `Coût d'achat de base (${currency})`,
       convertFromMad(baseCostMad, currency),
     ],
@@ -1191,6 +1388,8 @@ export function buildStockPurchasesExcelBlob(
         ? `إجمالي المصاريف (${currency})`
         : isEn
         ? `Total expenses (${currency})`
+        : isEs
+        ? `Total de gastos (${currency})`
         : `Total des frais (${currency})`,
       convertFromMad(expensesMad, currency),
     ],
@@ -1199,6 +1398,8 @@ export function buildStockPurchasesExcelBlob(
         ? `التكلفة الإجمالية المستثمرة (${currency})`
         : isEn
         ? `Total invested cost (${currency})`
+        : isEs
+        ? `Costo total invertido (${currency})`
         : `Coût total investi (${currency})`,
       convertFromMad(totalInvestedMad, currency),
     ],
@@ -1207,6 +1408,8 @@ export function buildStockPurchasesExcelBlob(
         ? `قيمة البيع المقدرة (${currency})`
         : isEn
         ? `Estimated selling value (${currency})`
+        : isEs
+        ? `Valor de venta estimado (${currency})`
         : `Valeur de vente estimée (${currency})`,
       convertFromMad(totalSellingMad, currency),
     ],
@@ -1215,17 +1418,19 @@ export function buildStockPurchasesExcelBlob(
         ? `هامش الربح المتوقع (${currency})`
         : isEn
         ? `Potential gross margin (${currency})`
+        : isEs
+        ? `Margen bruto potencial (${currency})`
         : `Marge brute potentielle (${currency})`,
       convertFromMad(totalSellingMad - totalInvestedMad, currency),
     ],
     [],
     [
-      isAr ? 'المورد' : isEn ? 'Supplier' : 'Fournisseur',
-      isAr ? 'عدد الأصناف' : isEn ? 'Items' : 'Articles',
-      isAr ? 'الوحدات بالمخزون' : isEn ? 'Stock units' : 'Unités stock',
-      isAr ? `سعر الشراء (${currency})` : isEn ? `Base purchase (${currency})` : `Achat base (${currency})`,
-      isAr ? `المصاريف (${currency})` : isEn ? `Expenses (${currency})` : `Frais (${currency})`,
-      isAr ? `الإجمالي (${currency})` : isEn ? `Total cost (${currency})` : `Coût total (${currency})`,
+      isAr ? 'المورد' : isEn ? 'Supplier' : isEs ? 'Proveedor' : 'Fournisseur',
+      isAr ? 'عدد الأصناف' : isEn ? 'Items' : isEs ? 'Artículos' : 'Articles',
+      isAr ? 'الوحدات بالمخزون' : isEn ? 'Stock units' : isEs ? 'Unidades stock' : 'Unités stock',
+      isAr ? `سعر الشراء (${currency})` : isEn ? `Base purchase (${currency})` : isEs ? `Compra base (${currency})` : `Achat base (${currency})`,
+      isAr ? `المصاريف (${currency})` : isEn ? `Expenses (${currency})` : isEs ? `Gastos (${currency})` : `Frais (${currency})`,
+      isAr ? `الإجمالي (${currency})` : isEn ? `Total cost (${currency})` : isEs ? `Costo total (${currency})` : `Coût total (${currency})`,
     ],
   ];
 
@@ -1270,6 +1475,20 @@ export function buildStockPurchasesExcelBlob(
         `Stock Cost (${currency})`,
         `Selling Price (${currency})`,
       ]
+    : isEs
+    ? [
+        'Código',
+        'Producto',
+        'Proveedor',
+        'Fecha de adquisición',
+        'Cantidad',
+        'Estado',
+        `Precio de compra (${currency})`,
+        `Gastos (${currency})`,
+        `Costo unitario (${currency})`,
+        `Costo stock (${currency})`,
+        `Precio venta (${currency})`,
+      ]
     : [
         'Code',
         'Produit',
@@ -1293,7 +1512,8 @@ export function buildStockPurchasesExcelBlob(
     detailRows.push([
       prod.code,
       prod.name,
-      (prod.supplier || '').trim() || (isAr ? 'غير محدد' : isEn ? 'Unspecified' : 'Non renseigné'),
+      (prod.supplier || '').trim() ||
+        (isAr ? 'غير محدد' : isEn ? 'Unspecified' : isEs ? 'Sin especificar' : 'Non renseigné'),
       prod.addedDate,
       qty,
       qty > 0
@@ -1301,11 +1521,15 @@ export function buildStockPurchasesExcelBlob(
           ? 'متوفر'
           : isEn
           ? 'In stock'
+          : isEs
+          ? 'En stock'
           : 'En stock'
         : isAr
         ? 'مباع'
         : isEn
         ? 'Sold'
+        : isEs
+        ? 'Vendido'
         : 'Vendu',
       convertFromMad(ref, currency),
       convertFromMad(exp, currency),
@@ -1321,6 +1545,8 @@ export function buildStockPurchasesExcelBlob(
       ? `${products.length} أصناف`
       : isEn
       ? `${products.length} item(s)`
+      : isEs
+      ? `${products.length} referencia(s)`
       : `${products.length} référence(s)`,
     '',
     '',
@@ -1366,12 +1592,12 @@ export function buildStockPurchasesExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     summarySheet,
-    isAr ? 'ميزانية مشتريات المخزون' : isEn ? 'Stock Purchases' : 'Bilan Achats Stock'
+    isAr ? 'ميزانية مشتريات المخزون' : isEn ? 'Stock Purchases' : isEs ? 'Compras Stock' : 'Bilan Achats Stock'
   );
   XLSX.utils.book_append_sheet(
     workbook,
     detailSheet,
-    isAr ? 'تفاصيل المشتريات' : isEn ? 'Acquisitions' : 'Détail Acquisitions'
+    isAr ? 'تفاصيل المشتريات' : isEn ? 'Acquisitions' : isEs ? 'Detalle Adquisiciones' : 'Détail Acquisitions'
   );
 
   const out = XLSX.write(workbook, {
@@ -1451,6 +1677,7 @@ function detectFieldFromHeader(header: string):
   if (!header) return null;
   if (
     header === 'code qr' ||
+    header === 'codigo qr' ||
     header === 'qr' ||
     header === 'qr token' ||
     header === 'رمز qr'
@@ -1460,10 +1687,14 @@ function detectFieldFromHeader(header: string):
   if (
     [
       'code',
+      'codigo',
+      'codigo producto',
+      'codigo articulo',
       'code produit',
       'code article',
       'ref',
       'reference',
+      'referencia',
       'sku',
       'id produit',
       'الرمز',
@@ -1479,12 +1710,18 @@ function detectFieldFromHeader(header: string):
   if (
     [
       'nom',
+      'nombre',
+      'nombre producto',
+      'nombre del producto',
       'nom produit',
       'nom du produit',
       'produit',
+      'producto',
       'article',
+      'articulo',
       'designation',
       'titre',
+      'titulo',
       'name',
       'product',
       'product name',
@@ -1495,7 +1732,7 @@ function detectFieldFromHeader(header: string):
   ) {
     return 'name';
   }
-  if (['categorie', 'category', 'type', 'الفئة', 'الصنف'].includes(header)) {
+  if (['categorie', 'categoria', 'category', 'type', 'tipo', 'الفئة', 'الصنف'].includes(header)) {
     return 'category';
   }
   if (['couleur', 'color', 'اللون'].includes(header)) {
@@ -1505,6 +1742,9 @@ function detectFieldFromHeader(header: string):
     [
       'entrepot',
       'entrepot magasin',
+      'almacen',
+      'almacen tienda',
+      'tienda',
       'magasin',
       'depot',
       'warehouse',
@@ -1516,27 +1756,32 @@ function detectFieldFromHeader(header: string):
   ) {
     return 'warehouseName';
   }
-  if (['description', 'details', 'detail', 'notes', 'الوصف', 'التفاصيل'].includes(header)) {
+  if (['description', 'descripcion', 'details', 'detail', 'detalles', 'notes', 'notas', 'الوصف', 'التفاصيل'].includes(header)) {
     return 'description';
   }
-  if (['fournisseur', 'vendeur', 'supplier', 'vendor', 'المورد'].includes(header)) {
+  if (['fournisseur', 'proveedor', 'vendeur', 'vendedor', 'supplier', 'vendor', 'المورد'].includes(header)) {
     return 'supplier';
   }
-  if (['longueur', 'length', 'الطول'].includes(header)) return 'lengthCm';
-  if (['largeur', 'width', 'العرض'].includes(header)) return 'widthCm';
-  if (['hauteur', 'height', 'الارتفاع'].includes(header)) return 'heightCm';
-  if (['epaisseur', 'thickness', 'السماكة'].includes(header)) return 'thicknessCm';
+  if (['longueur', 'longitud', 'largo', 'length', 'الطول'].includes(header)) return 'lengthCm';
+  if (['largeur', 'ancho', 'anchura', 'width', 'العرض'].includes(header)) return 'widthCm';
+  if (['hauteur', 'altura', 'alto', 'height', 'الارتفاع'].includes(header)) return 'heightCm';
+  if (['epaisseur', 'grosor', 'espesor', 'thickness', 'السماكة'].includes(header)) return 'thicknessCm';
   if (
-    ['nombre de pieces', 'nb pieces', 'pieces', 'pieces count', 'عدد القطع'].includes(header)
+    ['nombre de pieces', 'numero de pieces', 'numero de piezas', 'piezas', 'nb pieces', 'pieces', 'pieces count', 'عدد القطع'].includes(header)
   ) {
     return 'piecesCount';
   }
-  if (['quantite', 'qte', 'qty', 'stock', 'quantity', 'الكمية'].includes(header)) {
+  if (['quantite', 'cantidad', 'cant', 'qte', 'qty', 'stock', 'quantity', 'الكمية'].includes(header)) {
     return 'quantity';
   }
   if (
     [
       'prix de reference',
+      'precio de referencia',
+      'precio referencia',
+      'precio de compra',
+      'precio compra',
+      'costo compra',
       'prix reference',
       'prix d achat',
       'prix achat',
@@ -1550,12 +1795,15 @@ function detectFieldFromHeader(header: string):
   ) {
     return 'referencePrice';
   }
-  if (['frais', 'expenses', 'depenses', 'المصاريف'].includes(header)) {
+  if (['frais', 'gastos', 'expenses', 'depenses', 'المصاريف'].includes(header)) {
     return 'expenses';
   }
   if (
     [
       'prix de vente',
+      'precio de venta',
+      'precio venta',
+      'precio',
       'prix vente',
       'prix',
       'selling price',
@@ -1569,6 +1817,10 @@ function detectFieldFromHeader(header: string):
   if (
     [
       'date d ajout',
+      'fecha de adision',
+      'fecha de adicion',
+      'fecha de adquisicion',
+      'fecha',
       'date ajout',
       'date d acquisition',
       'date',
@@ -1766,6 +2018,7 @@ export async function parseProductsFromExcelFile(
 export function buildProductsTemplateExcelBlob(currency: string, lang: Language): Blob {
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const headers = isAr
     ? [
         'الرمز',
@@ -1806,6 +2059,26 @@ export function buildProductsTemplateExcelBlob(currency: string, lang: Language)
         'Pieces Count',
         'Added Date',
       ]
+    : isEs
+    ? [
+        'Código',
+        'Nombre',
+        'Categoría',
+        'Color',
+        'Almacén',
+        'Descripción',
+        'Proveedor',
+        'Cantidad',
+        `Precio de compra (${currency})`,
+        `Gastos (${currency})`,
+        `Precio de venta (${currency})`,
+        'Longitud (cm)',
+        'Ancho (cm)',
+        'Altura (cm)',
+        'Grosor (cm)',
+        'Número de piezas',
+        'Fecha de adición',
+      ]
     : [
         'Code',
         'Nom',
@@ -1838,6 +2111,12 @@ export function buildProductsTemplateExcelBlob(currency: string, lang: Language)
         headers,
         ['ANT-101', 'Chiseled Brass Lantern', 'Lighting', 'Golden Brass', 'Main Store', 'Authentic antique piece', 'Seffarine Souk Fez', 1, 900, 100, 1800, 28, 28, 52, 0.3, 1, today],
         ['VAS-204', 'Fez Blue Ceramic Vase', 'Ceramics', 'Fez Blue', 'Main Store', 'Traditional craftsmanship', 'Safi Workshop', 2, 450, 50, 950, 22, 22, 36, 0.8, 1, today],
+      ]
+    : isEs
+    ? [
+        headers,
+        ['ANT-101', 'Farol de latón cincelado', 'Iluminación', 'Cobre dorado', 'Tienda Principal', 'Pieza antigua auténtica', 'Zoco Seffarine Fez', 1, 900, 100, 1800, 28, 28, 52, 0.3, 1, today],
+        ['VAS-204', 'Jarrón cerámica azul de Fez', 'Cerámica', 'Azul de Fez', 'Tienda Principal', 'Artesanía antigua', 'Taller Safi', 2, 450, 50, 950, 22, 22, 36, 0.8, 1, today],
       ]
     : [
         headers,
@@ -1872,7 +2151,7 @@ export function buildProductsTemplateExcelBlob(currency: string, lang: Language)
   XLSX.utils.book_append_sheet(
     workbook,
     sheet,
-    isAr ? 'نموذج المنتجات' : isEn ? 'Products Template' : 'Modèle Produits'
+    isAr ? 'نموذج المنتجات' : isEn ? 'Products Template' : isEs ? 'Plantilla Productos' : 'Modèle Produits'
   );
 
   const out = XLSX.write(workbook, {
@@ -1899,6 +2178,12 @@ function getSupplierCategoryExportLabel(category: string, lang: Language): strin
     if (category === 'collector') return 'Collector';
     return 'Other';
   }
+  if (lang === 'es') {
+    if (category === 'artisan') return 'Artesano';
+    if (category === 'wholesaler') return 'Mayorista';
+    if (category === 'collector') return 'Coleccionista';
+    return 'Otro';
+  }
   if (category === 'artisan') return 'Artisan';
   if (category === 'wholesaler') return 'Grossiste';
   if (category === 'collector') return 'Collectionneur';
@@ -1912,6 +2197,7 @@ export function buildSuppliersExcelBlob(
 ): Blob {
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const profileHeaders = isAr
     ? [
         'رمز المورد',
@@ -1937,6 +2223,19 @@ export function buildSuppliersExcelBlob(
         `Total Spent (${currency})`,
         'Last Acquisition',
         'Notes',
+      ]
+    : isEs
+    ? [
+        'Código Proveedor',
+        'Nombre completo',
+        'Categoría',
+        'Teléfono',
+        'Ciudad',
+        'Dirección',
+        'N.º adquisiciones',
+        `Total gastado (${currency})`,
+        'Última adquisición',
+        'Notas',
       ]
     : [
         'Code Fournisseur',
@@ -1982,6 +2281,8 @@ export function buildSuppliersExcelBlob(
       ? `${suppliers.length} موردين`
       : isEn
       ? `${suppliers.length} supplier(s)`
+      : isEs
+      ? `${suppliers.length} proveedor(es)`
       : `${suppliers.length} fournisseur(s)`,
     '',
     '',
@@ -2022,6 +2323,21 @@ export function buildSuppliersExcelBlob(
         `Total Cost (${currency})`,
         'Payment',
         'Notes',
+      ]
+    : isEs
+    ? [
+        'Código Proveedor',
+        'Proveedor',
+        'Fecha',
+        'Código Producto',
+        'Producto',
+        'Categoría',
+        'Almacén',
+        'Cantidad',
+        `Costo unitario (${currency})`,
+        `Costo total (${currency})`,
+        'Pago',
+        'Notas',
       ]
     : [
         'Code Fournisseur',
@@ -2094,12 +2410,12 @@ export function buildSuppliersExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     profileSheet,
-    isAr ? 'ملفات الموردين' : isEn ? 'Suppliers' : 'Fournisseurs'
+    isAr ? 'ملفات الموردين' : isEn ? 'Suppliers' : isEs ? 'Proveedores' : 'Fournisseurs'
   );
   XLSX.utils.book_append_sheet(
     workbook,
     detailSheet,
-    isAr ? 'مشتريات التوريد' : isEn ? 'Acquisitions' : 'Approvisionnements'
+    isAr ? 'مشتريات التوريد' : isEn ? 'Acquisitions' : isEs ? 'Suministros' : 'Approvisionnements'
   );
 
   const out = XLSX.write(workbook, {
@@ -2120,6 +2436,7 @@ export function buildInventoryAdjustmentsExcelBlob(
 ): Blob {
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const typeLabel = (type: string) => {
     if (isAr) {
       if (type === 'deduction') return 'خصم مخزون';
@@ -2136,6 +2453,14 @@ export function buildInventoryAdjustmentsExcelBlob(
       if (type === 'loss') return 'Loss';
       if (type === 'transfer') return 'Transfer';
       return 'Correction';
+    }
+    if (isEs) {
+      if (type === 'deduction') return 'Deducción';
+      if (type === 'restock') return 'Reabastecimiento';
+      if (type === 'damage') return 'Rotura';
+      if (type === 'loss') return 'Pérdida';
+      if (type === 'transfer') return 'Transferencia';
+      return 'Corrección';
     }
     if (type === 'deduction') return 'Déduction';
     if (type === 'restock') return 'Réapprovisionnement';
@@ -2180,6 +2505,24 @@ export function buildInventoryAdjustmentsExcelBlob(
         `Value (${currency})`,
         'Reason',
         'Notes',
+      ]
+    : isEs
+    ? [
+        'Referencia',
+        'Fecha',
+        'Tipo',
+        'Almacén origen',
+        'Almacén destino',
+        'Código producto',
+        'Producto',
+        'Categoría',
+        'Proveedor',
+        'Antes',
+        'Ajuste',
+        'Después',
+        `Valor (${currency})`,
+        'Motivo',
+        'Notas',
       ]
     : [
         'Référence',
@@ -2245,7 +2588,7 @@ export function buildInventoryAdjustmentsExcelBlob(
   XLSX.utils.book_append_sheet(
     workbook,
     sheet,
-    isAr ? 'تسويات المخزون' : isEn ? 'Stock Adjustments' : 'Ajustements Stock'
+    isAr ? 'تسويات المخزون' : isEn ? 'Stock Adjustments' : isEs ? 'Ajustes Stock' : 'Ajustements Stock'
   );
 
   const out = XLSX.write(workbook, {

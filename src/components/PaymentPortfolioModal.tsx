@@ -364,7 +364,7 @@ export function PaymentPortfolioModal({
 
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
-      const sheetName = lang === 'en' ? 'Portfolio' : lang === 'ar' ? 'المحفظة' : 'Portefeuille';
+      const sheetName = lang === 'en' ? 'Portfolio' : lang === 'es' ? 'Cartera' : lang === 'ar' ? 'المحفظة' : 'Portefeuille';
       XLSX.utils.book_append_sheet(wb, ws, sheetName);
       const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
       const blob = new Blob([buf], {
@@ -372,7 +372,7 @@ export function PaymentPortfolioModal({
       });
       await saveOrShareBlob(
         blob,
-        `${lang === 'en' ? 'payment-portfolio' : 'portefeuille-effets'}-${todayIso()}.xlsx`,
+        `${lang === 'en' ? 'payment-portfolio' : lang === 'es' ? 'cartera-efectos' : 'portefeuille-effets'}-${todayIso()}.xlsx`,
         t.portfolioTitle
       );
     } finally {

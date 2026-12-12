@@ -1,4 +1,4 @@
-export type Language = 'fr' | 'ar' | 'en';
+export type Language = 'fr' | 'ar' | 'en' | 'es';
 
 export interface ProductPhoto {
   id: string;

@@ -206,6 +206,100 @@ const EXACT_AR_TO_EN: Record<string, string> = Object.fromEntries(
     .map(([fr, ar]) => [ar.trim(), EXACT_FR_TO_EN[fr]])
 );
 
+const EXACT_FR_TO_ES: Record<string, string> = {
+  // Seeded product names
+  'lanterne fassi en cuivre cisélé': 'Farol fassi de cobre cincelado',
+  'coffre berbère en bois de cèdre sculpté': 'Arcón bereber de madera de cedro tallada',
+  'plat ancien en céramique de fès': 'Plato antiguo de cerámica de Fez',
+  'service à thé royal en argent ciselé': 'Juego de té real de plata cincelada',
+  // Seeded product descriptions
+  "lanterne octogonale ancienne en laiton et cuivre ajouré à motifs géométriques traditionnels de fès, patine authentique d'époque.":
+    'Farol octogonal antiguo de latón y cobre calado con motivos geométricos tradicionales de Fez y pátina auténtica de época.',
+  'coffre de mariage ancien du moyen-atlas en bois de cèdre massif sculpté à la main, ferrures et moraillon en laiton oxydé.':
+    'Arcón de boda antiguo del Atlas Medio en madera maciza de cedro tallada a mano, con herrajes y cerradura de latón oxidado.',
+  'grand plat décoratif ancien de fès émaillé vert émeraude et bleu de cobalt, motif floral étoilé peint à la main.':
+    'Gran plato decorativo antiguo de Fez esmaltado en verde esmeralda y azul cobalto, con motivo floral estrellado pintado a mano.',
+  "théière ancienne gravée à la main sur plateau circulaire ciselé en maillechort argenté, accompagnée de son sucrier d'époque.":
+    'Tetera antigua grabada a mano sobre bandeja circular cincelada en alpaca plateada, acompañada de su azucarero de época.',
+  // Seeded suppliers & warehouses
+  'atelier dinanderie fès': 'Taller de calderería Fez',
+  'artisanat moyen-atlas': 'Artesanía Atlas Medio',
+  'poterie traditionnelle fès': 'Alfarería tradicional Fez',
+  'orfèvrerie bab guissa': 'Orfebrería Bab Guissa',
+  'magasin principal': 'Tienda Principal',
+  'dépôt principal': 'Almacén Principal',
+  'fès': 'Fez',
+  'fes': 'Fez',
+  'marrakech': 'Marrakech',
+  'rabat': 'Rabat',
+  'casablanca': 'Casablanca',
+  'tanger': 'Tánger',
+  'meknès': 'Mequinez',
+  'essaouira': 'Esauira',
+  'agadir': 'Agadir',
+  // Categories
+  'luminaire': 'Iluminación',
+  'luminaires': 'Iluminación',
+  'mobilier': 'Mobiliario',
+  'meuble': 'Mobiliario',
+  'meubles': 'Mobiliario',
+  'céramique': 'Cerámica',
+  'poterie': 'Alfarería',
+  'argenterie': 'Platería',
+  'service à thé': 'Juegos de té',
+  'tapis': 'Alfombras',
+  'bijoux': 'Joyería',
+  'cuivre': 'Cobre',
+  'dinanderie': 'Calderería tradicional',
+  'bois': 'Madera',
+  'décoration': 'Decoración',
+  'textile': 'Textiles',
+  'verrerie': 'Cristalería',
+  'artisanat': 'Artesanía',
+  'antiquité': 'Antigüedades',
+  'antiquités': 'Antigüedades',
+  'divers': 'Varios',
+  // Colors
+  'blanc': 'Blanco',
+  'blanche': 'Blanca',
+  'noir': 'Negro',
+  'noire': 'Negra',
+  'bleu': 'Azul',
+  'bleue': 'Azul',
+  'bleu de fès': 'Azul de Fez',
+  'bleu cobalt': 'Azul cobalto',
+  'vert': 'Verde',
+  'verte': 'Verde',
+  'vert émeraude': 'Verde esmeralda',
+  'vert émeraude & bleu': 'Verde esmeralda y azul',
+  'rouge': 'Rojo',
+  'doré': 'Dorado',
+  'dorée': 'Dorada',
+  'or': 'Dorado',
+  'argenté': 'Plateado',
+  'argentée': 'Plateada',
+  'argent': 'Plateado',
+  'cuivré': 'Cobrizo',
+  'bronze': 'Bronce',
+  'laiton': 'Latón',
+  'marron': 'Marrón',
+  'bois naturel': 'Madera natural',
+  'beige': 'Beige',
+  'jaune': 'Amarillo',
+  'orange': 'Naranja',
+  'gris': 'Gris',
+  'turquoise': 'Turquesa',
+  'bordeaux': 'Burdeos',
+  'ivoire': 'Marfil',
+  'multicolore': 'Multicolor',
+};
+
+const EXACT_AR_TO_ES: Record<string, string> = Object.fromEntries(
+  Object.entries(EXACT_FR_TO_AR)
+    .filter(([fr]) => Boolean(EXACT_FR_TO_ES[fr]))
+    .map(([fr, ar]) => [ar.trim(), EXACT_FR_TO_ES[fr]])
+);
+
 function capitalizeFr(text: string): string {
   if (!text) return '';
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -527,6 +621,164 @@ const RAW_PHRASES_FR_EN: Array<[string, string]> = [
   ['pour', 'for'],
 ];
 
+const RAW_PHRASES_FR_ES: Array<[string, string]> = [
+  ['service à thé royal', 'juego de té real'],
+  ['service à thé', 'juego de té'],
+  ['en bois de cèdre sculpté', 'de madera de cedro tallada'],
+  ['bois de cèdre massif', 'madera maciza de cedro'],
+  ['bois de cèdre', 'madera de cedro'],
+  ['en cuivre cisélé', 'de cobre cincelado'],
+  ['en argent ciselé', 'de plata cincelada'],
+  ['en céramique de fès', 'de cerámica de Fez'],
+  ['peint à la main', 'pintado a mano'],
+  ['peinte à la main', 'pintada a mano'],
+  ['sculpté à la main', 'tallado a mano'],
+  ['sculptée à la main', 'tallada a mano'],
+  ['gravé à la main', 'grabado a mano'],
+  ['gravée à la main', 'grabada a mano'],
+  ['fait main', 'hecho a mano'],
+  ['faite main', 'hecha a mano'],
+  ['du moyen-atlas', 'del Atlas Medio'],
+  ['moyen-atlas', 'Atlas Medio'],
+  ['motifs géométriques', 'motivos geométricos'],
+  ['motif floral', 'motivo floral'],
+  ['vert émeraude', 'verde esmeralda'],
+  ['bleu de cobalt', 'azul cobalto'],
+  ['bleu cobalt', 'azul cobalto'],
+  ['patine authentique', 'pátina auténtica'],
+  ['coffre de mariage', 'arcón de boda'],
+  ['plateau circulaire', 'bandeja circular'],
+  ['magasin principal', 'Tienda Principal'],
+  ['dépôt principal', 'Almacén Principal'],
+  ['lanterne fassi', 'farol fassi'],
+  ['lanterne', 'farol'],
+  ['lustre', 'lámpara de araña'],
+  ['suspension', 'lámpara colgante'],
+  ['applique', 'aplique de pared'],
+  ['bougeoir', 'candelero'],
+  ['chandelier', 'candelabro'],
+  ['coffre berbère', 'arcón bereber'],
+  ['coffre', 'arcón'],
+  ['commode', 'cómoda'],
+  ['armoire', 'armario'],
+  ['table basse', 'mesa baja'],
+  ['table', 'mesa'],
+  ['chaise', 'silla'],
+  ['miroir', 'espejo'],
+  ['cadre', 'marco'],
+  ['plat décoratif', 'plato decorativo'],
+  ['plat ancien', 'plato antiguo'],
+  ['plat', 'plato'],
+  ['assiette', 'plato hondo'],
+  ['bol', 'cuenco'],
+  ['vase', 'jarrón'],
+  ['jarre', 'tinaja'],
+  ['pot', 'vasija'],
+  ['théière', 'tetera'],
+  ['sucrier', 'azucarero'],
+  ['plateau', 'bandeja'],
+  ['aiguière', 'aguamanil'],
+  ['encensoir', 'incensario'],
+  ['tapis berbère', 'alfombra bereber'],
+  ['tapis', 'alfombra'],
+  ['kilim', 'kilim'],
+  ['coussin', 'cojín'],
+  ['tenture', 'tapiz mural'],
+  ['collier', 'collar'],
+  ['bracelet', 'pulsera'],
+  ['bague', 'anillo'],
+  ['fibule', 'fíbula bereber'],
+  ['poignard', 'puñal'],
+  ['sabre', 'sable'],
+  ['horloge', 'reloj de pared'],
+  ['lampe', 'lámpara'],
+  ['statuette', 'estatuilla'],
+  ['sculpture', 'escultura'],
+  ['tableau', 'cuadro'],
+  ['en cuivre', 'de cobre'],
+  ['en laiton', 'de latón'],
+  ['en argent', 'de plata'],
+  ['en bronze', 'de bronce'],
+  ['en bois', 'de madera'],
+  ['en céramique', 'de cerámica'],
+  ['en verre', 'de vidrio'],
+  ['en laine', 'de lana'],
+  ['en cuir', 'de cuero'],
+  ['en fer forgé', 'de hierro forjado'],
+  ['cuivre', 'cobre'],
+  ['laiton', 'latón'],
+  ['argent', 'plata'],
+  ['bronze', 'bronce'],
+  ['bois', 'madera'],
+  ['cèdre', 'cedro'],
+  ['céramique', 'cerámica'],
+  ['poterie', 'alfarería'],
+  ['marbre', 'mármol'],
+  ['pierre', 'piedra'],
+  ['laine', 'lana'],
+  ['soie', 'seda'],
+  ['cuir', 'cuero'],
+  ['ciselé', 'cincelado'],
+  ['ciselée', 'cincelada'],
+  ['sculpté', 'tallado'],
+  ['sculptée', 'tallada'],
+  ['gravé', 'grabado'],
+  ['gravée', 'grabada'],
+  ['ajouré', 'calado'],
+  ['ajourée', 'calada'],
+  ['émaillé', 'esmaltado'],
+  ['émaillée', 'esmaltada'],
+  ['ancien', 'antiguo'],
+  ['ancienne', 'antigua'],
+  ['antique', 'antiguo'],
+  ['traditionnel', 'tradicional'],
+  ['traditionnelle', 'tradicional'],
+  ['authentique', 'auténtico'],
+  ['berbère', 'bereber'],
+  ['marocain', 'marroquí'],
+  ['marocaine', 'marroquí'],
+  ['fassi', 'fassi'],
+  ['royal', 'real'],
+  ['royale', 'real'],
+  ['grand', 'grande'],
+  ['grande', 'gran'],
+  ['petit', 'pequeño'],
+  ['petite', 'pequeña'],
+  ['octogonal', 'octogonal'],
+  ['octogonale', 'octogonal'],
+  ['circulaire', 'circular'],
+  ['rectangulaire', 'rectangular'],
+  ['décoratif', 'decorativo'],
+  ['décorative', 'decorativa'],
+  ['de fès', 'de Fez'],
+  ['de marrakech', 'de Marrakech'],
+  ['de rabat', 'de Rabat'],
+  ['fès', 'Fez'],
+  ['marrakech', 'Marrakech'],
+  ['rabat', 'Rabat'],
+  ['blanc', 'blanco'],
+  ['blanche', 'blanca'],
+  ['noir', 'negro'],
+  ['noire', 'negra'],
+  ['bleu', 'azul'],
+  ['bleue', 'azul'],
+  ['vert', 'verde'],
+  ['verte', 'verde'],
+  ['rouge', 'rojo'],
+  ['doré', 'dorado'],
+  ['dorée', 'dorada'],
+  ['argenté', 'plateado'],
+  ['argentée', 'plateada'],
+  ['marron', 'marrón'],
+  ['beige', 'beige'],
+  ['jaune', 'amarillo'],
+  ['gris', 'gris'],
+  ['turquoise', 'turquesa'],
+  ['avec', 'con'],
+  ['et', 'y'],
+  ['pour', 'para'],
+];
+
 const PHRASE_GLOSSARY_FR_AR: Array<[string, string]> = [...RAW_PHRASES_FR_AR].sort(
   (a, b) => b[0].length - a[0].length
 );
@@ -544,6 +796,20 @@ const PHRASE_GLOSSARY_AR_EN: Array<[string, string]> = RAW_PHRASES_FR_AR.reduce<
   (acc, [fr, ar]) => {
     const en = EN_BY_FR_MAP.get(fr);
     if (en) acc.push([ar, en]);
+    return acc;
+  },
+  []
+).sort((a, b) => b[0].length - a[0].length);
+
+const PHRASE_GLOSSARY_FR_ES: Array<[string, string]> = [...RAW_PHRASES_FR_ES].sort(
+  (a, b) => b[0].length - a[0].length
+);
+
+const ES_BY_FR_MAP = new Map(RAW_PHRASES_FR_ES);
+const PHRASE_GLOSSARY_AR_ES: Array<[string, string]> = RAW_PHRASES_FR_AR.reduce<Array<[string, string]>>(
+  (acc, [fr, ar]) => {
+    const es = ES_BY_FR_MAP.get(fr);
+    if (es) acc.push([ar, es]);
     return acc;
   },
   []
@@ -594,6 +860,28 @@ export function translateTextAuto(rawText: string, targetLang: Language): string
     for (const [fr, en] of PHRASE_GLOSSARY_FR_EN) {
       const re = new RegExp(`(?<![A-Za-zÀ-ÿ0-9])${escapeRegExp(fr)}(?![A-Za-zÀ-ÿ0-9])`, 'gi');
       result = result.replace(re, en);
+    }
+    result = result.replace(/\s{2,}/g, ' ').trim();
+    return capitalizeFr(result);
+  }
+
+  if (targetLang === 'es') {
+    if (isInputAr) {
+      if (EXACT_AR_TO_ES[text]) return EXACT_AR_TO_ES[text];
+      let result = text;
+      for (const [ar, es] of PHRASE_GLOSSARY_AR_ES) {
+        if (result.includes(ar)) {
+          result = result.split(ar).join(es);
+        }
+      }
+      result = result.replace(/\s{2,}/g, ' ').trim();
+      return capitalizeFr(result);
+    }
+    if (EXACT_FR_TO_ES[lower]) return EXACT_FR_TO_ES[lower];
+    let result = text;
+    for (const [fr, es] of PHRASE_GLOSSARY_FR_ES) {
+      const re = new RegExp(`(?<![A-Za-zÀ-ÿ0-9])${escapeRegExp(fr)}(?![A-Za-zÀ-ÿ0-9])`, 'gi');
+      result = result.replace(re, es);
     }
     result = result.replace(/\s{2,}/g, ' ').trim();
     return capitalizeFr(result);
@@ -706,25 +994,25 @@ export function getLocalizedProductText(
     return { name, description, category, color, warehouseName, supplier };
   }
 
-  if (lang === 'en') {
+  if (lang === 'en' || lang === 'es') {
     const name = translateTextAuto(
       (product.nameFr || '').trim() || product.name || product.nameAr || '',
-      'en'
+      lang
     );
     const description = translateTextAuto(
       (product.descriptionFr || '').trim() || product.description || product.descriptionAr || '',
-      'en'
+      lang
     );
     const category = translateTextAuto(
       (product.categoryFr || '').trim() || product.category || product.categoryAr || '',
-      'en'
+      lang
     );
     const color = translateTextAuto(
       (product.colorFr || '').trim() || product.color || product.colorAr || '',
-      'en'
+      lang
     );
-    const warehouseName = translateTextAuto(product.warehouseName || '', 'en');
-    const supplier = translateTextAuto(product.supplier || '', 'en');
+    const warehouseName = translateTextAuto(product.warehouseName || '', lang);
+    const supplier = translateTextAuto(product.supplier || '', lang);
     return { name, description, category, color, warehouseName, supplier };
   }
 
@@ -794,6 +1082,35 @@ export function localizeProductHistoryEvent(
     details = details
       .split(' · ')
       .map((part) => translateTextAuto(part, 'en'))
+      .join(' · ');
+
+    return {
+      ...event,
+      summary,
+      details,
+    };
+  }
+
+  if (lang === 'es') {
+    summary = summary
+      .replace(/^Fiche créée\s*/i, 'Ficha creada ')
+      .replace(/^Fiche initialisée\s*/i, 'Ficha inicializada ')
+      .replace(/^Article créé\s*/i, 'Artículo creado ')
+      .replace(/^Mise à jour fiche/i, 'Ficha actualizada')
+      .replace(/^Vente QR\s*/i, 'Venta QR ')
+      .replace(/^Vente POS\s*/i, 'Venta TPV ')
+      .replace(/^Annulation facture\s*/i, 'Factura anulada ')
+      .replace(/^Transfert vers\s*/i, 'Transferencia a ');
+
+    details = details
+      .replace(/Fournisseur:\s*/gi, 'Proveedor: ')
+      .replace(/Client:\s*/gi, 'Cliente: ')
+      .replace(/Client comptoir/gi, 'Cliente de mostrador')
+      .replace(/Magasin Principal/gi, 'Tienda Principal');
+
+    details = details
+      .split(' · ')
+      .map((part) => translateTextAuto(part, 'es'))
       .join(' · ');
 
     return {

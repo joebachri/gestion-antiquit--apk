@@ -343,6 +343,7 @@ export function PosSalesModal({
   const t = translations[lang];
   const isAr = lang === 'ar';
   const isEn = lang === 'en';
+  const isEs = lang === 'es';
   const isCaisseMode = initialView === 'caisse';
   const perms = permissions || createFullPermissions();
   const scannerConfig = useMemo(
@@ -695,25 +696,25 @@ export function PosSalesModal({
       {
         key: 'BL',
         qnt: blInvs.length,
-        designation: isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : 'BL',
+        designation: isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : isEs ? 'Albarán (BL)' : 'BL',
         total: blInvs.reduce((s, i) => s + (Number(i.totalPrice) || 0), 0),
       },
       {
         key: 'FAC',
         qnt: facInvs.length,
-        designation: isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : 'FAC',
+        designation: isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : isEs ? 'Factura (FAC)' : 'FAC',
         total: facInvs.reduce((s, i) => s + (Number(i.totalPrice) || 0), 0),
       },
       {
         key: 'B de crédit',
         qnt: dayBcrts.length,
-        designation: isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : 'B de crédit',
+        designation: isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : isEs ? 'Vale de crédito' : 'B de crédit',
         total: dayBcrts.reduce((s, b) => s + (Number(b.totalAmount) || 0), 0),
       },
       {
         key: 'autres',
         qnt: inVouchers.length,
-        designation: isAr ? 'أخرى' : isEn ? 'Other' : 'autres',
+        designation: isAr ? 'أخرى' : isEn ? 'Other' : isEs ? 'otros' : 'autres',
         total: inVouchers.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
       },
     ];
@@ -796,7 +797,7 @@ export function PosSalesModal({
         return {
           key: 'RETOUR',
           qnt: rets.length + vRets.length,
-          designation: isAr ? 'مرتجع' : isEn ? 'RETURN' : 'RETOUR',
+          designation: isAr ? 'مرتجع' : isEn ? 'RETURN' : isEs ? 'DEVOLUCIÓN' : 'RETOUR',
           total:
             rets.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0) +
             vRets.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
@@ -808,7 +809,7 @@ export function PosSalesModal({
         return {
           key: 'AVOIR',
           qnt: avs.length + vAvs.length,
-          designation: isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : 'AVOIR',
+          designation: isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : isEs ? 'ABONO' : 'AVOIR',
           total:
             avs.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0) +
             vAvs.reduce((s, v) => s + (Number(v.totalAmount) || 0), 0),
@@ -856,6 +857,7 @@ export function PosSalesModal({
     lang,
     isAr,
     isEn,
+    isEs,
     t,
   ]);
 
@@ -1536,7 +1538,7 @@ export function PosSalesModal({
         const outcome = await executeReportOutput({
           mode,
           spec: dailyReportSpec,
-          filename: `${isEn ? 'daily-cash-balance' : 'bilan-caisse'}-${stamp}.pdf`,
+          filename: `${isEn ? 'daily-cash-balance' : isEs ? 'balance-caja-diario' : 'bilan-caisse'}-${stamp}.pdf`,
           lang,
         });
         if (outcome === 'pdf_fallback') {
@@ -1558,7 +1560,7 @@ export function PosSalesModal({
       const dateStamp = new Date().toISOString().slice(0, 10);
       await saveOrShareBlob(
         blob,
-        `${isEn ? 'sales-report' : 'bilan-ventes'}-${dateStamp}.xlsx`,
+        `${isEn ? 'sales-report' : isEs ? 'informe-ventas' : 'bilan-ventes'}-${dateStamp}.xlsx`,
         t.salesReportTitle
       );
     } finally {
@@ -3115,8 +3117,8 @@ export function PosSalesModal({
                           <option value="supplier">{expenseCategoryLabel('supplier', lang)}</option>
                           <option value="rent">{expenseCategoryLabel('rent', lang)}</option>
                           <option value="transport">{expenseCategoryLabel('transport', lang)}</option>
-                          <option value="RETOUR">{isAr ? 'مرتجع' : isEn ? 'RETURN' : 'RETOUR'}</option>
-                          <option value="AVOIR">{isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : 'AVOIR'}</option>
+                          <option value="RETOUR">{isAr ? 'مرتجع' : isEn ? 'RETURN' : isEs ? 'DEVOLUCIÓN' : 'RETOUR'}</option>
+                          <option value="AVOIR">{isAr ? 'إشعار دائن' : isEn ? 'CREDIT NOTE' : isEs ? 'ABONO' : 'AVOIR'}</option>
                           <option value="other">{expenseCategoryLabel('other', lang)}</option>
                         </select>
                       </div>
@@ -3125,10 +3127,10 @@ export function PosSalesModal({
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
                               <th className="w-16 px-2.5 py-2 text-end font-bold">
-                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : isEs ? 'CANT' : 'QNT'}
                               </th>
                               <th className="px-2.5 py-2 text-start font-bold">
-                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : isEs ? 'DESCRIPCIÓN' : 'DESIGNATION'}
                               </th>
                               <th className="px-2.5 py-2 text-end font-bold">
                                 {isAr ? 'المجموع' : 'TOTAL'}
@@ -3169,10 +3171,10 @@ export function PosSalesModal({
                           className="min-h-[34px] rounded-lg border border-[#DCE7E0] bg-white px-2 text-xs text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
                         >
                           <option value="all">{t.facturesTabAll}</option>
-                          <option value="BL">{isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : 'BL'}</option>
-                          <option value="FAC">{isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : 'FAC'}</option>
-                          <option value="B de crédit">{isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : 'B de crédit'}</option>
-                          <option value="autres">{isAr ? 'أخرى' : isEn ? 'Other' : 'autres'}</option>
+                          <option value="BL">{isAr ? 'بون تسليم (BL)' : isEn ? 'Delivery Note (BL)' : isEs ? 'Albarán (BL)' : 'BL'}</option>
+                          <option value="FAC">{isAr ? 'فاتورة (FAC)' : isEn ? 'Invoice (FAC)' : isEs ? 'Factura (FAC)' : 'FAC'}</option>
+                          <option value="B de crédit">{isAr ? 'بون ائتمان' : isEn ? 'Credit Slip' : isEs ? 'Vale de crédito' : 'B de crédit'}</option>
+                          <option value="autres">{isAr ? 'أخرى' : isEn ? 'Other' : isEs ? 'otros' : 'autres'}</option>
                         </select>
                       </div>
                       <div className="overflow-hidden rounded-xl border border-[#DCE7E0] bg-white dark:border-[#1E3A2D] dark:bg-[#0F2119]">
@@ -3180,10 +3182,10 @@ export function PosSalesModal({
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
                               <th className="w-16 px-2.5 py-2 text-end font-bold">
-                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : isEs ? 'CANT' : 'QNT'}
                               </th>
                               <th className="px-2.5 py-2 text-start font-bold">
-                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : isEs ? 'DESCRIPCIÓN' : 'DESIGNATION'}
                               </th>
                               <th className="px-2.5 py-2 text-end font-bold">
                                 {isAr ? 'المجموع' : 'TOTAL'}
@@ -3239,10 +3241,10 @@ export function PosSalesModal({
                           <thead className="bg-[#115E3B] text-white dark:bg-[#132B20]">
                             <tr>
                               <th className="w-16 px-2.5 py-2 text-end font-bold">
-                                {isAr ? 'الكمية' : isEn ? 'QTY' : 'QNT'}
+                                {isAr ? 'الكمية' : isEn ? 'QTY' : isEs ? 'CANT' : 'QNT'}
                               </th>
                               <th className="px-2.5 py-2 text-start font-bold">
-                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : 'DESIGNATION'}
+                                {isAr ? 'التسمية' : isEn ? 'DESCRIPTION' : isEs ? 'DESCRIPCIÓN' : 'DESIGNATION'}
                               </th>
                               <th className="px-2.5 py-2 text-end font-bold">
                                 {isAr ? 'المجموع' : 'TOTAL'}
@@ -3553,15 +3555,15 @@ export function PosSalesModal({
                 {posDocumentType === 'facture' && (
                   <div className="mt-2 space-y-0.5 border-t border-[#115E3B]/20 pt-2 text-[11px] tabular-nums text-[#335947] dark:text-[#9EC0AE]">
                     <div className="flex justify-between">
-                      <span>{isAr ? 'الضريبة 20% =' : isEn ? 'TOTAL VAT 20% =' : 'TOTAL T.V.A. 20 % ='}</span>
+                      <span>{isAr ? 'الضريبة 20% =' : isEn ? 'TOTAL VAT 20% =' : isEs ? 'TOTAL IVA 20 % =' : 'TOTAL T.V.A. 20 % ='}</span>
                       <strong>{formatNumber(Math.round(cartGrandTotalDisplay * 0.2 * 100) / 100, lang)} {currency}</strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>{isAr ? 'المجموع بدون ضريبة =' : isEn ? 'TOTAL EXCL. TAX =' : 'TOTAL H.T. ='}</span>
+                      <span>{isAr ? 'المجموع بدون ضريبة =' : isEn ? 'TOTAL EXCL. TAX =' : isEs ? 'TOTAL BASE IMP. =' : 'TOTAL H.T. ='}</span>
                       <strong>{formatNumber(Math.round((cartGrandTotalDisplay - cartGrandTotalDisplay * 0.2) * 100) / 100, lang)} {currency}</strong>
                     </div>
                     <div className="flex justify-between font-bold text-[#115E3B] dark:text-[#34D399]">
-                      <span>{isAr ? 'المجموع الإجمالي =' : isEn ? 'GRAND TOTAL =' : 'TOTAL GÉNÉRAL ='}</span>
+                      <span>{isAr ? 'المجموع الإجمالي =' : isEn ? 'GRAND TOTAL =' : isEs ? 'TOTAL GENERAL =' : 'TOTAL GÉNÉRAL ='}</span>
                       <span>{formatNumber(cartGrandTotalDisplay, lang)} {currency}</span>
                     </div>
                   </div>
@@ -3742,7 +3744,7 @@ export function PosSalesModal({
                                   : 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200'
                               }`}
                             >
-                              {savedDetail ? '✓' : isAr ? '+ بيانات' : isEn ? '+ Info' : '+ Infos'}
+                              {savedDetail ? '✓' : isAr ? '+ بيانات' : isEn ? '+ Info' : isEs ? '+ Info' : '+ Infos'}
                             </button>
                           )}
                           <button
@@ -3750,7 +3752,7 @@ export function PosSalesModal({
                             onClick={() => handleFillSplitRemaining(method)}
                             className="min-h-[42px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
                           >
-                            {isAr ? '= الباقي' : isEn ? '= Rem.' : '= Reste'}
+                            {isAr ? '= الباقي' : isEn ? '= Rem.' : isEs ? '= Resto' : '= Reste'}
                           </button>
                         </div>
                       </div>
@@ -4299,7 +4301,7 @@ export function PosSalesModal({
                                 );
                                 await saveOrShareBlob(
                                   blob,
-                                  `${blNumDisplay.toLowerCase()}-${isEn ? 'copy' : 'copie'}.png`,
+                                  `${blNumDisplay.toLowerCase()}-${isEn ? 'copy' : isEs ? 'copia' : 'copie'}.png`,
                                   `${blNumDisplay} (${t.invoiceCopyBadge})`
                                 );
                               }}

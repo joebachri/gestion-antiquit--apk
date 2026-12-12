@@ -35,12 +35,15 @@ export function AppUpdateModal({
 
   const t = translations[lang];
   const isMandatory = Boolean(info.mandatory);
+  const notesEs = (info as { notesEs?: string }).notesEs;
   const localizedNotes =
     lang === 'ar'
       ? (info.notesAr || info.notesFr || info.notesEn || '').trim()
       : lang === 'en'
         ? (info.notesEn || info.notesFr || info.notesAr || '').trim()
-        : (info.notesFr || info.notesEn || info.notesAr || '').trim();
+        : lang === 'es'
+          ? (notesEs || info.notesEn || info.notesFr || info.notesAr || '').trim()
+          : (info.notesFr || info.notesEn || info.notesAr || '').trim();
 
   const versionBadgeText =
     info.latestVersion && info.latestVersion !== info.currentVersion

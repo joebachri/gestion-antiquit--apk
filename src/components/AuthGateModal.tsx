@@ -184,7 +184,7 @@ export function AuthGateModal({
           ? t.permissionDeniedError
           : lang === 'ar'
             ? 'حدث خطأ'
-            : lang === 'en'
+            : lang === 'en' || lang === 'es'
               ? 'Error'
               : 'Erreur'
       );
@@ -252,7 +252,7 @@ export function AuthGateModal({
           <div className="flex shrink-0 items-center gap-1.5">
             {onChangeLang && (
               <div className="flex items-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-0.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
-                {(['fr', 'en', 'ar'] as const).map((code) => (
+                {(['fr', 'en', 'es', 'ar'] as const).map((code) => (
                   <button
                     key={code}
                     type="button"
@@ -263,7 +263,7 @@ export function AuthGateModal({
                         : 'text-[#335947] hover:bg-white dark:text-[#9EC0AE]'
                     }`}
                   >
-                    {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'AR'}
+                    {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : code === 'es' ? 'ES' : 'AR'}
                   </button>
                 ))}
               </div>

@@ -280,7 +280,7 @@ export async function buildQrStickerBlob(
   ctx.textAlign = 'center';
   const titleText =
     storeName.trim() ||
-    (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités');
+    (lang === 'ar' ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités');
   ctx.fillText(titleText, canvas.width / 2, 68);
 
   ctx.fillStyle = '#A7F3D0';
@@ -324,6 +324,8 @@ export async function buildQrStickerBlob(
       ? 'امسح الرمز لعرض الملف الرقمي للمنتج'
       : lang === 'en'
       ? 'Scan to open the digital item sheet'
+      : lang === 'es'
+      ? 'Escanee para abrir la ficha digital'
       : 'Scannez pour ouvrir la fiche numérique',
     canvas.width / 2,
     766
@@ -438,10 +440,10 @@ export async function buildInvoiceReceiptBlob(
   ) {
     if (line1) companyLines.push(line1);
     const contactLine = [
-      cs?.companyMobile?.trim() ? `${isAr ? 'موبايل' : 'Mobile'}: ${cs.companyMobile.trim()}` : '',
+      cs?.companyMobile?.trim() ? `${isAr ? 'موبايل' : lang === 'es' ? 'Móvil' : 'Mobile'}: ${cs.companyMobile.trim()}` : '',
       cs?.whatsappPhone?.trim() ? `WhatsApp: ${cs.whatsappPhone.trim()}` : '',
       cs?.companyPhone?.trim()
-        ? `${isAr ? 'الهاتف' : lang === 'en' ? 'Tel' : 'Tél'}: ${cs.companyPhone.trim()}`
+        ? `${isAr ? 'الهاتف' : lang === 'en' || lang === 'es' ? 'Tel' : 'Tél'}: ${cs.companyPhone.trim()}`
         : '',
       cs?.companyWebsite?.trim() ? cs.companyWebsite.trim() : '',
     ]
@@ -507,7 +509,7 @@ export async function buildInvoiceReceiptBlob(
   ctx.font = 'bold 30px Georgia, serif';
   ctx.fillText(
     storeName.trim() ||
-      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités'),
+      (isAr ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités'),
     44,
     62
   );
@@ -521,11 +523,15 @@ export async function buildInvoiceReceiptBlob(
           ? 'بيان تسليم (BL)'
           : lang === 'en'
           ? 'DELIVERY NOTE (DN)'
+          : lang === 'es'
+          ? 'ALBARÁN DE ENTREGA (BL)'
           : 'BON DE LIVRAISON'
         : isAr
         ? 'فاتورة'
         : lang === 'en'
         ? 'INVOICE'
+        : lang === 'es'
+        ? 'FACTURA'
         : 'FACTURE'
     }  ${invoice.invoiceNumber} · ${invoice.saleDate}`,
     44,
@@ -542,7 +548,7 @@ export async function buildInvoiceReceiptBlob(
     ctx.fillStyle = '#92400E';
     ctx.font = 'bold 22px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isAr ? 'نسخة / COPIE' : lang === 'en' ? 'COPY' : 'COPIE', canvas.width - 127, 72);
+    ctx.fillText(isAr ? 'نسخة / COPIE' : lang === 'en' ? 'COPY' : lang === 'es' ? 'COPIA' : 'COPIE', canvas.width - 127, 72);
 
     // Subtle diagonal watermark
     ctx.save();
@@ -551,7 +557,7 @@ export async function buildInvoiceReceiptBlob(
     ctx.fillStyle = 'rgba(217, 119, 6, 0.08)';
     ctx.font = 'bold 110px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isAr ? 'نسخة' : lang === 'en' ? 'COPY' : 'COPIE', 0, 0);
+    ctx.fillText(isAr ? 'نسخة' : lang === 'en' ? 'COPY' : lang === 'es' ? 'COPIA' : 'COPIE', 0, 0);
     ctx.restore();
   }
 
@@ -579,32 +585,34 @@ export async function buildInvoiceReceiptBlob(
 
   if (!isBlDoc && invoice.blNumber && invoice.blNumber !== invoice.invoiceNumber) {
     drawMetaRow(
-      isAr ? 'بيان التسليم المرتبط / BL' : lang === 'en' ? 'Linked Delivery Note' : 'BL lié',
+      isAr ? 'بيان التسليم المرتبط / BL' : lang === 'en' ? 'Linked Delivery Note' : lang === 'es' ? 'Albarán vinculado' : 'BL lié',
       invoice.blNumber
     );
   }
   drawMetaRow(
-    isAr ? 'العميل / Client' : lang === 'en' ? 'Customer' : 'Client',
+    isAr ? 'العميل / Client' : lang === 'en' ? 'Customer' : lang === 'es' ? 'Cliente' : 'Client',
     invoice.customerName
       ? `${invoice.customerName}${invoice.customerPhone ? ` (${invoice.customerPhone})` : ''}`
       : isAr
       ? 'زبون عابر'
       : lang === 'en'
       ? 'Walk-in customer'
+      : lang === 'es'
+      ? 'Cliente de mostrador'
       : 'Client de passage',
     true
   );
   if (!isBlDoc && invoice.customerAddress) {
-    drawMetaRow(isAr ? 'العنوان / Adresse' : lang === 'en' ? 'Address' : 'Adresse', invoice.customerAddress);
+    drawMetaRow(isAr ? 'العنوان / Adresse' : lang === 'en' ? 'Address' : lang === 'es' ? 'Dirección' : 'Adresse', invoice.customerAddress);
   }
   if (isBlDoc && invoice.warehouseName) {
     drawMetaRow(
-      isAr ? 'المستودع / Entrepôt' : lang === 'en' ? 'Warehouse / Store' : 'Entrepôt / Magasin',
+      isAr ? 'المستودع / Entrepôt' : lang === 'en' ? 'Warehouse / Store' : lang === 'es' ? 'Almacén / Tienda' : 'Entrepôt / Magasin',
       invoice.warehouseName
     );
   }
   if (invoice.notes) {
-    drawMetaRow(isAr ? 'ملاحظات / Notes' : 'Notes', invoice.notes);
+    drawMetaRow(isAr ? 'ملاحظات / Notes' : lang === 'es' ? 'Notas' : 'Notes', invoice.notes);
   }
 
   // Line items table header
@@ -617,13 +625,15 @@ export async function buildInvoiceReceiptBlob(
   ctx.fillStyle = '#115E3B';
   ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(isAr ? 'المنتج / Article' : lang === 'en' ? 'Item' : 'Article', 56, y + 27);
+  ctx.fillText(isAr ? 'المنتج / Article' : lang === 'en' ? 'Item' : lang === 'es' ? 'Artículo' : 'Article', 56, y + 27);
   ctx.textAlign = 'right';
   ctx.fillText(
     isAr
       ? 'الكمية × السعر = المجموع'
       : lang === 'en'
       ? 'Qty × Unit Price (Disc.%) = Total'
+      : lang === 'es'
+      ? 'Cant. × P.U. (Dto.%) = Total'
       : 'Qté × P.U. (R%) = Total',
     canvas.width - 56,
     y + 27
@@ -670,7 +680,7 @@ export async function buildInvoiceReceiptBlob(
   ctx.font = 'bold 23px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(
-    `${isAr ? 'المجموع' : 'TOTAL'} (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : 'art.'})`,
+    `${isAr ? 'المجموع' : 'TOTAL'} (${invoice.quantity} ${isAr ? 'ق' : lang === 'en' ? 'pcs' : lang === 'es' ? 'art.' : 'art.'})`,
     68,
     y + 55
   );
@@ -710,6 +720,21 @@ export async function buildInvoiceReceiptBlob(
         damancash: 'Damancash',
         other: 'Other',
       }
+    : lang === 'es'
+    ? {
+        cash: 'Efectivo',
+        check: 'Cheque',
+        bill_of_exchange: 'Letra / Pagaré',
+        card: 'Tarjeta bancaria',
+        credit: 'Crédito',
+        transfer: 'Transferencia',
+        wafacash: 'Wafacash',
+        cashplus: 'Cashplus',
+        chaabicash: 'Chaabicash',
+        baridcash: 'Baridcash',
+        damancash: 'Damancash',
+        other: 'Otro',
+      }
     : {
         cash: 'Espèces',
         check: 'Chèque',
@@ -724,7 +749,7 @@ export async function buildInvoiceReceiptBlob(
         damancash: 'Damancash',
         other: 'Autre',
       };
-  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : 'MODE DE PAIEMENT';
+  const payModePrefix = isAr ? 'طريقة الدفع' : lang === 'en' ? 'PAYMENT METHOD' : lang === 'es' ? 'MÉTODO DE PAGO' : 'MODE DE PAIEMENT';
   const payLines =
     activeSplits.length > 1
       ? [
@@ -747,6 +772,12 @@ export async function buildInvoiceReceiptBlob(
           `TOTAL VAT 20% = ${formatCurrency(tvaAmount, currency, lang)}`,
           `TOTAL EXCL. TAX = ${formatCurrency(htAmount, currency, lang)}`,
           `GRAND TOTAL = ${formatCurrency(invoice.totalPrice, currency, lang)}`,
+        ]
+      : lang === 'es'
+      ? [
+          `TOTAL IVA 20 % = ${formatCurrency(tvaAmount, currency, lang)}`,
+          `TOTAL BASE = ${formatCurrency(htAmount, currency, lang)}`,
+          `TOTAL GENERAL = ${formatCurrency(invoice.totalPrice, currency, lang)}`,
         ]
       : [
           `TOTAL T.V.A. 20 % = ${formatCurrency(tvaAmount, currency, lang)}`,
@@ -772,6 +803,8 @@ export async function buildInvoiceReceiptBlob(
       ? `شكراً لثقتكم${isCopy ? ' — نسخة مطابقة للأصل' : isBlDoc ? ' — بيان تسليم' : ''}`
       : lang === 'en'
       ? `Thank you for your trust${isCopy ? ' — COPY' : isBlDoc ? ' — Delivery Note' : ''}`
+      : lang === 'es'
+      ? `Gracias por su confianza${isCopy ? ' — COPIA' : isBlDoc ? ' — Albarán de entrega' : ''}`
       : `Merci pour votre confiance${isCopy ? ' — COPIE' : isBlDoc ? ' — Bon de livraison' : ''}`,
     canvas.width / 2,
     thanksY

@@ -559,6 +559,8 @@ export async function parseBackupZip(
             ? ('ar' as const)
             : rawUi.lang === 'en'
             ? ('en' as const)
+            : rawUi.lang === 'es'
+            ? ('es' as const)
             : rawUi.lang === 'fr'
             ? ('fr' as const)
             : undefined,

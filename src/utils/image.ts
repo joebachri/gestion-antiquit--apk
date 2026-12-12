@@ -103,6 +103,18 @@ export function buildShareText(product: Product, currency: string, lang: Languag
       .filter(Boolean)
       .join('\n');
   }
+  if (lang === 'es') {
+    const dims = `L ${product.lengthCm} × A ${product.widthCm} × H ${product.heightCm} cm (Gr. ${product.thicknessCm} cm · ${product.piecesCount} pieza(s))`;
+    return [
+      `Gestor de Antigüedades — [${product.code}]`,
+      product.name,
+      product.description ? `\n${product.description}` : '',
+      `\nDimensiones: ${dims}`,
+      `Precio de venta: ${priceText}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   const dims = `L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm (Ép. ${product.thicknessCm} cm · ${product.piecesCount} pièce(s))`;
   return [
     `Gestion Antiquités — [${product.code}]`,
@@ -668,7 +680,7 @@ export async function renderProductShareCardBlob(
   ctx.textAlign = isRtl ? 'right' : 'left';
   ctx.direction = isRtl ? 'rtl' : 'ltr';
   ctx.fillText(
-    isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités',
+    isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités',
     headerAnchorX,
     68
   );
@@ -746,6 +758,8 @@ export async function renderProductShareCardBlob(
     ? `الأبعاد: ${product.lengthCm} × ${product.widthCm} × ${product.heightCm} سم · السماكة: ${product.thicknessCm} سم · ${product.piecesCount} قطع`
     : lang === 'en'
     ? `Dimensions: L ${product.lengthCm} × W ${product.widthCm} × H ${product.heightCm} cm · Thick. ${product.thicknessCm} cm · ${product.piecesCount} pc(s)`
+    : lang === 'es'
+    ? `Dimensiones: L ${product.lengthCm} × A ${product.widthCm} × H ${product.heightCm} cm · Gr. ${product.thicknessCm} cm · ${product.piecesCount} pieza(s)`
     : `Dimensions : L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm · Ép. ${product.thicknessCm} cm · ${product.piecesCount} pièce(s)`;
   ctx.fillText(dimText, specPadX, cursorY + 38);
 
@@ -755,6 +769,8 @@ export async function renderProductShareCardBlob(
     ? `الرمز: ${product.code} · الكمية المتوفرة: ${product.quantity}`
     : lang === 'en'
     ? `Reference: ${product.code} · Available qty: ${product.quantity}`
+    : lang === 'es'
+    ? `Referencia: ${product.code} · Cantidad disponible: ${product.quantity}`
     : `Référence : ${product.code} · Quantité disponible : ${product.quantity}`;
   ctx.fillText(metaText, specPadX, cursorY + 72);
 
@@ -786,6 +802,8 @@ export async function renderProductShareCardBlob(
       ? `إدارة التحف · بطاقة منتج (${product.code})`
       : lang === 'en'
       ? `Antiques Manager · Item sheet (${product.code})`
+      : lang === 'es'
+      ? `Gestor de Antigüedades · Ficha de producto (${product.code})`
       : `Gestion Antiquités · Fiche produit (${product.code})`,
     textX,
     footerY
@@ -829,6 +847,9 @@ export function buildDefaultHashtags(product: Product, lang: Language): string {
   }
   if (lang === 'en') {
     return `#Antiques #MoroccanCraft #Heritage #VintageDecor #CollectorPiece ${codeTag}`;
+  }
+  if (lang === 'es') {
+    return `#Antigüedades #ArtesaníaMarroquí #Patrimonio #DecoraciónAntigua #PiezaDeColección ${codeTag}`;
   }
   return `#Antiquités #ArtisanatMarocain #Patrimoine #DécorationAncienne #ObjetDArt ${codeTag}`;
 }
@@ -902,7 +923,7 @@ export async function generateProductReelVideo(
     ctx.direction = isRtl ? 'rtl' : 'ltr';
     const anchorX = isRtl ? W - 44 : 44;
     ctx.fillText(
-      isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : 'Gestion Antiquités',
+      isRtl ? 'إدارة التحف' : lang === 'en' ? 'Antiques Manager' : lang === 'es' ? 'Gestor de Antigüedades' : 'Gestion Antiquités',
       anchorX,
       74
     );
@@ -975,6 +996,8 @@ export async function generateProductReelVideo(
       ? `${product.lengthCm} × ${product.widthCm} × ${product.heightCm} سم`
       : lang === 'en'
       ? `L ${product.lengthCm} × W ${product.widthCm} × H ${product.heightCm} cm`
+      : lang === 'es'
+      ? `L ${product.lengthCm} × A ${product.widthCm} × H ${product.heightCm} cm`
       : `L ${product.lengthCm} × l ${product.widthCm} × H ${product.heightCm} cm`;
     ctx.fillText(dims, cardAnchor, 1190);
     ctx.restore();

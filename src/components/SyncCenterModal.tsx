@@ -797,10 +797,13 @@ export function SyncCenterModal({
     if (!config.lastSyncAt) return t.syncNeverSynced;
     const d = new Date(config.lastSyncAt);
     if (Number.isNaN(d.getTime())) return t.syncNeverSynced;
-    return d.toLocaleString(lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+    return d.toLocaleString(
+      lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'fr-FR',
+      {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }
+    );
   })();
 
   return (

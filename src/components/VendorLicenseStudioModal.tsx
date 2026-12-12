@@ -131,7 +131,7 @@ export function VendorLicenseStudioModal({
       setInitConfirm('');
       onNotify?.(t.vendorKeyInitializedToast);
     } catch (err) {
-      const fallbackErr = lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
+      const fallbackErr = lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
       setAuthError(err instanceof Error ? err.message : fallbackErr);
     } finally {
       setAuthBusy(false);
@@ -200,7 +200,7 @@ export function VendorLicenseStudioModal({
       setGeneratedToken(token);
       const expText = payload.expiresAt
         ? new Date(payload.expiresAt).toLocaleDateString(
-            lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
+            lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : lang === 'es' ? 'es-ES' : 'fr-FR',
             {
               dateStyle: 'medium',
             }
@@ -208,7 +208,7 @@ export function VendorLicenseStudioModal({
         : t.licensePlanLifetime;
       setGeneratedSummary(`${payload.licenseId} · ${payload.deviceId} · ${expText}`);
     } catch (err) {
-      const fallbackErr = lang === 'en' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
+      const fallbackErr = lang === 'en' || lang === 'es' ? 'Error' : lang === 'ar' ? 'خطأ' : 'Erreur';
       setGenError(err instanceof Error ? err.message : fallbackErr);
     } finally {
       setGenerating(false);
@@ -227,9 +227,11 @@ export function VendorLicenseStudioModal({
       const fallbackActivationErr =
         lang === 'en'
           ? 'Activation failed'
-          : lang === 'ar'
-            ? 'فشل التفعيل'
-            : "Échec de l'activation";
+          : lang === 'es'
+            ? 'Error de activación'
+            : lang === 'ar'
+              ? 'فشل التفعيل'
+              : "Échec de l'activation";
       setGenError(err instanceof Error ? err.message : fallbackActivationErr);
     } finally {
       setActivatingHere(false);

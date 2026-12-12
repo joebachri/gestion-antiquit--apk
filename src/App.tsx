@@ -237,7 +237,7 @@ import {
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem('babsaida_lang');
-    return saved === 'ar' ? 'ar' : saved === 'en' ? 'en' : 'fr';
+    return saved === 'ar' ? 'ar' : saved === 'en' ? 'en' : saved === 'es' ? 'es' : 'fr';
   });
 
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -2154,7 +2154,8 @@ export default function App() {
         if (
           restored.uiPreferences?.lang === 'ar' ||
           restored.uiPreferences?.lang === 'fr' ||
-          restored.uiPreferences?.lang === 'en'
+          restored.uiPreferences?.lang === 'en' ||
+          restored.uiPreferences?.lang === 'es'
         ) {
           setLang(restored.uiPreferences.lang);
         }
@@ -2462,8 +2463,8 @@ export default function App() {
             <span>{t.clientPortalScanButton}</span>
           </button>
 
-          <div className="grid grid-cols-3 gap-1.5 pt-1">
-            {(['fr', 'en', 'ar'] as const).map((code) => (
+          <div className="grid grid-cols-4 gap-1.5 pt-1">
+            {(['fr', 'en', 'es', 'ar'] as const).map((code) => (
               <button
                 key={code}
                 type="button"
@@ -2474,7 +2475,7 @@ export default function App() {
                     : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]'
                 }`}
               >
-                {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : 'العربية'}
+                {code === 'fr' ? 'FR' : code === 'en' ? 'EN' : code === 'es' ? 'ES' : 'العربية'}
               </button>
             ))}
           </div>
@@ -3274,7 +3275,7 @@ export default function App() {
                         <Video className="h-3.5 w-3.5 text-[#115E3B] dark:text-[#34D399]" />
                       )}
                       {product.photos.length > 0
-                        ? `${product.photos.length} ${t.mediaLabel}${product.photos.length > 1 && lang === 'fr' ? 's' : ''}`
+                        ? `${product.photos.length} ${t.mediaLabel}${product.photos.length > 1 && (lang === 'fr' || lang === 'es') ? 's' : ''}`
                         : '0'}
                       {' · '}
                       {product.addedDate}
@@ -3798,7 +3799,7 @@ export default function App() {
         initialTab={logoInitialTab}
         onChangeLanguage={handleChangeLang}
         onToggleLanguage={() =>
-          handleChangeLang(lang === 'fr' ? 'en' : lang === 'en' ? 'ar' : 'fr')
+          handleChangeLang(lang === 'fr' ? 'en' : lang === 'en' ? 'es' : lang === 'es' ? 'ar' : 'fr')
         }
         onToggleTheme={() => setIsDark((d) => !d)}
         exportingBackupZip={exportingBackupZip}

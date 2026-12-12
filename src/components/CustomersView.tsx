@@ -196,7 +196,7 @@ export function CustomersView({
       const dateStamp = new Date().toISOString().slice(0, 10);
       await saveOrShareBlob(
         blob,
-        `${lang === 'en' ? 'customer-purchases-report' : 'bilan-achats-clients'}-${dateStamp}.xlsx`,
+        `${lang === 'en' ? 'customer-purchases-report' : lang === 'es' ? 'informe-compras-clientes' : 'bilan-achats-clients'}-${dateStamp}.xlsx`,
         t.purchasesReportTitle
       );
     } finally {
