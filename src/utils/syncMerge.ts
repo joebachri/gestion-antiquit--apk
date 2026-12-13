@@ -12,7 +12,7 @@ import type {
   SyncDeletionTombstone,
   SyncMergeStats,
 } from '../types';
-import { createBackupManifest } from './backup';
+import { createBackupManifest } from './backup.ts';
 
 export const TOMBSTONE_RETENTION_DAYS = 90;
 export const TOMBSTONE_RETENTION_MS = TOMBSTONE_RETENTION_DAYS * 86_400_000;
