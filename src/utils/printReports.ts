@@ -14,6 +14,7 @@ import type {
   Warehouse,
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
+import { collectInvoiceCardDetails, formatCardReceiptLines } from './cardPayment';
 import { saveOrShareBlob } from './download';
 
 export interface PrintableKpi {
@@ -178,6 +179,11 @@ function formatPaymentBelowTableLines(inv: PosInvoice, lang: Language, currency:
       lines.push(`${paymentLabel(d.method, lang)} (${formatted})`);
     }
   });
+
+  const cardLines = formatCardReceiptLines(collectInvoiceCardDetails(inv), lang);
+  if (cardLines.length > 0) {
+    lines.push(...cardLines);
+  }
   return lines;
 }
 

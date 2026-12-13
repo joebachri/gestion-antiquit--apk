@@ -3806,6 +3806,11 @@ export default function App() {
         syncDeviceName={settings.syncDeviceName || ''}
         lastSyncAt={settings.lastSyncAt || ''}
         autoSyncEnabled={settings.autoSyncEnabled !== false}
+        tpeProvider={settings.tpeProvider || 'manual_tpe'}
+        tpeReaderId={settings.tpeReaderId || ''}
+        tpeReaderLabel={settings.tpeReaderLabel || ''}
+        tpeCurrency={settings.tpeCurrency || settings.currency}
+        tpeSerialBaudRate={settings.tpeSerialBaudRate ?? 9600}
         metaStatus={metaStatus}
         authInfo={authInfo || undefined}
         warehouses={localizedWarehouses}
@@ -3917,6 +3922,7 @@ export default function App() {
         customer={detailCustomer}
         lang={lang}
         currency={settings.currency}
+        shopSettings={settings}
         products={localizedProducts}
         initialAddPurchase={detailStartAddPurchase}
         initialTab={detailInitialTab}
@@ -4124,6 +4130,7 @@ export default function App() {
         lockedToClient={digitalFileLockedClient}
         lang={lang}
         currency={settings.currency}
+        shopSettings={settings}
         storeName={settings.storeName || qrSnapshotExtras.storeName || ''}
         whatsappPhone={settings.whatsappPhone || qrSnapshotExtras.whatsappPhone || ''}
         publicAppUrl={settings.publicAppUrl}

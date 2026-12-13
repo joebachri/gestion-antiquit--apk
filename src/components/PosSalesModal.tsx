@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CardTerminalDetails,
   CashVoucher,
   CashVoucherPayload,
   CreditSlip,
@@ -83,7 +84,16 @@ import {
   printDailyCashBalanceDocument,
   type DailyCashBalanceReportData,
 } from '../utils/businessDocsPrint';
+import {
+  collectInvoiceCardDetails,
+  formatCardBrandLabel,
+  formatCardSummaryLine,
+  isCardPaymentComplete,
+  sanitizeCardDetails,
+} from '../utils/cardPayment';
 import { CaisseOperationsModals, type ActiveCaisseOpModal } from './CaisseOperationsModals';
+import { CardPaymentModal } from './CardPaymentModal';
+import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
 import { PaymentDetailsModal, type PaymentDetailsMethod } from './PaymentDetailsModal';
 
 interface PosSalesModalProps {
@@ -422,6 +432,11 @@ export function PosSalesModal({
     method: PaymentDetailsMethod;
     amountDisplay: number;
   } | null>(null);
+  const [cardPaymentDetails, setCardPaymentDetails] = useState<CardTerminalDetails | undefined>(
+    undefined
+  );
+  const [cardModalOpen, setCardModalOpen] = useState(false);
+  const [cardModalAmountDisplay, setCardModalAmountDisplay] = useState(0);
   const [instrumentDrafts, setInstrumentDrafts] = useState<
     Record<PaymentInstrumentType, InstrumentDraft>
   >(() =>
@@ -493,6 +508,9 @@ export function PosSalesModal({
     setCreateShippingAfter(false);
     setPaymentDetailsMap({});
     setPaymentDetailsModalTarget(null);
+    setCardPaymentDetails(undefined);
+    setCardModalOpen(false);
+    setCardModalAmountDisplay(0);
     setInstrumentDrafts(
       createEmptyInstrumentDrafts(todayStr, formatBlCode(summary.nextBlSeq || 1), '', '')
     );
@@ -598,6 +616,7 @@ export function PosSalesModal({
       !isCaisseMode ||
       activeCaisseOp !== 'none' ||
       paymentModalOpen ||
+      cardModalOpen ||
       customerModalOpen ||
       dailySummaryOpen ||
       blHistoryOpen ||
@@ -1308,6 +1327,10 @@ export function PosSalesModal({
     let finalMethod: PurchasePaymentMethod = singlePaymentMethod;
     let breakdown: PosPaymentSplit[] | undefined;
 
+    const cleanCardDetails = cardPaymentDetails
+      ? sanitizeCardDetails(cardPaymentDetails)
+      : undefined;
+
     if (paymentMode === 'mixed') {
       const entries: PosPaymentSplit[] = SPLIT_METHODS
         .map((m) => ({
@@ -1318,6 +1341,7 @@ export function PosSalesModal({
         .map((x) => ({
           method: x.method,
           amount: Math.round(convertToMad(x.amountDisplay, currency) * 100) / 100,
+          cardDetails: x.method === 'card' ? cleanCardDetails : undefined,
         }));
 
       if (entries.length === 0 || Math.abs(splitRemainingDisplay) > 0.05) {
@@ -1330,6 +1354,20 @@ export function PosSalesModal({
         finalMethod = 'mixed';
         breakdown = entries;
       }
+    }
+
+    const cardAmountDisplay =
+      paymentMode === 'single'
+        ? singlePaymentMethod === 'card'
+          ? cartGrandTotalDisplay
+          : 0
+        : Math.max(0, Number(splitAmounts.card) || 0);
+
+    if (cardAmountDisplay > 0 && !isCardPaymentComplete(cleanCardDetails)) {
+      setErrorMsg(t.cardRequiredWarning);
+      setCardModalAmountDisplay(cardAmountDisplay);
+      setCardModalOpen(true);
+      return;
     }
 
     const activeDetailMethods: Array<{ method: PaymentDetailsMethod; amountDisplay: number }> =
@@ -1431,6 +1469,7 @@ export function PosSalesModal({
         customerAddress: customerAddress.trim(),
         paymentMethod: finalMethod,
         paymentBreakdown: breakdown,
+        cardDetails: cardAmountDisplay > 0 ? cleanCardDetails : undefined,
         paymentDetails: activeDetailsList[0],
         paymentDetailsList: activeDetailsList.length > 0 ? activeDetailsList : undefined,
         paymentInstruments:
@@ -1454,6 +1493,9 @@ export function PosSalesModal({
         setCreateShippingAfter(false);
         setPaymentDetailsMap({});
         setPaymentDetailsModalTarget(null);
+        setCardPaymentDetails(undefined);
+        setCardModalOpen(false);
+        setCardModalAmountDisplay(0);
         setInstrumentDrafts(
           createEmptyInstrumentDrafts(
             new Date().toISOString().slice(0, 10),
@@ -1684,12 +1726,21 @@ export function PosSalesModal({
                   const lastIsCopy = Boolean((freshLast.printCount || 0) > 0);
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#10B981]/35 bg-[#ECF7F1] px-4 py-2.5 text-xs dark:border-[#10B981]/30 dark:bg-[#132B20]">
-                      <div className="flex items-center gap-2 font-semibold text-[#115E3B] dark:text-[#34D399]">
+                      <div className="flex flex-wrap items-center gap-2 font-semibold text-[#115E3B] dark:text-[#34D399]">
                         <CheckCircle2 className="h-4 w-4 shrink-0" />
                         <span>
                           {t.posSoldReceiptBadge} · {freshLast.invoiceNumber} (
                           {formatCurrency(freshLast.totalPrice, currency, lang)})
                         </span>
+                        {collectInvoiceCardDetails(freshLast).map((cd, cdIdx) => (
+                          <span
+                            key={`last-cd-${cdIdx}`}
+                            className="font-mono-code inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-[#115E3B] dark:bg-[#091611] dark:text-[#34D399]"
+                          >
+                            <CreditCard className="h-3 w-3 shrink-0" />
+                            {formatCardSummaryLine(cd)}
+                          </span>
+                        ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {onPrintInvoice && (
@@ -2873,6 +2924,15 @@ export function PosSalesModal({
                               </>
                             )}
                           </div>
+                          {collectInvoiceCardDetails(inv).map((cd, cdIdx) => (
+                            <p
+                              key={`inv-cd-${cdIdx}`}
+                              className="font-mono-code flex items-center gap-1.5 text-[11px] font-semibold text-[#115E3B] dark:text-[#34D399]"
+                            >
+                              <CreditCard className="h-3 w-3 shrink-0" />
+                              <span>{formatCardSummaryLine(cd)}</span>
+                            </p>
+                          ))}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
@@ -3639,7 +3699,12 @@ export function PosSalesModal({
                           onClick={() => {
                             setSinglePaymentMethod(pm);
                             setErrorMsg('');
-                            if (needsDetails) {
+                            if (pm === 'card') {
+                              setCardModalAmountDisplay(cartGrandTotalDisplay);
+                              if (!isCardPaymentComplete(cardPaymentDetails)) {
+                                setCardModalOpen(true);
+                              }
+                            } else if (needsDetails) {
                               setPaymentDetailsModalTarget({
                                 method: pm as PaymentDetailsMethod,
                                 amountDisplay: cartGrandTotalDisplay,
@@ -3658,6 +3723,17 @@ export function PosSalesModal({
                       );
                     })}
                   </div>
+
+                  {singlePaymentMethod === 'card' && (
+                    <CardPaymentSummaryBanner
+                      cardDetails={cardPaymentDetails}
+                      lang={lang}
+                      onOpenModal={() => {
+                        setCardModalAmountDisplay(cartGrandTotalDisplay);
+                        setCardModalOpen(true);
+                      }}
+                    />
+                  )}
 
                   {DETAILS_REQUIRED_METHODS.includes(singlePaymentMethod as PaymentDetailsMethod) && (() => {
                     const saved = paymentDetailsMap[singlePaymentMethod as PaymentDetailsMethod];
@@ -3712,8 +3788,9 @@ export function PosSalesModal({
                     const savedDetail = needsDetails
                       ? paymentDetailsMap[method as PaymentDetailsMethod]
                       : undefined;
+                    const cardReady = method === 'card' && isCardPaymentComplete(cardPaymentDetails);
                     return (
-                      <div key={method} className="space-y-1">
+                      <div key={method} className="space-y-1.5">
                         <div className="flex items-center gap-2">
                           <span className="w-28 shrink-0 text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                             {label}
@@ -3729,6 +3806,22 @@ export function PosSalesModal({
                             placeholder="0.00"
                             className={`${inputClass} tabular-nums flex-1 text-end font-bold`}
                           />
+                          {method === 'card' && amtNum > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCardModalAmountDisplay(amtNum);
+                                setCardModalOpen(true);
+                              }}
+                              className={`min-h-[42px] shrink-0 rounded-xl border px-2 text-[11px] font-bold ${
+                                cardReady
+                                  ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                                  : 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200'
+                              }`}
+                            >
+                              {cardReady ? '✓ TPE' : '+ TPE'}
+                            </button>
+                          )}
                           {needsDetails && amtNum > 0 && (
                             <button
                               type="button"
@@ -3755,6 +3848,17 @@ export function PosSalesModal({
                             {isAr ? '= الباقي' : isEn ? '= Rem.' : isEs ? '= Resto' : '= Reste'}
                           </button>
                         </div>
+                        {method === 'card' && amtNum > 0 && (
+                          <CardPaymentSummaryBanner
+                            compact
+                            cardDetails={cardPaymentDetails}
+                            lang={lang}
+                            onOpenModal={() => {
+                              setCardModalAmountDisplay(amtNum);
+                              setCardModalOpen(true);
+                            }}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -4251,6 +4355,15 @@ export function PosSalesModal({
                               </span>
                             )}
                           </div>
+                          {collectInvoiceCardDetails(inv).map((cd, cdIdx) => (
+                            <p
+                              key={`bl-cd-${cdIdx}`}
+                              className="font-mono-code mt-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#115E3B] dark:text-[#34D399]"
+                            >
+                              <CreditCard className="h-3 w-3 shrink-0" />
+                              <span>{formatCardSummaryLine(cd)}</span>
+                            </p>
+                          ))}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-end">
@@ -4380,6 +4493,31 @@ export function PosSalesModal({
           onCancel={() => setPaymentDetailsModalTarget(null)}
         />
       )}
+
+      <CardPaymentModal
+        isOpen={cardModalOpen}
+        lang={lang}
+        displayCurrency={currency}
+        amountMad={convertToMad(cardModalAmountDisplay || cartGrandTotalDisplay, currency)}
+        shopSettings={shopSettings}
+        initialDetails={cardPaymentDetails}
+        onClose={() => setCardModalOpen(false)}
+        onConfirm={(details) => {
+          setCardPaymentDetails(details);
+          setCardModalOpen(false);
+          setErrorMsg('');
+          setInstrumentDrafts((prev) => ({
+            ...prev,
+            card: {
+              ...prev.card,
+              bankName: formatCardBrandLabel(details.cardBrand, details.cardBrandLabel),
+              instrumentNumber: `${details.maskedPanLast4} / Auth ${details.authorizationCode}`,
+              holderName: prev.card.holderName.trim() || customerName.trim() || t.posWalkInShort,
+              notes: `Ref: ${details.transactionReference}${details.terminalId ? ` · TPE: ${details.terminalId}` : ''}`,
+            },
+          }));
+        }}
+      />
     </div>
   );
 }

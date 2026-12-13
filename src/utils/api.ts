@@ -60,9 +60,14 @@ import type {
   SupplierSummary,
   SyncDeletionTombstone,
   SyncMergeStats,
+  TpeChargeSession,
+  TpeProviderKind,
+  TpeReaderInfo,
+  TpeStatusResponse,
   Warehouse,
   WarehousePayload,
 } from '../types';
+import { isWebSerialSupported, sanitizeCardDetails } from './cardPayment';
 import {
   localAddCustomerCreditTransaction,
   localAddCustomerGalleryImages,
@@ -1011,10 +1016,14 @@ export async function saveCustomerPurchaseApi(
   payload: CustomerPurchasePayload,
   editingPurchaseId?: string
 ): Promise<Customer> {
+  const safePayload: CustomerPurchasePayload = {
+    ...payload,
+    cardDetails: payload.paymentMethod === 'card' ? sanitizeCardDetails(payload.cardDetails) : undefined,
+  };
   if (isNative()) {
     return editingPurchaseId
-      ? localUpdatePurchase(customerId, editingPurchaseId, payload)
-      : localAddPurchase(customerId, payload);
+      ? localUpdatePurchase(customerId, editingPurchaseId, safePayload)
+      : localAddPurchase(customerId, safePayload);
   }
   const url = editingPurchaseId
     ? `/api/customers/${customerId}/purchases/${editingPurchaseId}`
@@ -1023,7 +1032,7 @@ export async function saveCustomerPurchaseApi(
   const res = await apiFetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(safePayload),
   });
   await throwIfHttpError(res, 'Purchase save failed');
   const data = (await res.json()) as { customer: Customer };
@@ -1197,13 +1206,27 @@ export async function createPosSaleApi(payload: PosSalePayload): Promise<{
   summary: InventorySummary;
   nextBlSeq?: number;
 }> {
+  const safePayload: PosSalePayload = {
+    ...payload,
+    cardDetails: sanitizeCardDetails(payload.cardDetails),
+    paymentBreakdown: Array.isArray(payload.paymentBreakdown)
+      ? payload.paymentBreakdown.map((split) =>
+          split.method === 'card'
+            ? {
+                ...split,
+                cardDetails: sanitizeCardDetails(split.cardDetails) || sanitizeCardDetails(payload.cardDetails),
+              }
+            : split
+        )
+      : undefined,
+  };
   if (isNative()) {
-    return localCreatePosSale(payload);
+    return localCreatePosSale(safePayload);
   }
   const res = await apiFetch('/api/pos/sales', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(safePayload),
   });
   if (res.status === 409) {
     throw new Error('OUT_OF_STOCK');
@@ -2389,4 +2412,69 @@ export async function activateLicenseCodeApi(
 
 export const activateLicenseApi = activateLicenseCodeApi;
 
+export async function fetchTpeStatusApi(): Promise<TpeStatusResponse> {
+  const webSerial = isWebSerialSupported();
+  if (isNative()) {
+    return {
+      webSerialSupported: webSerial,
+      providers: [
+        {
+          provider: 'manual_tpe',
+          configured: true,
+          label: 'Ticket TPE / Saisie manuelle (CMI / Autonome)',
+          mode: 'manual',
+        },
+        {
+          provider: 'concert_serial',
+          configured: webSerial,
+          label: 'Concert E+ USB / Série (Web Serial)',
+          mode: 'serial',
+        },
+      ],
+    };
+  }
+  const res = await apiFetch('/api/tpe/status');
+  await throwIfHttpError(res, 'TPE_STATUS_FAILED');
+  const data = (await res.json()) as TpeStatusResponse;
+  return { ...data, webSerialSupported: webSerial };
+}
+
+export async function fetchTpeReadersApi(provider: TpeProviderKind): Promise<TpeReaderInfo[]> {
+  if (isNative()) return [];
+  const res = await apiFetch(`/api/tpe/readers?provider=${encodeURIComponent(provider)}`);
+  await throwIfHttpError(res, 'TPE_READERS_FAILED');
+  const data = (await res.json()) as { readers?: TpeReaderInfo[] };
+  return Array.isArray(data.readers) ? data.readers : [];
+}
+
+export async function startTpeChargeApi(params: {
+  provider: TpeProviderKind;
+  amount: number;
+  currency: string;
+  readerId?: string;
+}): Promise<TpeChargeSession> {
+  const res = await apiFetch('/api/tpe/charge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  await throwIfHttpError(res, 'TPE_CHARGE_START_FAILED');
+  return (await res.json()) as TpeChargeSession;
+}
+
+export async function pollTpeChargeApi(sessionId: string): Promise<TpeChargeSession> {
+  const res = await apiFetch(`/api/tpe/charge/${encodeURIComponent(sessionId)}`);
+  await throwIfHttpError(res, 'TPE_CHARGE_POLL_FAILED');
+  return (await res.json()) as TpeChargeSession;
+}
+
+export async function cancelTpeChargeApi(sessionId: string): Promise<TpeChargeSession> {
+  const res = await apiFetch('/api/tpe/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId }),
+  });
+  await throwIfHttpError(res, 'TPE_CHARGE_CANCEL_FAILED');
+  return (await res.json()) as TpeChargeSession;
+}
 

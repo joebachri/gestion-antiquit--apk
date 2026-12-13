@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CardTerminalDetails,
   Customer,
   Language,
   PosInvoice,
@@ -34,9 +35,16 @@ import type {
   ProductDigitalFile,
   ProductHistoryEventType,
   PurchasePaymentMethod,
+  ShopSettings,
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
+import {
+  collectInvoiceCardDetails,
+  formatCardSummaryLine,
+  isCardPaymentComplete,
+  sanitizeCardDetails,
+} from '../utils/cardPayment';
 import { isVideoMedia } from '../utils/image';
 import {
   buildInvoiceReceiptBlob,
@@ -47,6 +55,8 @@ import {
 import { copyTextWithFallback, saveOrShareBlob } from '../utils/download';
 import { getCustomerWhatsAppUrl } from '../utils/phone';
 import { localizeProduct, localizeProductHistoryEvent } from '../utils/productTranslation';
+import { CardPaymentModal } from './CardPaymentModal';
+import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
 
 interface ProductDigitalFileModalProps {
   digitalFile: ProductDigitalFile | null;
@@ -57,6 +67,7 @@ interface ProductDigitalFileModalProps {
   storeName?: string;
   whatsappPhone?: string;
   publicAppUrl?: string;
+  shopSettings?: Partial<ShopSettings>;
   customers: Customer[];
   onClose: () => void;
   onEditProduct: (product: Product) => void;
@@ -78,6 +89,7 @@ export function ProductDigitalFileModal({
   storeName = '',
   whatsappPhone = '',
   publicAppUrl = '',
+  shopSettings,
   customers,
   onClose,
   onEditProduct,
@@ -102,6 +114,8 @@ export function ProductDigitalFileModal({
   const [sellCustomerQuery, setSellCustomerQuery] = useState('');
   const [sellCustomerName, setSellCustomerName] = useState('');
   const [sellPayment, setSellPayment] = useState<PurchasePaymentMethod>('cash');
+  const [sellCardDetails, setSellCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
+  const [cardModalOpen, setCardModalOpen] = useState(false);
   const [sellNotes, setSellNotes] = useState('');
   const [submittingSale, setSubmittingSale] = useState(false);
   const [saleError, setSaleError] = useState('');
@@ -116,6 +130,8 @@ export function ProductDigitalFileModal({
     setShowQuickSell(false);
     setSaleError('');
     setCancelingInvoiceId(null);
+    setSellCardDetails(undefined);
+    setCardModalOpen(false);
     if (digitalFile) {
       setSellQty('1');
       setSellPriceDisplay(String(convertFromMad(digitalFile.product.sellingPrice, currency)));
@@ -179,28 +195,39 @@ export function ProductDigitalFileModal({
     getCustomerWhatsAppUrl(effectiveWhatsappPhone, waPrefillText) ||
     `https://wa.me/?text=${encodeURIComponent(waPrefillText)}`;
 
+  const quickSellQtyNum = Math.max(1, Math.floor(Number(sellQty) || 1));
+  const quickSellUnitPriceMad =
+    sellPriceDisplay.trim() !== ''
+      ? convertToMad(Number(sellPriceDisplay) || 0, currency)
+      : product.sellingPrice;
+  const quickSellAmountMad = quickSellQtyNum * quickSellUnitPriceMad;
+
   const handleQuickSellSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanCardDetails = sellCardDetails ? sanitizeCardDetails(sellCardDetails) : undefined;
+    if (sellPayment === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
+      setSaleError(t.cardRequiredWarning);
+      setCardModalOpen(true);
+      return;
+    }
     setSubmittingSale(true);
     setSaleError('');
     try {
-      const qty = Math.max(1, Math.floor(Number(sellQty) || 1));
-      const unitPriceMad =
-        sellPriceDisplay.trim() !== ''
-          ? convertToMad(Number(sellPriceDisplay) || 0, currency)
-          : product.sellingPrice;
       const created = await onRecordSale({
         productId: product.id,
-        quantity: qty,
-        unitPrice: unitPriceMad,
+        quantity: quickSellQtyNum,
+        unitPrice: quickSellUnitPriceMad,
         customerId: sellCustomerId || undefined,
         customerName: sellCustomerName.trim(),
         paymentMethod: sellPayment,
+        cardDetails: sellPayment === 'card' ? cleanCardDetails : undefined,
         notes: sellNotes.trim(),
         source: 'pos_manual',
       });
       if (created) {
         setShowQuickSell(false);
+        setSellCardDetails(undefined);
+        setCardModalOpen(false);
       }
     } catch (err) {
       if (err instanceof Error && err.message === 'OUT_OF_STOCK') {
@@ -891,7 +918,14 @@ export function ProductDigitalFileModal({
                           </label>
                           <select
                             value={sellPayment}
-                            onChange={(e) => setSellPayment(e.target.value as PurchasePaymentMethod)}
+                            onChange={(e) => {
+                              const nextMethod = e.target.value as PurchasePaymentMethod;
+                              setSellPayment(nextMethod);
+                              setSaleError('');
+                              if (nextMethod === 'card' && !isCardPaymentComplete(sellCardDetails)) {
+                                setCardModalOpen(true);
+                              }
+                            }}
                             className={inputClass}
                           >
                             <option value="cash">{t.paymentCash}</option>
@@ -963,6 +997,14 @@ export function ProductDigitalFileModal({
                         </div>
                       </div>
 
+                      {sellPayment === 'card' && (
+                        <CardPaymentSummaryBanner
+                          cardDetails={sellCardDetails}
+                          lang={lang}
+                          onOpenModal={() => setCardModalOpen(true)}
+                        />
+                      )}
+
                       {!sellCustomerId && (
                         <input
                           type="text"
@@ -1030,6 +1072,14 @@ export function ProductDigitalFileModal({
                             {inv.quantity} × {formatCurrency(inv.unitPrice, currency, lang)}
                             {inv.customerName ? ` · ${inv.customerName}` : ''}
                           </p>
+                          {collectInvoiceCardDetails(inv).map((cd, cdIdx) => (
+                            <p
+                              key={`df-inv-cd-${cdIdx}`}
+                              className="font-mono-code mt-0.5 text-[11px] font-semibold text-[#115E3B] dark:text-[#34D399]"
+                            >
+                              {formatCardSummaryLine(cd)}
+                            </p>
+                          ))}
                         </div>
 
                         <div className="flex items-center gap-1.5">
@@ -1280,6 +1330,21 @@ export function ProductDigitalFileModal({
           )}
         </div>
       </div>
+
+      <CardPaymentModal
+        isOpen={cardModalOpen}
+        lang={lang}
+        displayCurrency={currency}
+        amountMad={quickSellAmountMad}
+        shopSettings={shopSettings}
+        initialDetails={sellCardDetails}
+        onClose={() => setCardModalOpen(false)}
+        onConfirm={(details) => {
+          setSellCardDetails(details);
+          setCardModalOpen(false);
+          setSaleError('');
+        }}
+      />
     </div>
   );
 }

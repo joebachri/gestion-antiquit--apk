@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CardTerminalDetails,
   Customer,
   Language,
   PosInvoice,
@@ -33,6 +34,12 @@ import type {
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
+import {
+  collectInvoiceCardDetails,
+  formatCardSummaryLine,
+  isCardPaymentComplete,
+  sanitizeCardDetails,
+} from '../utils/cardPayment';
 import { computeCustomerCreditStats } from '../utils/creditWallet';
 import { buildInvoiceReceiptBlob } from '../utils/qr';
 import { saveOrShareBlob } from '../utils/download';
@@ -42,6 +49,8 @@ import {
   playScanTone,
   useHardwareBarcodeScanner,
 } from '../utils/scanner';
+import { CardPaymentModal } from './CardPaymentModal';
+import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
 
 export type QrScanMode = 'view' | 'sell' | 'pos_pick';
 
@@ -286,6 +295,8 @@ export function QrScannerModal({
   const [saleQuantity, setSaleQuantity] = useState('1');
   const [saleUnitPrice, setSaleUnitPrice] = useState('');
   const [salePaymentMethod, setSalePaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [saleCardDetails, setSaleCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
+  const [cardModalOpen, setCardModalOpen] = useState(false);
   const [saleCustomerId, setSaleCustomerId] = useState('');
   const [saleCustomerName, setSaleCustomerName] = useState('');
   const [saleCustomerPhone, setSaleCustomerPhone] = useState('');
@@ -393,7 +404,7 @@ export function QrScannerModal({
   useHardwareBarcodeScanner({
     enabled: isOpen,
     config: scannerConfig,
-    paused: Boolean(pendingSaleFile || soldReceipt || saleSubmitting),
+    paused: Boolean(pendingSaleFile || soldReceipt || saleSubmitting || cardModalOpen),
     onScan: (lookupCode, meta) => {
       void handleDecodedCode(meta.normalized || lookupCode);
     },
@@ -534,6 +545,8 @@ export function QrScannerModal({
     setNoticeMsg('');
     setManualInput('');
     setSalePaymentMethod('cash');
+    setSaleCardDetails(undefined);
+    setCardModalOpen(false);
     setSaleNotes('');
     setSaleCustomerId(lockedCustomer?.id || '');
     setSaleCustomerName(lockedCustomer?.name || '');
@@ -607,6 +620,12 @@ export function QrScannerModal({
 
   const executeInvoiceItems = async (itemsToSell: QrCartItem[]) => {
     if (itemsToSell.length === 0 || saleSubmitting) return;
+    const cleanCardDetails = saleCardDetails ? sanitizeCardDetails(saleCardDetails) : undefined;
+    if (salePaymentMethod === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
+      setErrorMsg(t.cardRequiredWarning);
+      setCardModalOpen(true);
+      return;
+    }
     setSaleSubmitting(true);
     setErrorMsg('');
     try {
@@ -624,11 +643,14 @@ export function QrScannerModal({
         customerName: saleCustomerName.trim(),
         customerPhone: saleCustomerPhone.trim(),
         paymentMethod: salePaymentMethod,
+        cardDetails: salePaymentMethod === 'card' ? cleanCardDetails : undefined,
         notes: saleNotes.trim(),
         source: 'qr_scan',
       });
       setPendingSaleFile(null);
       setQrCart([]);
+      setSaleCardDetails(undefined);
+      setCardModalOpen(false);
       setNoticeMsg('');
       setSoldReceipt(result);
     } catch (err) {
@@ -943,7 +965,14 @@ export function QrScannerModal({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <select
                   value={salePaymentMethod}
-                  onChange={(e) => setSalePaymentMethod(e.target.value as PurchasePaymentMethod)}
+                  onChange={(e) => {
+                    const nextMethod = e.target.value as PurchasePaymentMethod;
+                    setSalePaymentMethod(nextMethod);
+                    setErrorMsg('');
+                    if (nextMethod === 'card' && !isCardPaymentComplete(saleCardDetails)) {
+                      setCardModalOpen(true);
+                    }
+                  }}
                   className={inputClass}
                 >
                   {PAYMENT_METHODS.map((pm) => (
@@ -967,6 +996,15 @@ export function QrScannerModal({
                   </select>
                 )}
               </div>
+
+              {salePaymentMethod === 'card' && (
+                <CardPaymentSummaryBanner
+                  compact
+                  cardDetails={saleCardDetails}
+                  lang={lang}
+                  onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
 
               <button
                 type="button"
@@ -1033,6 +1071,14 @@ export function QrScannerModal({
                     {paymentLabel(soldReceipt.invoice.paymentMethod)}
                   </span>
                 </div>
+                {collectInvoiceCardDetails(soldReceipt.invoice).map((cd, cdIdx) => (
+                  <p
+                    key={`qr-rcpt-cd-${cdIdx}`}
+                    className="font-mono-code rounded-lg bg-[#ECF7F1] px-2.5 py-1.5 text-[11px] font-semibold text-[#115E3B] dark:bg-[#132B20] dark:text-[#34D399]"
+                  >
+                    {formatCardSummaryLine(cd)}
+                  </p>
+                ))}
                 <div className="flex items-center justify-between">
                   <span className="text-[#335947] dark:text-[#9EC0AE]">{t.purchaseTotalLabel}</span>
                   <span className="tabular-nums text-sm font-bold text-[#115E3B] dark:text-[#34D399]">
@@ -1207,7 +1253,14 @@ export function QrScannerModal({
                 </label>
                 <select
                   value={salePaymentMethod}
-                  onChange={(e) => setSalePaymentMethod(e.target.value as PurchasePaymentMethod)}
+                  onChange={(e) => {
+                    const nextMethod = e.target.value as PurchasePaymentMethod;
+                    setSalePaymentMethod(nextMethod);
+                    setErrorMsg('');
+                    if (nextMethod === 'card' && !isCardPaymentComplete(saleCardDetails)) {
+                      setCardModalOpen(true);
+                    }
+                  }}
                   className={inputClass}
                 >
                   {PAYMENT_METHODS.map((pm) => (
@@ -1217,6 +1270,14 @@ export function QrScannerModal({
                   ))}
                 </select>
               </div>
+
+              {salePaymentMethod === 'card' && (
+                <CardPaymentSummaryBanner
+                  cardDetails={saleCardDetails}
+                  lang={lang}
+                  onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
 
               {!lockedCustomer && (
                 <div className="space-y-2.5 rounded-xl border border-[#DCE7E0] bg-white/85 p-3 dark:border-[#1E3A2D] dark:bg-[#091611]/85">
@@ -1476,6 +1537,25 @@ export function QrScannerModal({
           )}
         </div>
       </div>
+
+      <CardPaymentModal
+        isOpen={cardModalOpen}
+        lang={lang}
+        displayCurrency={currency}
+        amountMad={
+          pendingSaleFile
+            ? liveSaleTotalMad + convertToMad(qrCartTotalDisplay, currency)
+            : convertToMad(qrCartTotalDisplay, currency)
+        }
+        shopSettings={shopSettings}
+        initialDetails={saleCardDetails}
+        onClose={() => setCardModalOpen(false)}
+        onConfirm={(details) => {
+          setSaleCardDetails(details);
+          setCardModalOpen(false);
+          setErrorMsg('');
+        }}
+      />
     </div>
   );
 }

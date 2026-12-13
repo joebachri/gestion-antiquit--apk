@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { jsPDF } from 'jspdf';
 import type { Language, PosInvoice, PrinterMode, PrinterPaperFormat, Product, ShopSettings } from '../types';
 import { formatCurrency } from '../i18n';
+import { collectInvoiceCardDetails, formatCardReceiptLines } from './cardPayment';
 import { buildProductQrUrl, buildQrStickerBlob, generateQrDataUrl } from './qr';
 import { saveOrShareBlob } from './download';
 
@@ -330,7 +331,12 @@ export async function printThermalTicketBluetooth(
 
   const splits = (invoice.paymentBreakdown || []).filter((s) => (Number(s.amount) || 0) > 0);
   const payLinesCount = splits.length > 1 ? splits.length + 1 : 1;
-  const heightPx = 305 + items.length * 54 + payLinesCount * 24 + ticketCompanyLines.length * 20;
+  const cardLines = formatCardReceiptLines(collectInvoiceCardDetails(invoice), lang);
+  const heightPx =
+    305 +
+    items.length * 54 +
+    (payLinesCount + cardLines.length) * 24 +
+    ticketCompanyLines.length * 20;
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
   canvas.height = heightPx;
@@ -450,6 +456,11 @@ export async function printThermalTicketBluetooth(
   for (const pLine of payLines) {
     ctx.fillText(pLine.slice(0, paperFormat === 'roll_80' ? 44 : 34), widthPx - 10, y);
     y += 22;
+  }
+  for (const cardLine of cardLines) {
+    ctx.font = '13px monospace';
+    ctx.fillText(cardLine.slice(0, paperFormat === 'roll_80' ? 44 : 34), widthPx - 10, y);
+    y += 20;
   }
   y += 6;
 

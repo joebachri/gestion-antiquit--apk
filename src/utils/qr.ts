@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import type { Language, PosInvoice, Product, ProductDigitalFile, ShopSettings } from '../types';
 import { formatCurrency } from '../i18n';
+import { collectInvoiceCardDetails, formatCardReceiptLines } from './cardPayment';
 
 declare const __DEFAULT_PUBLIC_APP_URL__: string;
 
@@ -528,8 +529,12 @@ export async function buildInvoiceReceiptBlob(
 
   const isBlDoc = invoice.documentType === 'bl';
   const activeSplits = (invoice.paymentBreakdown || []).filter((b) => (Number(b.amount) || 0) > 0);
+  const cardLines = formatCardReceiptLines(collectInvoiceCardDetails(invoice), lang);
   const vatExtraHeight = !isBlDoc ? 92 : 0;
-  const paymentBlockHeight = (activeSplits.length > 1 ? 150 + (activeSplits.length + 1) * 26 : 190) + vatExtraHeight;
+  const paymentBlockHeight =
+    (activeSplits.length > 1 ? 150 + (activeSplits.length + 1) * 26 : 190) +
+    vatExtraHeight +
+    cardLines.length * 26;
   const metaCount =
     2 +
     (invoice.customerName ? 1 : 0) +
@@ -834,7 +839,7 @@ export async function buildInvoiceReceiptBlob(
         ]
     : [];
 
-  const summaryLines = [...vatLines, ...payLines];
+  const summaryLines = [...vatLines, ...payLines, ...cardLines];
   ctx.fillStyle = '#0B1F16';
   ctx.font = 'bold 18px system-ui, sans-serif';
   ctx.textAlign = 'right';

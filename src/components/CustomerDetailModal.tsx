@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
+  CreditCard,
   Edit3,
   ExternalLink,
   Facebook,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CardTerminalDetails,
   Customer,
   CustomerCreditTransactionPayload,
   CustomerGalleryPayload,
@@ -35,9 +37,15 @@ import type {
   PosSalePayload,
   Product,
   PurchasePaymentMethod,
+  ShopSettings,
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
+import {
+  formatCardSummaryLine,
+  isCardPaymentComplete,
+  sanitizeCardDetails,
+} from '../utils/cardPayment';
 import {
   computeCustomerCreditStats,
   formatCreditLimitAlertMessage,
@@ -50,6 +58,8 @@ import {
   getCustomerInstagramUrl,
   getCustomerWebsiteUrl,
 } from '../utils/socialLinks';
+import { CardPaymentModal } from './CardPaymentModal';
+import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
 import { getCustomerCategoryLabel } from './CustomerFormModal';
 import { CustomerGallerySection } from './CustomerGallerySection';
 
@@ -66,6 +76,7 @@ interface CustomerDetailModalProps {
   lang: Language;
   currency: string;
   products: Product[];
+  shopSettings?: Partial<ShopSettings>;
   initialAddPurchase?: boolean;
   initialTab?: 'purchases' | 'gallery' | 'credit';
   onClose: () => void;
@@ -125,6 +136,7 @@ export function CustomerDetailModal({
   lang,
   currency,
   products,
+  shopSettings,
   initialAddPurchase = false,
   initialTab = 'purchases',
   onClose,
@@ -153,6 +165,8 @@ export function CustomerDetailModal({
   const [unitPrice, setUnitPrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [cardDetails, setCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
+  const [cardModalOpen, setCardModalOpen] = useState(false);
   const [notes, setNotes] = useState('');
   const [draftItems, setDraftItems] = useState<DraftPurchaseItem[]>([]);
   const [lastMultiInvoice, setLastMultiInvoice] = useState<PosInvoice | null>(null);
@@ -181,6 +195,8 @@ export function CustomerDetailModal({
     setUnitPrice('');
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setPaymentMethod('cash');
+    setCardDetails(undefined);
+    setCardModalOpen(false);
     setNotes('');
     setDraftItems([]);
     setError('');
@@ -235,6 +251,8 @@ export function CustomerDetailModal({
     setUnitPrice(String(convertFromMad(purchase.unitPrice, currency)));
     setPurchaseDate(purchase.purchaseDate || new Date().toISOString().slice(0, 10));
     setPaymentMethod(purchase.paymentMethod || 'cash');
+    setCardDetails(purchase.cardDetails ? sanitizeCardDetails(purchase.cardDetails) : undefined);
+    setCardModalOpen(false);
     setNotes(purchase.notes || '');
     setError('');
     setFormOpen(true);
@@ -272,6 +290,13 @@ export function CustomerDetailModal({
   const handleSubmitPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     const effectiveDate = purchaseDate || new Date().toISOString().slice(0, 10);
+    const cleanCardDetails = cardDetails ? sanitizeCardDetails(cardDetails) : undefined;
+
+    if (paymentMethod === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
+      setError(t.cardRequiredWarning);
+      setCardModalOpen(true);
+      return;
+    }
 
     if (editingPurchase) {
       if (!productName.trim()) {
@@ -293,6 +318,7 @@ export function CustomerDetailModal({
             unitPrice: madUnitPrice,
             purchaseDate: effectiveDate,
             paymentMethod,
+            cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
             notes: notes.trim(),
           },
           editingPurchase.id
@@ -345,6 +371,7 @@ export function CustomerDetailModal({
           customerName: customer.name,
           customerPhone: customer.phone,
           paymentMethod,
+          cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
           saleDate: effectiveDate,
           notes: notes.trim(),
           source: 'pos_manual',
@@ -363,6 +390,7 @@ export function CustomerDetailModal({
           unitPrice: convertToMad(customItem.unitPriceDisplay, currency),
           purchaseDate: effectiveDate,
           paymentMethod,
+          cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
           notes: notes.trim(),
         });
       }
@@ -1460,7 +1488,14 @@ export function CustomerDetailModal({
                   </label>
                   <select
                     value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value as PurchasePaymentMethod)}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value as PurchasePaymentMethod;
+                      setPaymentMethod(nextMethod);
+                      setError('');
+                      if (nextMethod === 'card' && !isCardPaymentComplete(cardDetails)) {
+                        setCardModalOpen(true);
+                      }
+                    }}
                     className="min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs text-[#0B1F16] placeholder:text-[#6B8A79] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5] dark:placeholder:text-[#8FB39E] dark:focus:border-[#10B981] dark:focus:bg-[#0D1E16]"
                   >
                     {PAYMENT_METHODS.map((pm) => (
@@ -1471,6 +1506,14 @@ export function CustomerDetailModal({
                   </select>
                 </div>
               </div>
+
+              {paymentMethod === 'card' && (
+                <CardPaymentSummaryBanner
+                  cardDetails={cardDetails}
+                  lang={lang}
+                  onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
 
               {!editingPurchase && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1671,6 +1714,13 @@ export function CustomerDetailModal({
                             <span>{getPaymentMethodLabel(p.paymentMethod, lang)}</span>
                           </div>
 
+                          {p.cardDetails && (
+                            <p className="font-mono-code mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#115E3B] dark:bg-[#132B20] dark:text-[#34D399]">
+                              <CreditCard className="h-3 w-3 shrink-0" />
+                              <span>{formatCardSummaryLine(p.cardDetails)}</span>
+                            </p>
+                          )}
+
                           {p.notes && (
                             <p className="mt-1 text-xs text-[#335947] dark:text-[#9EC0AE]">
                               {p.notes}
@@ -1739,6 +1789,21 @@ export function CustomerDetailModal({
           )}
         </div>
       </div>
+
+      <CardPaymentModal
+        isOpen={cardModalOpen}
+        lang={lang}
+        displayCurrency={currency}
+        amountMad={activePurchaseTotalMad}
+        shopSettings={shopSettings}
+        initialDetails={cardDetails}
+        onClose={() => setCardModalOpen(false)}
+        onConfirm={(details) => {
+          setCardDetails(details);
+          setCardModalOpen(false);
+          setError('');
+        }}
+      />
     </div>
   );
 }

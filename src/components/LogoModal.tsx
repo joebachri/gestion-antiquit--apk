@@ -64,6 +64,7 @@ import { CameraModal } from './CameraModal';
 import { LicenseVendorCard } from './LicenseVendorCard';
 import { MetaAccountCard } from './MetaAccountCard';
 import { PrinterSettingsCard } from './PrinterSettingsCard';
+import { TpeSettingsCard, type TpeDraftValues } from './TpeSettingsCard';
 import { VendorRecoverySettingsCard } from './VendorRecoverySettingsCard';
 import {
   checkForAppUpdate,
@@ -118,6 +119,11 @@ interface LogoModalProps {
   syncDeviceName?: string;
   lastSyncAt?: string;
   autoSyncEnabled?: boolean;
+  tpeProvider?: ShopSettings['tpeProvider'];
+  tpeReaderId?: string;
+  tpeReaderLabel?: string;
+  tpeCurrency?: string;
+  tpeSerialBaudRate?: number;
   metaStatus: MetaAuthStatus;
   authInfo?: AuthSessionInfo;
   warehouses?: Warehouse[];
@@ -194,6 +200,11 @@ export function LogoModal({
   syncDeviceName = '',
   lastSyncAt = '',
   autoSyncEnabled = true,
+  tpeProvider = 'manual_tpe',
+  tpeReaderId = '',
+  tpeReaderLabel = '',
+  tpeCurrency = '',
+  tpeSerialBaudRate = 9600,
   metaStatus,
   authInfo,
   warehouses = [],
@@ -271,6 +282,13 @@ export function LogoModal({
     scannerContinuousScan,
     scannerSerialBaudRate,
   });
+  const [draftTpe, setDraftTpe] = useState<TpeDraftValues>({
+    tpeProvider: tpeProvider || 'manual_tpe',
+    tpeReaderId,
+    tpeReaderLabel,
+    tpeCurrency: (tpeCurrency || currency || 'MAD').toUpperCase(),
+    tpeSerialBaudRate: tpeSerialBaudRate === 115200 ? 115200 : 9600,
+  });
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
   const [restoreError, setRestoreError] = useState('');
   const [backupFolderInfo, setBackupFolderInfo] = useState<{ name: string; nativePath?: string } | null>(null);
@@ -333,6 +351,13 @@ export function LogoModal({
         scannerContinuousScan: scannerContinuousScan !== false,
         scannerSerialBaudRate,
       });
+      setDraftTpe({
+        tpeProvider: tpeProvider || 'manual_tpe',
+        tpeReaderId,
+        tpeReaderLabel,
+        tpeCurrency: (tpeCurrency || currency || 'MAD').toUpperCase(),
+        tpeSerialBaudRate: tpeSerialBaudRate === 115200 ? 115200 : 9600,
+      });
       setPendingRestoreFile(null);
       setRestoreError('');
       setCapacitorFolderInput(getCapacitorBackupFolder());
@@ -378,6 +403,11 @@ export function LogoModal({
     scannerSoundBeep,
     scannerContinuousScan,
     scannerSerialBaudRate,
+    tpeProvider,
+    tpeReaderId,
+    tpeReaderLabel,
+    tpeCurrency,
+    tpeSerialBaudRate,
     syncEnabled,
     autoSyncEnabled,
     syncServerUrl,
@@ -445,6 +475,11 @@ export function LogoModal({
     syncDeviceName: (syncDeviceName || '').trim(),
     autoSyncEnabled: autoSyncEnabled !== false,
     lastSyncAt: lastSyncAt || '',
+    tpeProvider: draftTpe.tpeProvider,
+    tpeReaderId: draftTpe.tpeReaderId.trim(),
+    tpeReaderLabel: draftTpe.tpeReaderLabel.trim(),
+    tpeCurrency: (draftTpe.tpeCurrency || draftCurrency || 'MAD').toUpperCase(),
+    tpeSerialBaudRate: draftTpe.tpeSerialBaudRate === 115200 ? 115200 : 9600,
     ...overrides,
   });
 
@@ -1734,6 +1769,21 @@ export function LogoModal({
               onChange={setDraftScanner}
               onSaveScanner={async (next) => {
                 setDraftScanner(next);
+                await onSave(buildSettingsPayload({ ...next }));
+              }}
+              onNotify={onNotify}
+            />
+          </div>
+
+          {/* Payment Terminal (TPE) Configuration */}
+          <div className="mb-5">
+            <TpeSettingsCard
+              lang={lang}
+              displayCurrency={draftCurrency}
+              value={draftTpe}
+              onChange={setDraftTpe}
+              onSaveTpe={async (next) => {
+                setDraftTpe(next);
                 await onSave(buildSettingsPayload({ ...next }));
               }}
               onNotify={onNotify}

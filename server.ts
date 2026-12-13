@@ -75,6 +75,18 @@ import {
   VENDOR_PUB_PREFIX,
   type LicenseVerifyErrorReason,
 } from './src/utils/vendorRecoveryCrypto.ts';
+import {
+  cancelTpeCharge,
+  getTpeProviderStatus,
+  initiateTpeCharge,
+  isCardDetailsAcceptedServer,
+  listTpeReaders,
+  parseCardDetailsJsonServer,
+  pollTpeCharge,
+  sanitizeCardDetailsServer,
+  type ServerCardTerminalDetails,
+  type ServerTpeProviderKind,
+} from './server/tpe.ts';
 
 interface ProductRow {
   id: string;
@@ -233,6 +245,7 @@ interface SalesInvoiceRow {
   payment_breakdown_json: string;
   payment_details_json?: string;
   payment_details_list_json?: string;
+  card_details_json?: string;
   converted_credit_slip_ids_json?: string;
   sale_date: string;
   notes: string;
@@ -1200,6 +1213,9 @@ if (!salesInvoiceTableColumns.includes('payment_details_json')) {
 if (!salesInvoiceTableColumns.includes('payment_details_list_json')) {
   db.exec("ALTER TABLE sales_invoices ADD COLUMN payment_details_list_json TEXT NOT NULL DEFAULT '[]'");
 }
+if (!salesInvoiceTableColumns.includes('card_details_json')) {
+  db.exec("ALTER TABLE sales_invoices ADD COLUMN card_details_json TEXT NOT NULL DEFAULT '{}'");
+}
 
 const customerTableColumns = (
   db.prepare('PRAGMA table_info(customers)').all() as Array<{ name: string }>
@@ -1252,6 +1268,9 @@ const customerPurchaseColumns = (
 ).map((col) => col.name);
 if (!customerPurchaseColumns.includes('credit_amount')) {
   db.exec('ALTER TABLE customer_purchases ADD COLUMN credit_amount REAL NOT NULL DEFAULT 0');
+}
+if (!customerPurchaseColumns.includes('card_details_json')) {
+  db.exec("ALTER TABLE customer_purchases ADD COLUMN card_details_json TEXT NOT NULL DEFAULT '{}'");
 }
 
 const AUDIT_TABLES = [
@@ -1818,6 +1837,7 @@ interface CustomerPurchaseRow {
   credit_amount: number;
   purchase_date: string;
   payment_method: string;
+  card_details_json?: string;
   notes: string;
   created_at: string;
   created_by_user_id?: string;
@@ -2629,17 +2649,23 @@ function parseInvoiceItemsJson(row: SalesInvoiceRow): SalesInvoiceItem[] {
   ];
 }
 
-function parsePaymentBreakdownJson(rawJson: string | undefined): Array<{ method: string; amount: number }> {
+function parsePaymentBreakdownJson(
+  rawJson: string | undefined
+): Array<{ method: string; amount: number; cardDetails?: ServerCardTerminalDetails }> {
   if (!rawJson || !rawJson.trim().startsWith('[')) return [];
   try {
     const parsed = JSON.parse(rawJson);
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x) => x && typeof x.method === 'string' && Number.isFinite(Number(x.amount)))
-      .map((x) => ({
-        method: String(x.method),
-        amount: Math.round(Number(x.amount) * 100) / 100,
-      }));
+      .map((x) => {
+        const cardDetails = x.method === 'card' ? sanitizeCardDetailsServer(x.cardDetails) : undefined;
+        return {
+          method: String(x.method),
+          amount: Math.round(Number(x.amount) * 100) / 100,
+          ...(cardDetails ? { cardDetails } : {}),
+        };
+      });
   } catch {
     return [];
   }
@@ -2711,6 +2737,7 @@ function mapSalesInvoiceRow(row: SalesInvoiceRow) {
   }
   const paymentDetails = parsePaymentDetailsJson(row.payment_details_json);
   const paymentDetailsList = safeParseJsonArray<TransferPaymentDetails>(row.payment_details_list_json);
+  const cardDetails = parseCardDetailsJsonServer(row.card_details_json);
   return {
     id: row.id,
     invoiceNumber: row.invoice_number,
@@ -2735,6 +2762,7 @@ function mapSalesInvoiceRow(row: SalesInvoiceRow) {
     paymentBreakdown: parsePaymentBreakdownJson(row.payment_breakdown_json),
     paymentDetails,
     paymentDetailsList,
+    ...(cardDetails ? { cardDetails } : {}),
     convertedCreditSlipIds: parseStringArrayJson(row.converted_credit_slip_ids_json),
     saleDate: row.sale_date,
     notes: row.notes || '',
@@ -3372,25 +3400,29 @@ function mapCustomersWithPurchases(rows: CustomerRow[]) {
     'SELECT * FROM customer_credit_transactions WHERE customer_id = ? ORDER BY tx_date DESC, created_at DESC'
   );
   return rows.map((row) => {
-    const purchases = (purchaseStmt.all(row.id) as CustomerPurchaseRow[]).map((p) => ({
-      id: p.id,
-      customerId: p.customer_id,
-      productId: p.product_id || '',
-      productCode: p.product_code,
-      productName: p.product_name,
-      quantity: p.quantity,
-      unitPrice: p.unit_price,
-      totalPrice: p.total_price,
-      creditAmount: Number(p.credit_amount) || 0,
-      purchaseDate: p.purchase_date,
-      paymentMethod: p.payment_method || 'cash',
-      notes: p.notes || '',
-      createdAt: p.created_at,
-      createdByUserId: p.created_by_user_id || '',
-      createdByUserName: p.created_by_user_name || '',
-      branchId: p.branch_id || '',
-      branchName: p.branch_name || '',
-    }));
+    const purchases = (purchaseStmt.all(row.id) as CustomerPurchaseRow[]).map((p) => {
+      const cardDetails = parseCardDetailsJsonServer(p.card_details_json);
+      return {
+        id: p.id,
+        customerId: p.customer_id,
+        productId: p.product_id || '',
+        productCode: p.product_code,
+        productName: p.product_name,
+        quantity: p.quantity,
+        unitPrice: p.unit_price,
+        totalPrice: p.total_price,
+        creditAmount: Number(p.credit_amount) || 0,
+        purchaseDate: p.purchase_date,
+        paymentMethod: p.payment_method || 'cash',
+        ...(cardDetails ? { cardDetails } : {}),
+        notes: p.notes || '',
+        createdAt: p.created_at,
+        createdByUserId: p.created_by_user_id || '',
+        createdByUserName: p.created_by_user_name || '',
+        branchId: p.branch_id || '',
+        branchName: p.branch_name || '',
+      };
+    });
     const gallery = (galleryStmt.all(row.id) as CustomerGalleryRow[]).map((g) => ({
       id: g.id,
       customerId: g.customer_id,
@@ -5025,6 +5057,21 @@ async function startServer() {
     }
     if (routePath === '/sync/lan-status' || routePath === '/sync/lan-config') {
       return Boolean(perms.visibleSections?.settings);
+    }
+    if (routePath === '/tpe/status' || routePath === '/tpe/readers') {
+      return Boolean(
+        perms.canCreateSales ||
+          perms.visibleSections?.caisse ||
+          perms.visibleSections?.settings ||
+          perms.visibleSections?.customers
+      );
+    }
+    if (routePath.startsWith('/tpe/')) {
+      return Boolean(
+        perms.canCreateSales ||
+          perms.visibleSections?.caisse ||
+          perms.visibleSections?.customers
+      );
     }
     if (method === 'GET' && routePath.startsWith('/export/')) {
       return Boolean(
@@ -7724,19 +7771,50 @@ async function startServer() {
         ? body.paymentMethod
         : 'cash';
 
+    const bodyCardDetails = sanitizeCardDetailsServer((body as { cardDetails?: unknown }).cardDetails);
     const cleanBreakdown = Array.isArray(body.paymentBreakdown)
       ? body.paymentBreakdown
-          .filter((entry) => entry && typeof entry.method === 'string' && validPayments.has(entry.method) && Number(entry.amount) > 0)
-          .map((entry) => ({
-            method: String(entry.method),
-            amount: Math.round(Number(entry.amount) * 100) / 100,
-          }))
+          .filter(
+            (entry) =>
+              entry &&
+              typeof entry.method === 'string' &&
+              validPayments.has(entry.method) &&
+              Number(entry.amount) > 0
+          )
+          .map((entry) => {
+            const splitCard =
+              entry.method === 'card'
+                ? sanitizeCardDetailsServer((entry as { cardDetails?: unknown }).cardDetails) || bodyCardDetails
+                : undefined;
+            return {
+              method: String(entry.method),
+              amount: Math.round(Number(entry.amount) * 100) / 100,
+              ...(splitCard ? { cardDetails: splitCard } : {}),
+            };
+          })
       : [];
     const cleanPaymentDetails =
       body.paymentDetails && typeof body.paymentDetails === 'object' ? body.paymentDetails : null;
     const cleanPaymentDetailsList = Array.isArray(body.paymentDetailsList)
       ? body.paymentDetailsList.filter((d) => d && typeof d === 'object')
       : [];
+    const primaryCardDetails =
+      bodyCardDetails || cleanBreakdown.find((b) => b.method === 'card' && b.cardDetails)?.cardDetails;
+
+    if (paymentMethod === 'card') {
+      if (!isCardDetailsAcceptedServer(primaryCardDetails)) {
+        res.status(400).json({ error: 'CARD_PAYMENT_REQUIRED' });
+        return;
+      }
+    } else if (paymentMethod === 'mixed') {
+      const cardSplits = cleanBreakdown.filter((b) => b.method === 'card' && b.amount > 0);
+      for (const cs of cardSplits) {
+        if (!isCardDetailsAcceptedServer(cs.cardDetails || primaryCardDetails)) {
+          res.status(400).json({ error: 'CARD_PAYMENT_REQUIRED' });
+          return;
+        }
+      }
+    }
 
     let customerId = typeof body.customerId === 'string' ? body.customerId.trim() : '';
     let customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
@@ -7849,8 +7927,8 @@ async function startServer() {
           db.prepare(
             `INSERT INTO customer_purchases (
               id, customer_id, product_id, product_code, product_name,
-              quantity, unit_price, total_price, credit_amount, purchase_date, payment_method, notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              quantity, unit_price, total_price, credit_amount, purchase_date, payment_method, card_details_json, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             cpId,
             customerId,
@@ -7863,6 +7941,7 @@ async function startServer() {
             itemCreditMad,
             saleDate,
             paymentMethod,
+            JSON.stringify(primaryCardDetails || {}),
             notes ? `${invoiceNumber} · ${notes}` : invoiceNumber,
             now
           );
@@ -7901,8 +7980,8 @@ async function startServer() {
           customer_id, customer_name, customer_address, customer_phone,
           quantity, unit_price, total_price, purchase_price,
           payment_method, payment_breakdown_json, payment_details_json, payment_details_list_json,
-          converted_credit_slip_ids_json, sale_date, notes, print_count, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 0, ?)`
+          card_details_json, converted_credit_slip_ids_json, sale_date, notes, print_count, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, 0, ?)`
       ).run(
         invoiceId,
         invoiceNumber,
@@ -7927,6 +8006,7 @@ async function startServer() {
         JSON.stringify(finalBreakdown),
         JSON.stringify(cleanPaymentDetails || {}),
         JSON.stringify(cleanPaymentDetailsList),
+        JSON.stringify(primaryCardDetails || {}),
         saleDate,
         notes,
         now
@@ -8446,6 +8526,20 @@ async function startServer() {
       syncDeviceName: map.get('sync_device_name') ?? '',
       lastSyncAt: map.get('last_sync_at') ?? '',
       autoSyncEnabled: map.get('auto_sync_enabled') === '1',
+      tpeProvider: [
+        'manual_tpe',
+        'stripe_terminal',
+        'sumup_cloud',
+        'square_terminal',
+        'concert_serial',
+        'concert_local',
+      ].includes(String(map.get('tpe_provider') || ''))
+        ? (map.get('tpe_provider') as ServerTpeProviderKind)
+        : 'manual_tpe',
+      tpeReaderId: map.get('tpe_reader_id') ?? '',
+      tpeReaderLabel: map.get('tpe_reader_label') ?? '',
+      tpeCurrency: (map.get('tpe_currency') || map.get('currency') || 'MAD').toUpperCase(),
+      tpeSerialBaudRate: Number(map.get('tpe_serial_baud_rate')) === 115200 ? 115200 : 9600,
     };
   };
 
@@ -8517,6 +8611,11 @@ async function startServer() {
       syncDeviceName?: string;
       lastSyncAt?: string;
       autoSyncEnabled?: boolean;
+      tpeProvider?: string;
+      tpeReaderId?: string;
+      tpeReaderLabel?: string;
+      tpeCurrency?: string;
+      tpeSerialBaudRate?: number;
     };
     if (typeof body.customLogo === 'string') {
       db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('custom_logo', ?)").run(body.customLogo);
@@ -8756,7 +8855,117 @@ async function startServer() {
         body.autoSyncEnabled ? '1' : '0'
       );
     }
+    if (
+      typeof body.tpeProvider === 'string' &&
+      [
+        'manual_tpe',
+        'stripe_terminal',
+        'sumup_cloud',
+        'square_terminal',
+        'concert_serial',
+        'concert_local',
+      ].includes(body.tpeProvider)
+    ) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('tpe_provider', ?)").run(
+        body.tpeProvider
+      );
+    }
+    if (typeof body.tpeReaderId === 'string') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('tpe_reader_id', ?)").run(
+        body.tpeReaderId.trim().slice(0, 120)
+      );
+    }
+    if (typeof body.tpeReaderLabel === 'string') {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('tpe_reader_label', ?)").run(
+        body.tpeReaderLabel.trim().slice(0, 120)
+      );
+    }
+    if (typeof body.tpeCurrency === 'string' && body.tpeCurrency.trim()) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('tpe_currency', ?)").run(
+        body.tpeCurrency.trim().toUpperCase().slice(0, 8)
+      );
+    }
+    if (typeof body.tpeSerialBaudRate === 'number' && [9600, 115200].includes(body.tpeSerialBaudRate)) {
+      db.prepare("INSERT OR REPLACE INTO shop_settings (key, value) VALUES ('tpe_serial_baud_rate', ?)").run(
+        String(body.tpeSerialBaudRate)
+      );
+    }
     res.json(buildSettingsPayload());
+  });
+
+  // ===========================================================================
+  // TPE (Payment Terminals) API — Auth & RBAC Protected, SSRF-Safe & PCI-Masked
+  // ===========================================================================
+  app.get('/api/tpe/status', (_req: Request, res: Response) => {
+    res.json(getTpeProviderStatus());
+  });
+
+  app.get('/api/tpe/readers', async (req: Request, res: Response) => {
+    const provider = String(req.query.provider || 'manual_tpe') as ServerTpeProviderKind;
+    try {
+      const readers = await listTpeReaders(provider);
+      res.json({ readers });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch TPE readers',
+      });
+    }
+  });
+
+  app.post('/api/tpe/charge', async (req: Request, res: Response) => {
+    const body = req.body as {
+      provider?: string;
+      amount?: number;
+      currency?: string;
+      readerId?: string;
+    };
+    const provider = String(body?.provider || '') as ServerTpeProviderKind;
+    const amount = Number(body?.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ error: 'Invalid TPE charge amount' });
+      return;
+    }
+    try {
+      const session = await initiateTpeCharge({
+        provider,
+        amount,
+        currency: typeof body.currency === 'string' && body.currency.trim() ? body.currency.trim() : 'EUR',
+        readerId: typeof body.readerId === 'string' ? body.readerId.trim() : undefined,
+      });
+      res.json(session);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to start TPE charge',
+      });
+    }
+  });
+
+  app.get('/api/tpe/charge/:sessionId', async (req: Request, res: Response) => {
+    try {
+      const session = await pollTpeCharge(String(req.params.sessionId || ''));
+      res.json(session);
+    } catch (err) {
+      res.status(404).json({
+        error: err instanceof Error ? err.message : 'TPE session not found',
+      });
+    }
+  });
+
+  app.post('/api/tpe/cancel', async (req: Request, res: Response) => {
+    const body = req.body as { sessionId?: string };
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId is required' });
+      return;
+    }
+    try {
+      const session = await cancelTpeCharge(sessionId);
+      res.json(session);
+    } catch (err) {
+      res.status(404).json({
+        error: err instanceof Error ? err.message : 'TPE session not found',
+      });
+    }
   });
 
   const collectFullBackupPayload = (uiPreferences?: {
@@ -9110,8 +9319,8 @@ async function startServer() {
         `INSERT INTO customer_purchases (
           id, customer_id, product_id, product_code, product_name,
           quantity, unit_price, total_price, credit_amount, purchase_date,
-          payment_method, notes, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          payment_method, card_details_json, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insertCustomerGallery = db.prepare(
         `INSERT INTO customer_gallery (id, customer_id, title, source, source_url, image_data, created_at)
@@ -9153,6 +9362,7 @@ async function startServer() {
         );
         for (const cp of c.purchases || []) {
           if (!cp || typeof cp !== 'object') continue;
+          const sanitizedPurchaseCard = sanitizeCardDetailsServer((cp as { cardDetails?: unknown }).cardDetails);
           insertCustomerPurchase.run(
             ensureUnique(usedCustPurchaseIds, cp.id, 'cp'),
             cId,
@@ -9165,6 +9375,7 @@ async function startServer() {
             safeNum(cp.creditAmount, 0),
             safeStr(cp.purchaseDate, now.slice(0, 10)) || now.slice(0, 10),
             safeStr(cp.paymentMethod, 'cash') || 'cash',
+            JSON.stringify(sanitizedPurchaseCard || {}),
             safeStr(cp.notes),
             safeStr(cp.createdAt, now) || now
           );
@@ -9306,11 +9517,22 @@ async function startServer() {
           customer_id, customer_name, customer_address, customer_phone,
           quantity, unit_price, total_price, purchase_price,
           payment_method, payment_breakdown_json, payment_details_json, payment_details_list_json,
-          converted_credit_slip_ids_json, sale_date, notes, print_count, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          card_details_json, converted_credit_slip_ids_json, sale_date, notes, print_count, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const inv of payload.salesInvoices || []) {
         if (!inv || typeof inv !== 'object') continue;
+        const sanitizedInvCard = sanitizeCardDetailsServer((inv as { cardDetails?: unknown }).cardDetails);
+        const sanitizedBreakdown = Array.isArray(inv.paymentBreakdown)
+          ? inv.paymentBreakdown.map((b) =>
+              b && typeof b === 'object' && (b as { method?: string }).method === 'card'
+                ? {
+                    ...(b as unknown as Record<string, unknown>),
+                    cardDetails: sanitizeCardDetailsServer((b as { cardDetails?: unknown }).cardDetails),
+                  }
+                : b
+            )
+          : [];
         insertInvoice.run(
           ensureUnique(usedInvIds, inv.id, 'inv'),
           ensureUnique(usedInvNums, inv.invoiceNumber, 'FAC'),
@@ -9332,9 +9554,10 @@ async function startServer() {
           safeNum(inv.totalPrice, 0),
           safeNum(inv.purchasePrice, 0),
           safeStr(inv.paymentMethod, 'cash') || 'cash',
-          JSON.stringify(Array.isArray(inv.paymentBreakdown) ? inv.paymentBreakdown : []),
+          JSON.stringify(sanitizedBreakdown),
           JSON.stringify(inv.paymentDetails && typeof inv.paymentDetails === 'object' ? inv.paymentDetails : {}),
           JSON.stringify(Array.isArray(inv.paymentDetailsList) ? inv.paymentDetailsList : []),
+          JSON.stringify(sanitizedInvCard || {}),
           JSON.stringify(Array.isArray(inv.convertedCreditSlipIds) ? inv.convertedCreditSlipIds : []),
           safeStr(inv.saleDate, now.slice(0, 10)) || now.slice(0, 10),
           safeStr(inv.notes),
@@ -11258,6 +11481,7 @@ async function startServer() {
       creditAmount?: number;
       purchaseDate?: string;
       paymentMethod?: string;
+      cardDetails?: unknown;
       notes?: string;
     };
     const productName = typeof body?.productName === 'string' ? body.productName.trim() : '';
@@ -11294,6 +11518,11 @@ async function startServer() {
       typeof body.paymentMethod === 'string' && validPayments.has(body.paymentMethod)
         ? body.paymentMethod
         : 'cash';
+    const sanitizedCard = paymentMethod === 'card' ? sanitizeCardDetailsServer(body.cardDetails) : undefined;
+    if (paymentMethod === 'card' && !isCardDetailsAcceptedServer(sanitizedCard)) {
+      res.status(400).json({ error: 'CARD_PAYMENT_REQUIRED' });
+      return;
+    }
     const creditAmount =
       paymentMethod === 'credit'
         ? totalPrice
@@ -11302,8 +11531,8 @@ async function startServer() {
     db.prepare(
       `INSERT INTO customer_purchases (
         id, customer_id, product_id, product_code, product_name,
-        quantity, unit_price, total_price, credit_amount, purchase_date, payment_method, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        quantity, unit_price, total_price, credit_amount, purchase_date, payment_method, card_details_json, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       customer.id,
@@ -11316,6 +11545,7 @@ async function startServer() {
       creditAmount,
       purchaseDate,
       paymentMethod,
+      JSON.stringify(sanitizedCard || {}),
       typeof body.notes === 'string' ? body.notes.trim() : '',
       now
     );
@@ -11350,6 +11580,7 @@ async function startServer() {
       creditAmount?: number;
       purchaseDate?: string;
       paymentMethod?: string;
+      cardDetails?: unknown;
       notes?: string;
     };
     const productName = typeof body?.productName === 'string' ? body.productName.trim() : '';
@@ -11384,6 +11615,14 @@ async function startServer() {
       typeof body.paymentMethod === 'string' && validPayments.has(body.paymentMethod)
         ? body.paymentMethod
         : existingPurchase.payment_method;
+    const sanitizedCard =
+      paymentMethod === 'card'
+        ? sanitizeCardDetailsServer(body.cardDetails) || parseCardDetailsJsonServer(existingPurchase.card_details_json)
+        : undefined;
+    if (paymentMethod === 'card' && !isCardDetailsAcceptedServer(sanitizedCard)) {
+      res.status(400).json({ error: 'CARD_PAYMENT_REQUIRED' });
+      return;
+    }
     const creditAmount =
       paymentMethod === 'credit'
         ? totalPrice
@@ -11394,7 +11633,7 @@ async function startServer() {
       `UPDATE customer_purchases SET
         product_id = ?, product_code = ?, product_name = ?,
         quantity = ?, unit_price = ?, total_price = ?, credit_amount = ?,
-        purchase_date = ?, payment_method = ?, notes = ?
+        purchase_date = ?, payment_method = ?, card_details_json = ?, notes = ?
        WHERE id = ? AND customer_id = ?`
     ).run(
       typeof body.productId === 'string' ? body.productId.trim() : '',
@@ -11406,6 +11645,7 @@ async function startServer() {
       creditAmount,
       purchaseDate,
       paymentMethod,
+      JSON.stringify(sanitizedCard || {}),
       typeof body.notes === 'string' ? body.notes.trim() : '',
       req.params.purchaseId,
       req.params.id

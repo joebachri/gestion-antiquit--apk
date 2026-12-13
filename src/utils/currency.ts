@@ -1,4 +1,5 @@
 export const SUPPORTED_CURRENCIES = ['MAD', 'DH', 'EUR', 'USD', 'TND', 'DZD'] as const;
+export const TPE_SUPPORTED_CURRENCIES = ['EUR', 'USD', 'GBP', 'CAD', 'CHF', 'MAD', 'TND', 'DZD'] as const;
 
 // Fixed commercial rates relative to 1 MAD:
 // 100 MAD = 100 DH = 10 USD = 10 EUR (stable, independent of market fluctuations)
@@ -7,6 +8,9 @@ export const FIXED_RATES_FROM_MAD: Record<string, number> = {
   DH: 1,
   USD: 0.1,
   EUR: 0.1,
+  GBP: 0.08,
+  CAD: 0.14,
+  CHF: 0.09,
   TND: 0.3,
   DZD: 13.5,
 };
@@ -21,7 +25,7 @@ export function getExchangeRates(): Record<string, number> {
 
 export function setExchangeRates(nextRates: Record<string, number>): void {
   const merged: Record<string, number> = { ...FIXED_RATES_FROM_MAD };
-  for (const code of SUPPORTED_CURRENCIES) {
+  for (const code of Object.keys(FIXED_RATES_FROM_MAD)) {
     const val = Number(nextRates[code]);
     if (Number.isFinite(val) && val > 0) {
       merged[code] = val;
@@ -53,4 +57,18 @@ export function convertToMad(amountInCurrency: number, sourceCurrency: string): 
   const val = Number(amountInCurrency) || 0;
   const rate = getRateFromMad(sourceCurrency);
   return roundCurrencyAmount(val / rate);
+}
+
+export function convertBetweenCurrencies(
+  amount: number,
+  fromCurrency: string,
+  toCurrency: string
+): number {
+  const from = (fromCurrency || 'MAD').toUpperCase();
+  const to = (toCurrency || 'MAD').toUpperCase();
+  if (from === to || (from === 'DH' && to === 'MAD') || (from === 'MAD' && to === 'DH')) {
+    return roundCurrencyAmount(Number(amount) || 0);
+  }
+  const inMad = convertToMad(Number(amount) || 0, from);
+  return convertFromMad(inMad, to);
 }

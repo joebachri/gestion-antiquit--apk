@@ -115,6 +115,75 @@ export interface ShopSettings {
   syncDeviceName?: string;
   lastSyncAt?: string;
   autoSyncEnabled?: boolean;
+  tpeProvider?: TpeProviderKind;
+  tpeReaderId?: string;
+  tpeReaderLabel?: string;
+  tpeCurrency?: string;
+  tpeSerialBaudRate?: number;
+}
+
+export type CardTransactionStatus = 'accepted' | 'declined' | 'pending' | 'cancelled';
+
+export type CardBrand =
+  | 'visa'
+  | 'mastercard'
+  | 'cb'
+  | 'amex'
+  | 'maestro'
+  | 'discover'
+  | 'diners'
+  | 'unionpay'
+  | 'other';
+
+export type TpeProviderKind =
+  | 'manual_tpe'
+  | 'stripe_terminal'
+  | 'sumup_cloud'
+  | 'square_terminal'
+  | 'concert_serial'
+  | 'concert_local';
+
+export interface CardTerminalDetails {
+  status: CardTransactionStatus;
+  authorizationCode: string;
+  transactionReference: string;
+  cardBrand: CardBrand;
+  cardBrandLabel?: string;
+  maskedPanLast4: string;
+  terminalId?: string;
+  provider?: TpeProviderKind;
+  aid?: string;
+  capturedAt?: string;
+}
+
+export interface TpeReaderInfo {
+  id: string;
+  label: string;
+  provider: TpeProviderKind;
+  status: 'online' | 'offline' | 'unknown';
+  serialNumber?: string;
+}
+
+export interface TpeProviderAvailability {
+  provider: TpeProviderKind;
+  configured: boolean;
+  label: string;
+  mode: 'cloud' | 'serial' | 'lan' | 'manual';
+}
+
+export interface TpeStatusResponse {
+  providers: TpeProviderAvailability[];
+  webSerialSupported?: boolean;
+}
+
+export interface TpeChargeSession {
+  sessionId: string;
+  provider: TpeProviderKind;
+  status: CardTransactionStatus;
+  amount: number;
+  currency: string;
+  cardDetails?: CardTerminalDetails;
+  errorMessage?: string;
 }
 
 export interface ProductPayload {
@@ -195,6 +264,7 @@ export type PosDocumentType = 'bl' | 'facture';
 export interface PosPaymentSplit {
   method: Exclude<PurchasePaymentMethod, 'mixed'>;
   amount: number;
+  cardDetails?: CardTerminalDetails;
 }
 
 export interface PosSummary {
@@ -248,6 +318,7 @@ export interface PosInvoice {
   paymentBreakdown?: PosPaymentSplit[];
   paymentDetails?: TransferPaymentDetails;
   paymentDetailsList?: TransferPaymentDetails[];
+  cardDetails?: CardTerminalDetails;
   saleDate: string;
   notes: string;
   printCount?: number;
@@ -280,6 +351,7 @@ export interface PosSalePayload {
   paymentInstruments?: PosSaleInstrumentInput[];
   paymentDetails?: TransferPaymentDetails;
   paymentDetailsList?: TransferPaymentDetails[];
+  cardDetails?: CardTerminalDetails;
   documentType?: PosDocumentType;
   blNumber?: string;
   saleDate?: string;
@@ -513,6 +585,7 @@ export interface CustomerPurchase {
   creditAmount?: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  cardDetails?: CardTerminalDetails;
   notes: string;
   createdAt: string;
   createdByUserId?: string;
@@ -589,6 +662,7 @@ export interface CustomerPurchasePayload {
   creditAmount?: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  cardDetails?: CardTerminalDetails;
   notes: string;
 }
 
