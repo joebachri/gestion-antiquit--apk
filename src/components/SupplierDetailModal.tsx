@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import type {
   Language,
+  PaymentTransferDetails,
+  PosPaymentSplit,
   Product,
   PurchasePaymentMethod,
   Supplier,
@@ -36,6 +38,14 @@ import {
   getCustomerWebsiteUrl,
 } from '../utils/socialLinks';
 import { getPaymentMethodLabel } from './CustomerDetailModal';
+import {
+  isTransferDetailsComplete,
+  isTransferOrAgencyMethod,
+  normalizeTransferDetails,
+  PaymentTransferDetailsModal,
+  PaymentTransferSummaryBanner,
+  type TransferOrAgencyMethod,
+} from './PaymentTransferDetailsModal';
 import { getSupplierCategoryLabel } from './SupplierFormModal';
 import { SupplierGallerySection } from './SupplierGallerySection';
 
@@ -60,18 +70,31 @@ interface SupplierDetailModalProps {
   onDeleteGalleryImage: (supplierId: string, imageId: string) => Promise<void>;
 }
 
-const PAYMENT_METHODS: PurchasePaymentMethod[] = [
+const COMBINABLE_METHODS: Array<Exclude<PurchasePaymentMethod, 'mixed'>> = [
   'cash',
-  'transfer',
-  'check',
-  'card',
   'wafacash',
   'cashplus',
   'chaabicash',
   'baridcash',
   'damancash',
+  'transfer',
+  'card',
+  'credit',
   'other',
 ];
+
+const PAYMENT_METHODS: PurchasePaymentMethod[] = [...COMBINABLE_METHODS, 'mixed'];
+
+type SplitAmountsState = Record<string, string>;
+type TransferDetailsMap = Partial<Record<TransferOrAgencyMethod, PaymentTransferDetails>>;
+
+function createEmptySplitAmounts(): SplitAmountsState {
+  const next: SplitAmountsState = {};
+  for (const m of COMBINABLE_METHODS) {
+    next[m] = '';
+  }
+  return next;
+}
 
 export function SupplierDetailModal({
   supplier,
@@ -102,6 +125,14 @@ export function SupplierDetailModal({
   const [unitCost, setUnitCost] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [splitAmounts, setSplitAmounts] = useState<SplitAmountsState>(() =>
+    createEmptySplitAmounts()
+  );
+  const [transferDetailsByMethod, setTransferDetailsByMethod] = useState<TransferDetailsMap>({});
+  const [transferModalTarget, setTransferModalTarget] = useState<{
+    method: TransferOrAgencyMethod;
+    amountDisplay: number;
+  } | null>(null);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -120,6 +151,9 @@ export function SupplierDetailModal({
     setUnitCost('');
     setPurchaseDate(new Date().toISOString().slice(0, 10));
     setPaymentMethod('cash');
+    setSplitAmounts(createEmptySplitAmounts());
+    setTransferDetailsByMethod({});
+    setTransferModalTarget(null);
     setNotes('');
     setError('');
   };
@@ -128,6 +162,7 @@ export function SupplierDetailModal({
     if (!supplier) {
       setFormOpen(false);
       setPendingDeletePurchaseId(null);
+      setTransferModalTarget(null);
       return;
     }
     setPendingDeletePurchaseId(null);
@@ -165,10 +200,96 @@ export function SupplierDetailModal({
     setQuantity(String(purchase.quantity || 1));
     setUnitCost(String(convertFromMad(purchase.unitCost, currency)));
     setPurchaseDate(purchase.purchaseDate || new Date().toISOString().slice(0, 10));
-    setPaymentMethod(purchase.paymentMethod || 'cash');
+    const nextMethod = (purchase.paymentMethod || 'cash') as PurchasePaymentMethod;
+    setPaymentMethod(nextMethod);
+
+    const nextSplits = createEmptySplitAmounts();
+    const nextTransferMap: TransferDetailsMap = {};
+
+    if (Array.isArray(purchase.paymentBreakdown) && purchase.paymentBreakdown.length > 0) {
+      for (const sp of purchase.paymentBreakdown) {
+        const amtDisplay = convertFromMad(Number(sp.amount) || 0, currency);
+        if (amtDisplay > 0) {
+          nextSplits[sp.method] = String(Math.round(amtDisplay * 100) / 100);
+        }
+        if (isTransferOrAgencyMethod(sp.method) && sp.transferDetails) {
+          const normalized = normalizeTransferDetails(sp.transferDetails, sp.method);
+          if (normalized) {
+            nextTransferMap[sp.method] = normalized;
+          }
+        }
+      }
+    }
+
+    if (purchase.paymentDetails) {
+      const inferredMethod =
+        purchase.paymentDetails.method && isTransferOrAgencyMethod(purchase.paymentDetails.method)
+          ? purchase.paymentDetails.method
+          : isTransferOrAgencyMethod(nextMethod)
+          ? nextMethod
+          : undefined;
+      if (inferredMethod && !nextTransferMap[inferredMethod]) {
+        const normalized = normalizeTransferDetails(purchase.paymentDetails, inferredMethod);
+        if (normalized) {
+          nextTransferMap[inferredMethod] = normalized;
+        }
+      }
+    }
+
+    setSplitAmounts(nextSplits);
+    setTransferDetailsByMethod(nextTransferMap);
+    setTransferModalTarget(null);
     setNotes(purchase.notes || '');
     setError('');
     setFormOpen(true);
+  };
+
+  const liveLineTotalDisplay =
+    Math.round(
+      Math.max(1, Math.floor(Number(quantity) || 1)) * Math.max(0, Number(unitCost) || 0) * 100
+    ) / 100;
+
+  const splitSumDisplay = COMBINABLE_METHODS.reduce(
+    (sum, m) => sum + Math.max(0, Number(splitAmounts[m]) || 0),
+    0
+  );
+  const activeSplitCount = COMBINABLE_METHODS.filter(
+    (m) => Math.max(0, Number(splitAmounts[m]) || 0) > 0
+  ).length;
+  const splitRemainingDisplay = Math.round((liveLineTotalDisplay - splitSumDisplay) * 100) / 100;
+  const isSplitBalanced = Math.abs(splitRemainingDisplay) <= 0.05 && activeSplitCount >= 2;
+
+  const openTransferModal = (method: TransferOrAgencyMethod, amountDisplay: number) => {
+    setTransferModalTarget({ method, amountDisplay });
+  };
+
+  const handlePaymentMethodChange = (nextMethod: PurchasePaymentMethod) => {
+    setPaymentMethod(nextMethod);
+    setError('');
+    if (
+      isTransferOrAgencyMethod(nextMethod) &&
+      !isTransferDetailsComplete(transferDetailsByMethod[nextMethod])
+    ) {
+      openTransferModal(nextMethod, liveLineTotalDisplay);
+    }
+  };
+
+  const handleFillSplitRemaining = (method: Exclude<PurchasePaymentMethod, 'mixed'>) => {
+    const current = Math.max(0, Number(splitAmounts[method]) || 0);
+    const otherSum = splitSumDisplay - current;
+    const fill = Math.max(0, Math.round((liveLineTotalDisplay - otherSum) * 100) / 100);
+    setSplitAmounts((prev) => ({
+      ...prev,
+      [method]: fill > 0 ? String(fill) : '',
+    }));
+    setError('');
+    if (
+      fill > 0 &&
+      isTransferOrAgencyMethod(method) &&
+      !isTransferDetailsComplete(transferDetailsByMethod[method])
+    ) {
+      openTransferModal(method, fill);
+    }
   };
 
   const handleSubmitPurchase = async (e: React.FormEvent) => {
@@ -181,6 +302,61 @@ export function SupplierDetailModal({
     const displayUnitCost = Math.max(0, Number(unitCost) || 0);
     const madUnitCost = convertToMad(displayUnitCost, currency);
     const matchedWh = warehouses.find((w) => w.id === warehouseId);
+
+    let payloadBreakdown: PosPaymentSplit[] | undefined;
+    let payloadPaymentDetails: PaymentTransferDetails | undefined;
+
+    if (paymentMethod === 'mixed') {
+      const activeEntries = COMBINABLE_METHODS.map((m) => ({
+        method: m,
+        amountDisplay: Math.max(0, Number(splitAmounts[m]) || 0),
+      })).filter((x) => x.amountDisplay > 0);
+
+      if (activeEntries.length < 2) {
+        setError(t.paymentMixedMinTwoError);
+        return;
+      }
+
+      if (Math.abs(splitRemainingDisplay) > 0.05) {
+        setError(t.paymentMixedTotalMismatchError);
+        return;
+      }
+
+      for (const entry of activeEntries) {
+        if (isTransferOrAgencyMethod(entry.method)) {
+          const details = transferDetailsByMethod[entry.method];
+          if (!isTransferDetailsComplete(details)) {
+            setError(`${t.paymentTransferRequiredForSaveError} ${getPaymentMethodLabel(entry.method, lang)}`);
+            openTransferModal(entry.method, entry.amountDisplay);
+            return;
+          }
+        }
+      }
+
+      payloadBreakdown = activeEntries.map((entry) => {
+        const cleanDetails = isTransferOrAgencyMethod(entry.method)
+          ? normalizeTransferDetails(transferDetailsByMethod[entry.method], entry.method)
+          : undefined;
+        return {
+          method: entry.method,
+          amount: Math.round(convertToMad(entry.amountDisplay, currency) * 100) / 100,
+          ...(cleanDetails ? { transferDetails: cleanDetails } : {}),
+        };
+      });
+
+      const firstTransferSplit = payloadBreakdown.find((sp) => sp.transferDetails);
+      if (firstTransferSplit?.transferDetails) {
+        payloadPaymentDetails = firstTransferSplit.transferDetails;
+      }
+    } else if (isTransferOrAgencyMethod(paymentMethod)) {
+      const details = transferDetailsByMethod[paymentMethod];
+      if (!isTransferDetailsComplete(details)) {
+        setError(`${t.paymentTransferRequiredForSaveError} ${getPaymentMethodLabel(paymentMethod, lang)}`);
+        openTransferModal(paymentMethod, liveLineTotalDisplay);
+        return;
+      }
+      payloadPaymentDetails = normalizeTransferDetails(details, paymentMethod);
+    }
 
     setSaving(true);
     setError('');
@@ -198,6 +374,8 @@ export function SupplierDetailModal({
           unitCost: madUnitCost,
           purchaseDate: purchaseDate || new Date().toISOString().slice(0, 10),
           paymentMethod,
+          paymentBreakdown: payloadBreakdown,
+          paymentDetails: payloadPaymentDetails,
           notes: notes.trim(),
         },
         editingPurchase?.id
@@ -211,8 +389,11 @@ export function SupplierDetailModal({
     }
   };
 
-  const liveLineTotalDisplay =
-    Math.max(1, Math.floor(Number(quantity) || 1)) * Math.max(0, Number(unitCost) || 0);
+  const selectorMethods: PurchasePaymentMethod[] =
+    editingPurchase?.paymentMethod &&
+    !PAYMENT_METHODS.includes(editingPurchase.paymentMethod)
+      ? [...PAYMENT_METHODS, editingPurchase.paymentMethod]
+      : PAYMENT_METHODS;
 
   return (
     <div
@@ -622,17 +803,130 @@ export function SupplierDetailModal({
                         </label>
                         <select
                           value={paymentMethod}
-                          onChange={(e) => setPaymentMethod(e.target.value as PurchasePaymentMethod)}
+                          onChange={(e) =>
+                            handlePaymentMethodChange(e.target.value as PurchasePaymentMethod)
+                          }
                           className="min-h-[42px] w-full rounded-xl border border-[#DCE7E0] bg-white px-3 text-xs text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#F2F9F5]"
                         >
-                          {PAYMENT_METHODS.map((pm) => (
+                          {selectorMethods.map((pm) => (
                             <option key={pm} value={pm}>
-                              {getPaymentMethodLabel(pm, lang)}
+                              {pm === 'mixed' ? t.paymentMixed : getPaymentMethodLabel(pm, lang)}
                             </option>
                           ))}
                         </select>
                       </div>
                     </div>
+
+                    {paymentMethod !== 'mixed' && isTransferOrAgencyMethod(paymentMethod) && (
+                      <PaymentTransferSummaryBanner
+                        method={paymentMethod}
+                        details={transferDetailsByMethod[paymentMethod]}
+                        lang={lang}
+                        onEdit={() => openTransferModal(paymentMethod, liveLineTotalDisplay)}
+                      />
+                    )}
+
+                    {paymentMethod === 'mixed' && (
+                      <div className="space-y-2.5 rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                        {COMBINABLE_METHODS.map((method) => {
+                          const needsTransferDetails = isTransferOrAgencyMethod(method);
+                          const amtNum = Math.max(0, Number(splitAmounts[method]) || 0);
+                          const savedDetails = needsTransferDetails
+                            ? transferDetailsByMethod[method]
+                            : undefined;
+                          const detailsComplete = needsTransferDetails
+                            ? isTransferDetailsComplete(savedDetails)
+                            : false;
+                          const showBanner = needsTransferDetails && (amtNum > 0 || Boolean(savedDetails));
+                          const label = getPaymentMethodLabel(method, lang);
+
+                          return (
+                            <div key={method} className="space-y-1.5">
+                              <div className="flex items-center gap-2">
+                                {needsTransferDetails ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openTransferModal(method, amtNum)}
+                                    className={`inline-flex min-h-[40px] w-36 shrink-0 items-center justify-between gap-1.5 rounded-xl border px-2.5 text-start text-xs font-bold transition-colors ${
+                                      detailsComplete
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                        : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#0B1F16] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#102119] dark:text-[#F2F9F5]'
+                                    }`}
+                                  >
+                                    <span className="truncate">{label}</span>
+                                    {detailsComplete ? (
+                                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                                    ) : (
+                                      <Edit3 className="h-3.5 w-3.5 shrink-0 text-[#335947] dark:text-[#9EC0AE]" />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="w-36 shrink-0 truncate px-1 text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                                    {label}
+                                  </span>
+                                )}
+
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={splitAmounts[method] ?? ''}
+                                  onChange={(e) =>
+                                    setSplitAmounts((prev) => ({
+                                      ...prev,
+                                      [method]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="0.00"
+                                  className="tabular-nums min-h-[40px] flex-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-end text-xs font-bold text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                                />
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleFillSplitRemaining(method)}
+                                  className="min-h-[40px] shrink-0 rounded-xl border border-[#115E3B]/35 bg-[#ECF7F1] px-2.5 text-[11px] font-bold text-[#115E3B] hover:bg-[#DCF0E4] dark:border-[#10B981]/35 dark:bg-[#132B20] dark:text-[#34D399]"
+                                >
+                                  {t.paymentMixedFillRemainder}
+                                </button>
+                              </div>
+
+                              {showBanner && (
+                                <PaymentTransferSummaryBanner
+                                  compact
+                                  method={method}
+                                  details={savedDetails}
+                                  lang={lang}
+                                  onEdit={() => openTransferModal(method, amtNum)}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE7E0] pt-2.5 text-xs font-bold dark:border-[#1E3A2D]">
+                          <span className="text-[#335947] dark:text-[#9EC0AE]">
+                            {t.paymentMixedActiveCountLabel} :{' '}
+                            <span className="tabular-nums text-[#0B1F16] dark:text-[#F2F9F5]">
+                              {formatNumber(activeSplitCount, lang)}
+                            </span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[#335947] dark:text-[#9EC0AE]">
+                              {t.posSplitRemaining}
+                            </span>
+                            <span
+                              className={`tabular-nums ${
+                                isSplitBalanced
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }`}
+                            >
+                              {formatNumber(splitRemainingDisplay, lang)} {currency}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                       <div className="sm:col-span-2">
@@ -729,6 +1023,66 @@ export function SupplierDetailModal({
                                 )}
                               </div>
 
+                              {p.paymentBreakdown && p.paymentBreakdown.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                  {p.paymentBreakdown.map((sp, idx) => {
+                                    const td = sp.transferDetails
+                                      ? normalizeTransferDetails(
+                                          sp.transferDetails,
+                                          isTransferOrAgencyMethod(sp.method) ? sp.method : undefined
+                                        )
+                                      : undefined;
+                                    return (
+                                      <span
+                                        key={`${p.id}-split-${sp.method}-${idx}`}
+                                        className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2 py-0.5 text-[11px] font-medium text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#102119] dark:text-[#F2F9F5]"
+                                      >
+                                        <span className="font-bold text-[#115E3B] dark:text-[#34D399]">
+                                          {getPaymentMethodLabel(sp.method, lang)}:
+                                        </span>
+                                        <span className="tabular-nums font-semibold">
+                                          {formatCurrency(sp.amount, currency, lang)}
+                                        </span>
+                                        {td && (
+                                          <span className="text-[#335947] dark:text-[#9EC0AE]">
+                                            ({td.depositNumber ? `#${td.depositNumber}` : ''}
+                                            {td.name ? ` · ${td.name}` : ''}
+                                            {td.phone ? ` · ${td.phone}` : ''}
+                                            {td.address ? ` · ${td.address}` : ''})
+                                          </span>
+                                        )}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {(!p.paymentBreakdown || p.paymentBreakdown.length === 0) &&
+                                p.paymentDetails &&
+                                (() => {
+                                  const td = normalizeTransferDetails(
+                                    p.paymentDetails,
+                                    isTransferOrAgencyMethod(p.paymentMethod)
+                                      ? p.paymentMethod
+                                      : undefined
+                                  );
+                                  if (!td) return null;
+                                  return (
+                                    <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                                      <span className="font-mono-code font-bold">
+                                        #{td.depositNumber}
+                                      </span>
+                                      <span>· {td.name}</span>
+                                      {td.phone && (
+                                        <span dir="ltr" className="tabular-nums">
+                                          · {td.phone}
+                                        </span>
+                                      )}
+                                      {td.address && <span>· {td.address}</span>}
+                                    </div>
+                                  );
+                                })()}
+
                               {p.notes && (
                                 <p className="mt-1 text-xs text-[#335947] dark:text-[#9EC0AE]">
                                   {p.notes}
@@ -797,6 +1151,32 @@ export function SupplierDetailModal({
           )}
         </div>
       </div>
+      <PaymentTransferDetailsModal
+        open={Boolean(transferModalTarget)}
+        method={transferModalTarget?.method || 'transfer'}
+        amountDisplay={transferModalTarget?.amountDisplay || 0}
+        currency={currency}
+        lang={lang}
+        initialDetails={
+          transferModalTarget ? transferDetailsByMethod[transferModalTarget.method] : undefined
+        }
+        supplierPrefill={{
+          name: supplier.name,
+          address: supplier.address,
+          city: supplier.city,
+          phone: supplier.phone,
+        }}
+        onSave={(details) => {
+          if (!transferModalTarget) return;
+          setTransferDetailsByMethod((prev) => ({
+            ...prev,
+            [transferModalTarget.method]: details,
+          }));
+          setTransferModalTarget(null);
+          setError('');
+        }}
+        onCancel={() => setTransferModalTarget(null)}
+      />
     </div>
   );
 }

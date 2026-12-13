@@ -128,6 +128,7 @@ export function getPaymentMethodLabel(method: PurchasePaymentMethod, lang: Langu
   if (method === 'baridcash') return t.paymentBaridcash;
   if (method === 'damancash') return t.paymentDamancash;
   if (method === 'credit') return t.paymentCredit;
+  if (method === 'mixed') return t.paymentMixedShort;
   return t.paymentOther;
 }
 

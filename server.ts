@@ -20,6 +20,8 @@ import type {
   LicenseInfo,
   LicensePlanKind,
   LicenseStatusKind,
+  PaymentTransferDetails,
+  PosPaymentSplit,
   SecurityActiveSession,
   SecurityEvent,
   SecurityLockoutEntry,
@@ -474,6 +476,8 @@ interface SupplierPurchaseRow {
   total_cost: number;
   purchase_date: string;
   payment_method: string;
+  payment_breakdown_json?: string;
+  payment_details_json?: string;
   notes: string;
   created_at: string;
   created_by_user_id?: string;
@@ -841,6 +845,8 @@ db.exec(`
     total_cost REAL NOT NULL DEFAULT 0,
     purchase_date TEXT NOT NULL,
     payment_method TEXT NOT NULL DEFAULT 'cash',
+    payment_breakdown_json TEXT NOT NULL DEFAULT '[]',
+    payment_details_json TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE CASCADE
@@ -1271,6 +1277,16 @@ if (!customerPurchaseColumns.includes('credit_amount')) {
 }
 if (!customerPurchaseColumns.includes('card_details_json')) {
   db.exec("ALTER TABLE customer_purchases ADD COLUMN card_details_json TEXT NOT NULL DEFAULT '{}'");
+}
+
+const supplierPurchaseColumns = (
+  db.prepare('PRAGMA table_info(supplier_purchases)').all() as Array<{ name: string }>
+).map((col) => col.name);
+if (!supplierPurchaseColumns.includes('payment_breakdown_json')) {
+  db.exec("ALTER TABLE supplier_purchases ADD COLUMN payment_breakdown_json TEXT NOT NULL DEFAULT '[]'");
+}
+if (!supplierPurchaseColumns.includes('payment_details_json')) {
+  db.exec("ALTER TABLE supplier_purchases ADD COLUMN payment_details_json TEXT NOT NULL DEFAULT ''");
 }
 
 const AUDIT_TABLES = [
@@ -2526,27 +2542,36 @@ function mapSuppliersWithPurchases(rows: SupplierRow[]) {
     'SELECT * FROM supplier_gallery WHERE supplier_id = ? ORDER BY created_at DESC'
   );
   return rows.map((row) => {
-    const purchases = (purchaseStmt.all(row.id) as SupplierPurchaseRow[]).map((p) => ({
-      id: p.id,
-      supplierId: p.supplier_id,
-      productId: p.product_id || '',
-      productCode: p.product_code,
-      productName: p.product_name,
-      category: p.category || '',
-      warehouseId: p.warehouse_id || '',
-      warehouseName: p.warehouse_name || '',
-      quantity: p.quantity,
-      unitCost: p.unit_cost,
-      totalCost: p.total_cost,
-      purchaseDate: p.purchase_date,
-      paymentMethod: p.payment_method || 'cash',
-      notes: p.notes || '',
-      createdAt: p.created_at,
-      createdByUserId: p.created_by_user_id || '',
-      createdByUserName: p.created_by_user_name || '',
-      branchId: p.branch_id || '',
-      branchName: p.branch_name || '',
-    }));
+    const purchases = (purchaseStmt.all(row.id) as SupplierPurchaseRow[]).map((p) => {
+      const paymentBreakdown = parsePaymentBreakdownJson(p.payment_breakdown_json);
+      const paymentDetails = parseSupplierPaymentDetailsJson(
+        p.payment_details_json,
+        p.payment_method
+      );
+      return {
+        id: p.id,
+        supplierId: p.supplier_id,
+        productId: p.product_id || '',
+        productCode: p.product_code,
+        productName: p.product_name,
+        category: p.category || '',
+        warehouseId: p.warehouse_id || '',
+        warehouseName: p.warehouse_name || '',
+        quantity: p.quantity,
+        unitCost: p.unit_cost,
+        totalCost: p.total_cost,
+        purchaseDate: p.purchase_date,
+        paymentMethod: p.payment_method || 'cash',
+        ...(paymentBreakdown.length > 0 ? { paymentBreakdown } : {}),
+        ...(paymentDetails ? { paymentDetails } : {}),
+        notes: p.notes || '',
+        createdAt: p.created_at,
+        createdByUserId: p.created_by_user_id || '',
+        createdByUserName: p.created_by_user_name || '',
+        branchId: p.branch_id || '',
+        branchName: p.branch_name || '',
+      };
+    });
     const gallery = (galleryStmt.all(row.id) as SupplierGalleryRow[]).map((g) => ({
       id: g.id,
       supplierId: g.supplier_id,
@@ -2649,9 +2674,89 @@ function parseInvoiceItemsJson(row: SalesInvoiceRow): SalesInvoiceItem[] {
   ];
 }
 
+const SERVER_TRANSFER_OR_AGENCY_METHODS = new Set([
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
+  'transfer',
+]);
+
+function sanitizeServerPaymentDetails(
+  raw: unknown,
+  fallbackMethod?: string
+): PaymentTransferDetails | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const name = (
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name
+      : typeof obj.fullName === 'string'
+      ? obj.fullName
+      : ''
+  )
+    .trim()
+    .slice(0, 160);
+  const address = (typeof obj.address === 'string' ? obj.address : '').trim().slice(0, 240);
+  const phone = (typeof obj.phone === 'string' ? obj.phone : '').trim().slice(0, 64);
+  const depositNumber = (
+    typeof obj.depositNumber === 'string' && obj.depositNumber.trim()
+      ? obj.depositNumber
+      : typeof obj.referenceNumber === 'string'
+      ? obj.referenceNumber
+      : ''
+  )
+    .trim()
+    .slice(0, 128);
+  const methodCandidate =
+    typeof obj.method === 'string' && SERVER_TRANSFER_OR_AGENCY_METHODS.has(obj.method)
+      ? obj.method
+      : fallbackMethod && SERVER_TRANSFER_OR_AGENCY_METHODS.has(fallbackMethod)
+      ? fallbackMethod
+      : undefined;
+
+  if (!name && !address && !phone && !depositNumber) return undefined;
+  return {
+    ...(methodCandidate ? { method: methodCandidate as PaymentTransferDetails['method'] } : {}),
+    name,
+    fullName: name,
+    address,
+    phone,
+    depositNumber,
+  };
+}
+
+function isServerTransferDetailsComplete(details?: PaymentTransferDetails | null): boolean {
+  if (!details) return false;
+  return Boolean(
+    details.name.trim() &&
+      details.address.trim() &&
+      details.phone.trim() &&
+      details.depositNumber.trim()
+  );
+}
+
+function parseSupplierPaymentDetailsJson(
+  rawJson: string | undefined,
+  fallbackMethod?: string
+): PaymentTransferDetails | undefined {
+  if (!rawJson || !rawJson.trim().startsWith('{')) return undefined;
+  try {
+    return sanitizeServerPaymentDetails(JSON.parse(rawJson), fallbackMethod);
+  } catch {
+    return undefined;
+  }
+}
+
 function parsePaymentBreakdownJson(
   rawJson: string | undefined
-): Array<{ method: string; amount: number; cardDetails?: ServerCardTerminalDetails }> {
+): Array<{
+  method: string;
+  amount: number;
+  cardDetails?: ServerCardTerminalDetails;
+  transferDetails?: PaymentTransferDetails;
+}> {
   if (!rawJson || !rawJson.trim().startsWith('[')) return [];
   try {
     const parsed = JSON.parse(rawJson);
@@ -2659,11 +2764,16 @@ function parsePaymentBreakdownJson(
     return parsed
       .filter((x) => x && typeof x.method === 'string' && Number.isFinite(Number(x.amount)))
       .map((x) => {
-        const cardDetails = x.method === 'card' ? sanitizeCardDetailsServer(x.cardDetails) : undefined;
+        const method = String(x.method);
+        const cardDetails = method === 'card' ? sanitizeCardDetailsServer(x.cardDetails) : undefined;
+        const transferDetails = SERVER_TRANSFER_OR_AGENCY_METHODS.has(method)
+          ? sanitizeServerPaymentDetails(x.transferDetails, method)
+          : undefined;
         return {
-          method: String(x.method),
+          method,
           amount: Math.round(Number(x.amount) * 100) / 100,
           ...(cardDetails ? { cardDetails } : {}),
+          ...(transferDetails ? { transferDetails } : {}),
         };
       });
   } catch {
@@ -9240,8 +9350,8 @@ async function startServer() {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insertSupplierPurchase = db.prepare(
-        `INSERT INTO supplier_purchases (id, supplier_id, product_id, product_code, product_name, category, warehouse_id, warehouse_name, quantity, unit_cost, total_cost, purchase_date, payment_method, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO supplier_purchases (id, supplier_id, product_id, product_code, product_name, category, warehouse_id, warehouse_name, quantity, unit_cost, total_cost, purchase_date, payment_method, payment_breakdown_json, payment_details_json, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insertSupplierGallery = db.prepare(
         `INSERT INTO supplier_gallery (id, supplier_id, title, source, source_url, image_data, created_at)
@@ -9268,6 +9378,13 @@ async function startServer() {
         );
         for (const sp of s.purchases || []) {
           if (!sp || typeof sp !== 'object') continue;
+          const spMethod = safeStr(sp.paymentMethod, 'cash') || 'cash';
+          const spBreakdown = Array.isArray(sp.paymentBreakdown)
+            ? parsePaymentBreakdownJson(JSON.stringify(sp.paymentBreakdown))
+            : [];
+          const spDetails =
+            sanitizeServerPaymentDetails(sp.paymentDetails, spMethod) ||
+            spBreakdown.find((b) => b.transferDetails)?.transferDetails;
           insertSupplierPurchase.run(
             ensureUnique(usedSupPurchaseIds, sp.id, 'sp'),
             sId,
@@ -9281,7 +9398,9 @@ async function startServer() {
             safeNum(sp.unitCost, 0),
             safeNum(sp.totalCost, 0),
             safeStr(sp.purchaseDate, now.slice(0, 10)) || now.slice(0, 10),
-            safeStr(sp.paymentMethod, 'cash') || 'cash',
+            spMethod,
+            JSON.stringify(spBreakdown),
+            spDetails ? JSON.stringify(spDetails) : '',
             safeStr(sp.notes),
             safeStr(sp.createdAt, now) || now
           );
@@ -12671,6 +12790,8 @@ async function startServer() {
       unitCost?: number;
       purchaseDate?: string;
       paymentMethod?: string;
+      paymentBreakdown?: Array<{ method?: string; amount?: number; transferDetails?: unknown }>;
+      paymentDetails?: unknown;
       notes?: string;
     };
     const productName = typeof body?.productName === 'string' ? body.productName.trim() : '';
@@ -12688,30 +12809,86 @@ async function startServer() {
       typeof body.purchaseDate === 'string' && body.purchaseDate.trim()
         ? body.purchaseDate.trim()
         : now.slice(0, 10);
-    const validPayments = new Set([
+    const validSplitPayments = new Set([
       'cash',
-      'transfer',
-      'check',
-      'bill_of_exchange',
-      'card',
       'wafacash',
       'cashplus',
       'chaabicash',
       'baridcash',
       'damancash',
+      'transfer',
+      'check',
+      'bill_of_exchange',
+      'card',
+      'credit',
       'other',
     ]);
+    const validPayments = new Set([...validSplitPayments, 'mixed']);
     const paymentMethod =
       typeof body.paymentMethod === 'string' && validPayments.has(body.paymentMethod)
         ? body.paymentMethod
         : 'cash';
 
+    const cleanBreakdown: PosPaymentSplit[] =
+      paymentMethod === 'mixed' && Array.isArray(body.paymentBreakdown)
+        ? body.paymentBreakdown
+            .filter(
+              (entry) =>
+                entry &&
+                typeof entry.method === 'string' &&
+                validSplitPayments.has(entry.method) &&
+                Number(entry.amount) > 0
+            )
+            .map((entry) => {
+              const methodStr = String(entry.method);
+              const td = SERVER_TRANSFER_OR_AGENCY_METHODS.has(methodStr)
+                ? sanitizeServerPaymentDetails(entry.transferDetails, methodStr)
+                : undefined;
+              return {
+                method: methodStr as PosPaymentSplit['method'],
+                amount: Math.round(Number(entry.amount) * 100) / 100,
+                ...(td ? { transferDetails: td } : {}),
+              };
+            })
+        : [];
+
+    if (paymentMethod === 'mixed') {
+      if (cleanBreakdown.length < 2) {
+        res.status(400).json({ error: 'MIXED_PAYMENT_MIN_TWO_REQUIRED' });
+        return;
+      }
+      for (const sp of cleanBreakdown) {
+        if (
+          SERVER_TRANSFER_OR_AGENCY_METHODS.has(sp.method) &&
+          !isServerTransferDetailsComplete(sp.transferDetails)
+        ) {
+          res.status(400).json({ error: 'TRANSFER_DETAILS_REQUIRED', method: sp.method });
+          return;
+        }
+      }
+    } else if (SERVER_TRANSFER_OR_AGENCY_METHODS.has(paymentMethod)) {
+      const singleDetails = sanitizeServerPaymentDetails(body.paymentDetails, paymentMethod);
+      if (!isServerTransferDetailsComplete(singleDetails)) {
+        res.status(400).json({ error: 'TRANSFER_DETAILS_REQUIRED', method: paymentMethod });
+        return;
+      }
+    }
+
+    const sanitizedPaymentDetails =
+      paymentMethod === 'mixed'
+        ? sanitizeServerPaymentDetails(body.paymentDetails) ||
+          cleanBreakdown.find((sp) => sp.transferDetails)?.transferDetails
+        : SERVER_TRANSFER_OR_AGENCY_METHODS.has(paymentMethod)
+        ? sanitizeServerPaymentDetails(body.paymentDetails, paymentMethod)
+        : undefined;
+
     db.prepare(
       `INSERT INTO supplier_purchases (
         id, supplier_id, product_id, product_code, product_name,
         category, warehouse_id, warehouse_name,
-        quantity, unit_cost, total_cost, purchase_date, payment_method, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        quantity, unit_cost, total_cost, purchase_date, payment_method,
+        payment_breakdown_json, payment_details_json, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       supplier.id,
@@ -12726,6 +12903,8 @@ async function startServer() {
       totalCost,
       purchaseDate,
       paymentMethod,
+      JSON.stringify(cleanBreakdown),
+      sanitizedPaymentDetails ? JSON.stringify(sanitizedPaymentDetails) : '',
       typeof body.notes === 'string' ? body.notes.trim() : '',
       now
     );
@@ -12759,6 +12938,8 @@ async function startServer() {
       unitCost?: number;
       purchaseDate?: string;
       paymentMethod?: string;
+      paymentBreakdown?: Array<{ method?: string; amount?: number; transferDetails?: unknown }>;
+      paymentDetails?: unknown;
       notes?: string;
     };
     const productName = typeof body?.productName === 'string' ? body.productName.trim() : '';
@@ -12774,23 +12955,79 @@ async function startServer() {
       typeof body.purchaseDate === 'string' && body.purchaseDate.trim()
         ? body.purchaseDate.trim()
         : existing.purchase_date;
-    const validPayments = new Set([
+    const validSplitPayments = new Set([
       'cash',
-      'transfer',
-      'check',
-      'bill_of_exchange',
-      'card',
       'wafacash',
       'cashplus',
       'chaabicash',
       'baridcash',
       'damancash',
+      'transfer',
+      'check',
+      'bill_of_exchange',
+      'card',
+      'credit',
       'other',
     ]);
+    const validPayments = new Set([...validSplitPayments, 'mixed']);
     const paymentMethod =
       typeof body.paymentMethod === 'string' && validPayments.has(body.paymentMethod)
         ? body.paymentMethod
         : existing.payment_method;
+
+    const cleanBreakdown: PosPaymentSplit[] =
+      paymentMethod === 'mixed' && Array.isArray(body.paymentBreakdown)
+        ? body.paymentBreakdown
+            .filter(
+              (entry) =>
+                entry &&
+                typeof entry.method === 'string' &&
+                validSplitPayments.has(entry.method) &&
+                Number(entry.amount) > 0
+            )
+            .map((entry) => {
+              const methodStr = String(entry.method);
+              const td = SERVER_TRANSFER_OR_AGENCY_METHODS.has(methodStr)
+                ? sanitizeServerPaymentDetails(entry.transferDetails, methodStr)
+                : undefined;
+              return {
+                method: methodStr as PosPaymentSplit['method'],
+                amount: Math.round(Number(entry.amount) * 100) / 100,
+                ...(td ? { transferDetails: td } : {}),
+              };
+            })
+        : [];
+
+    if (paymentMethod === 'mixed') {
+      if (cleanBreakdown.length < 2) {
+        res.status(400).json({ error: 'MIXED_PAYMENT_MIN_TWO_REQUIRED' });
+        return;
+      }
+      for (const sp of cleanBreakdown) {
+        if (
+          SERVER_TRANSFER_OR_AGENCY_METHODS.has(sp.method) &&
+          !isServerTransferDetailsComplete(sp.transferDetails)
+        ) {
+          res.status(400).json({ error: 'TRANSFER_DETAILS_REQUIRED', method: sp.method });
+          return;
+        }
+      }
+    } else if (SERVER_TRANSFER_OR_AGENCY_METHODS.has(paymentMethod)) {
+      const singleDetails = sanitizeServerPaymentDetails(body.paymentDetails, paymentMethod);
+      if (!isServerTransferDetailsComplete(singleDetails)) {
+        res.status(400).json({ error: 'TRANSFER_DETAILS_REQUIRED', method: paymentMethod });
+        return;
+      }
+    }
+
+    const sanitizedPaymentDetails =
+      paymentMethod === 'mixed'
+        ? sanitizeServerPaymentDetails(body.paymentDetails) ||
+          cleanBreakdown.find((sp) => sp.transferDetails)?.transferDetails
+        : SERVER_TRANSFER_OR_AGENCY_METHODS.has(paymentMethod)
+        ? sanitizeServerPaymentDetails(body.paymentDetails, paymentMethod)
+        : undefined;
+
     const now = new Date().toISOString();
 
     db.prepare(
@@ -12798,7 +13035,8 @@ async function startServer() {
         product_id = ?, product_code = ?, product_name = ?,
         category = ?, warehouse_id = ?, warehouse_name = ?,
         quantity = ?, unit_cost = ?, total_cost = ?,
-        purchase_date = ?, payment_method = ?, notes = ?
+        purchase_date = ?, payment_method = ?,
+        payment_breakdown_json = ?, payment_details_json = ?, notes = ?
        WHERE id = ? AND supplier_id = ?`
     ).run(
       typeof body.productId === 'string' ? body.productId.trim() : '',
@@ -12812,6 +13050,8 @@ async function startServer() {
       totalCost,
       purchaseDate,
       paymentMethod,
+      JSON.stringify(cleanBreakdown),
+      sanitizedPaymentDetails ? JSON.stringify(sanitizedPaymentDetails) : '',
       typeof body.notes === 'string' ? body.notes.trim() : '',
       req.params.purchaseId,
       req.params.id

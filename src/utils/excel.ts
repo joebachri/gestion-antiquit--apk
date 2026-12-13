@@ -8,6 +8,7 @@ import type {
   Product,
   ProductPayload,
   Supplier,
+  SupplierPurchase,
 } from '../types';
 import { convertFromMad, convertToMad } from './currency';
 
@@ -293,6 +294,30 @@ function getPaymentMethodExportLabel(method: string, lang: Language): string {
   if (method === 'damancash') return 'Damancash';
   if (method === 'mixed') return 'Paiement mixte';
   return 'Autre';
+}
+
+function formatSupplierPurchasePaymentExcel(
+  purchase: SupplierPurchase,
+  currency: string,
+  lang: Language
+): string {
+  if (Array.isArray(purchase.paymentBreakdown) && purchase.paymentBreakdown.length > 0) {
+    const parts = purchase.paymentBreakdown.map((split) => {
+      const label = getPaymentMethodExportLabel(split.method, lang);
+      const amountVal = convertFromMad(Number(split.amount) || 0, currency);
+      return `${label}: ${amountVal} ${currency}`;
+    });
+    const prefix =
+      lang === 'ar'
+        ? 'مختلط'
+        : lang === 'en'
+        ? 'Mixed'
+        : lang === 'es'
+        ? 'Mixto'
+        : 'Mixte';
+    return `${prefix} (${parts.join(' + ')})`;
+  }
+  return getPaymentMethodExportLabel(purchase.paymentMethod, lang);
 }
 
 export function buildCustomersExcelBlob(
@@ -2368,7 +2393,7 @@ export function buildSuppliersExcelBlob(
         p.quantity,
         convertFromMad(p.unitCost, currency),
         convertFromMad(p.totalCost, currency),
-        getPaymentMethodExportLabel(p.paymentMethod, lang),
+        formatSupplierPurchasePaymentExcel(p, currency, lang),
         p.notes || '',
       ]);
     }
@@ -2403,7 +2428,7 @@ export function buildSuppliersExcelBlob(
     { wch: 10 },
     { wch: 18 },
     { wch: 18 },
-    { wch: 15 },
+    { wch: 36 },
     { wch: 26 },
   ];
 

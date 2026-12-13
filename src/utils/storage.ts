@@ -42,6 +42,7 @@ import type {
   PaymentInstrumentStatus,
   PaymentInstrumentType,
   PaymentPortfolioSummary,
+  PaymentTransferDetails,
   PosInvoice,
   PosInvoiceItem,
   PosPaymentSplit,
@@ -3950,6 +3951,72 @@ export async function localDeleteSupplier(id: string): Promise<void> {
   await appendLocalTombstone(db, 'suppliers', id);
 }
 
+const SUPPLIER_TRANSFER_METHODS = new Set<string>([
+  'wafacash',
+  'cashplus',
+  'chaabicash',
+  'baridcash',
+  'damancash',
+  'transfer',
+]);
+
+function sanitizeLocalSupplierTransferDetails(
+  raw: unknown,
+  fallbackMethod?: string
+): PaymentTransferDetails | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const name = (
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name
+      : typeof obj.fullName === 'string'
+      ? obj.fullName
+      : ''
+  ).trim();
+  const address = (typeof obj.address === 'string' ? obj.address : '').trim();
+  const phone = (typeof obj.phone === 'string' ? obj.phone : '').trim();
+  const depositNumber = (typeof obj.depositNumber === 'string' ? obj.depositNumber : '').trim();
+  const methodCandidate =
+    typeof obj.method === 'string' && SUPPLIER_TRANSFER_METHODS.has(obj.method)
+      ? obj.method
+      : fallbackMethod && SUPPLIER_TRANSFER_METHODS.has(fallbackMethod)
+      ? fallbackMethod
+      : undefined;
+
+  if (!name && !address && !phone && !depositNumber) return undefined;
+  return {
+    ...(methodCandidate ? { method: methodCandidate as PaymentTransferDetails['method'] } : {}),
+    name,
+    fullName: name,
+    address,
+    phone,
+    depositNumber,
+  };
+}
+
+function sanitizeLocalSupplierPaymentBreakdown(
+  raw: unknown
+): PosPaymentSplit[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const cleaned: PosPaymentSplit[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const method = typeof entry.method === 'string' ? entry.method.trim() : '';
+    const amount = Math.round((Number(entry.amount) || 0) * 100) / 100;
+    if (!method || method === 'mixed' || !(amount > 0)) continue;
+    const transferDetails = SUPPLIER_TRANSFER_METHODS.has(method)
+      ? sanitizeLocalSupplierTransferDetails(entry.transferDetails, method)
+      : undefined;
+    cleaned.push({
+      method: method as Exclude<PurchasePaymentMethod, 'mixed'>,
+      amount,
+      ...(transferDetails ? { transferDetails } : {}),
+    });
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export async function localAddSupplierPurchase(
   supplierId: string,
   payload: SupplierPurchasePayload
@@ -3960,6 +4027,17 @@ export async function localAddSupplierPurchase(
   const now = new Date().toISOString();
   const qty = Math.max(1, Math.floor(Number(payload.quantity) || 1));
   const unitCost = Math.max(0, Number(payload.unitCost) || 0);
+  const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
+  const sanitizedBreakdown =
+    paymentMethod === 'mixed'
+      ? sanitizeLocalSupplierPaymentBreakdown(payload.paymentBreakdown)
+      : undefined;
+  const directDetails = SUPPLIER_TRANSFER_METHODS.has(paymentMethod)
+    ? sanitizeLocalSupplierTransferDetails(payload.paymentDetails, paymentMethod)
+    : sanitizeLocalSupplierTransferDetails(payload.paymentDetails);
+  const sanitizedPaymentDetails =
+    directDetails || sanitizedBreakdown?.find((sp) => sp.transferDetails)?.transferDetails;
+
   const purchase: SupplierPurchase = {
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
     supplierId,
@@ -3973,7 +4051,9 @@ export async function localAddSupplierPurchase(
     unitCost,
     totalCost: Math.round(qty * unitCost * 100) / 100,
     purchaseDate: payload.purchaseDate || now.slice(0, 10),
-    paymentMethod: (payload.paymentMethod || 'cash') as PurchasePaymentMethod,
+    paymentMethod,
+    ...(sanitizedBreakdown ? { paymentBreakdown: sanitizedBreakdown } : {}),
+    ...(sanitizedPaymentDetails ? { paymentDetails: sanitizedPaymentDetails } : {}),
     notes: payload.notes.trim(),
     createdAt: now,
   };
@@ -3997,25 +4077,46 @@ export async function localUpdateSupplierPurchase(
   const now = new Date().toISOString();
   const qty = Math.max(1, Math.floor(Number(payload.quantity) || 1));
   const unitCost = Math.max(0, Number(payload.unitCost) || 0);
-  const purchases = (existing.purchases || []).map((p) =>
-    p.id === purchaseId
-      ? {
-          ...p,
-          productId: payload.productId || '',
-          productCode: payload.productCode.trim(),
-          productName: payload.productName.trim(),
-          category: (payload.category || '').trim(),
-          warehouseId: payload.warehouseId || '',
-          warehouseName: (payload.warehouseName || '').trim(),
-          quantity: qty,
-          unitCost,
-          totalCost: Math.round(qty * unitCost * 100) / 100,
-          purchaseDate: payload.purchaseDate || p.purchaseDate,
-          paymentMethod: (payload.paymentMethod || 'cash') as PurchasePaymentMethod,
-          notes: payload.notes.trim(),
-        }
-      : p
-  );
+  const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
+  const sanitizedBreakdown =
+    paymentMethod === 'mixed'
+      ? sanitizeLocalSupplierPaymentBreakdown(payload.paymentBreakdown)
+      : undefined;
+  const directDetails = SUPPLIER_TRANSFER_METHODS.has(paymentMethod)
+    ? sanitizeLocalSupplierTransferDetails(payload.paymentDetails, paymentMethod)
+    : sanitizeLocalSupplierTransferDetails(payload.paymentDetails);
+  const sanitizedPaymentDetails =
+    directDetails || sanitizedBreakdown?.find((sp) => sp.transferDetails)?.transferDetails;
+
+  const purchases = (existing.purchases || []).map((p) => {
+    if (p.id !== purchaseId) return p;
+    const nextPurchase: SupplierPurchase = {
+      ...p,
+      productId: payload.productId || '',
+      productCode: payload.productCode.trim(),
+      productName: payload.productName.trim(),
+      category: (payload.category || '').trim(),
+      warehouseId: payload.warehouseId || '',
+      warehouseName: (payload.warehouseName || '').trim(),
+      quantity: qty,
+      unitCost,
+      totalCost: Math.round(qty * unitCost * 100) / 100,
+      purchaseDate: payload.purchaseDate || p.purchaseDate,
+      paymentMethod,
+      notes: payload.notes.trim(),
+    };
+    if (sanitizedBreakdown) {
+      nextPurchase.paymentBreakdown = sanitizedBreakdown;
+    } else {
+      delete nextPurchase.paymentBreakdown;
+    }
+    if (sanitizedPaymentDetails) {
+      nextPurchase.paymentDetails = sanitizedPaymentDetails;
+    } else {
+      delete nextPurchase.paymentDetails;
+    }
+    return nextPurchase;
+  });
   const updated: Supplier = {
     ...existing,
     updatedAt: now,

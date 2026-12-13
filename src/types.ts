@@ -265,6 +265,7 @@ export interface PosPaymentSplit {
   method: Exclude<PurchasePaymentMethod, 'mixed'>;
   amount: number;
   cardDetails?: CardTerminalDetails;
+  transferDetails?: PaymentTransferDetails;
 }
 
 export interface PosSummary {
@@ -419,12 +420,23 @@ export interface InstagramPublishPayload {
 
 export type CustomerCategory = 'seller' | 'hobbyist' | 'regular' | 'other';
 
-export type MoneyTransferProvider =
+export type CashAgencyPaymentMethod =
   | 'wafacash'
   | 'cashplus'
   | 'chaabicash'
   | 'baridcash'
   | 'damancash';
+
+export type MoneyTransferProvider = CashAgencyPaymentMethod;
+
+export interface PaymentTransferDetails {
+  method?: CashAgencyPaymentMethod | 'transfer';
+  name: string;
+  fullName?: string;
+  address: string;
+  phone: string;
+  depositNumber: string;
+}
 
 export type PurchasePaymentMethod =
   | 'cash'
@@ -724,6 +736,8 @@ export interface SupplierPurchase {
   totalCost: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentDetails?: PaymentTransferDetails;
   notes: string;
   createdAt: string;
   createdByUserId?: string;
@@ -779,6 +793,8 @@ export interface SupplierPurchasePayload {
   unitCost: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentDetails?: PaymentTransferDetails;
   notes: string;
 }
 

@@ -74,6 +74,8 @@ export function paymentMethodLabel(method: string, lang: Language): string {
       return 'Baridcash';
     case 'damancash':
       return 'Damancash';
+    case 'mixed':
+      return isAr ? 'دفع مختلط' : isEn ? 'Combined payment' : isEs ? 'Pago combinado' : 'Paiement combiné';
     default:
       return isAr ? 'أخرى' : isEn ? 'Other' : isEs ? 'Otro' : 'Autre';
   }
