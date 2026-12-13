@@ -38,7 +38,10 @@ import type {
   LicensePlanKind,
   LicenseStatusKind,
   PaymentInstrument,
+  PaymentInstrumentDirection,
+  PaymentInstrumentPartyRole,
   PaymentInstrumentPayload,
+  PaymentInstrumentSourceType,
   PaymentInstrumentStatus,
   PaymentInstrumentType,
   PaymentPortfolioSummary,
@@ -46,6 +49,7 @@ import type {
   PosInvoice,
   PosInvoiceItem,
   PosPaymentSplit,
+  PosSaleInstrumentInput,
   PosSalePayload,
   PosSummary,
   Product,
@@ -98,6 +102,12 @@ import {
   getYYMM,
 } from './docNumbers';
 import { extractPrefixLetter } from './image';
+import {
+  computePaymentPortfolioSummary as computeSharedPortfolioSummary,
+  inferInstrumentDirection,
+  inferInstrumentPartyRole,
+  normalizePaymentInstrument,
+} from './portfolio';
 import {
   isLocalDeviceOnlySettingKey,
   mergeAppPayloadsBidirectional,
@@ -2620,8 +2630,233 @@ export async function localUpdateCustomer(id: string, payload: CustomerPayload):
 
 export async function localDeleteCustomer(id: string): Promise<void> {
   const db = await openWritableDb();
+  const existing = await getFromStore<Customer>(db, STORE_CUSTOMERS, id);
+  if (existing) {
+    for (const p of existing.purchases || []) {
+      await deleteLocalLinkedPaymentInstruments(db, 'customer_purchase', p.id);
+      await appendLocalTombstone(db, 'customer_purchases', p.id);
+    }
+    for (const tx of existing.creditTransactions || []) {
+      await deleteLocalLinkedPaymentInstruments(db, 'customer_credit_tx', tx.id);
+      await appendLocalTombstone(db, 'customer_credit_transactions', tx.id);
+    }
+  }
   await deleteFromStore(db, STORE_CUSTOMERS, id);
   await appendLocalTombstone(db, 'customers', id);
+}
+
+function sanitizeLocalInstrumentInputs(
+  raw: PosSaleInstrumentInput[] | undefined
+): PosSaleInstrumentInput[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<string>(['check', 'bill_of_exchange', 'card']);
+  return raw
+    .filter((i) => i && valid.has(i.instrumentType) && Number(i.amount) > 0)
+    .map((i) => ({
+      ...i,
+      holderName: (i.holderName || '').trim(),
+      customerPhone: (i.customerPhone || '').trim(),
+      bankName: (i.bankName || '').trim(),
+      instrumentNumber: (i.instrumentNumber || '').trim(),
+      blNumber: (i.blNumber || '').trim(),
+      receiptDate: (i.receiptDate || '').trim(),
+      dueDate: (i.dueDate || '').trim(),
+      notes: (i.notes || '').trim(),
+      amount: Math.round((Number(i.amount) || 0) * 100) / 100,
+    }));
+}
+
+async function deleteLocalLinkedPaymentInstruments(
+  db: IDBDatabase,
+  sourceType: PaymentInstrumentSourceType,
+  sourceId: string
+): Promise<void> {
+  if (!sourceId) return;
+  const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
+  for (const inst of all) {
+    const matchesSource = inst.sourceType === sourceType && inst.sourceId === sourceId;
+    const matchesLegacyInvoice = Boolean(inst.invoiceId && inst.invoiceId === sourceId);
+    if (matchesSource || matchesLegacyInvoice) {
+      await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, inst.id);
+      await appendLocalTombstone(db, 'paymentInstruments', inst.id);
+    }
+  }
+}
+
+async function syncLocalLinkedPaymentInstruments(
+  db: IDBDatabase,
+  params: {
+    sourceType: PaymentInstrumentSourceType;
+    sourceId: string;
+    direction: PaymentInstrumentDirection;
+    partyRole: PaymentInstrumentPartyRole;
+    invoiceId?: string;
+    invoiceNumber?: string;
+    blNumber?: string;
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+    supplierId?: string;
+    supplierName?: string;
+    supplierPhone?: string;
+    defaultDate: string;
+    notes?: string;
+    paymentMethod: string;
+    paymentBreakdown?: PosPaymentSplit[];
+    totalAmountMad: number;
+    explicitInstruments?: PosSaleInstrumentInput[];
+    includeCard?: boolean;
+    now?: string;
+  }
+): Promise<void> {
+  const now = params.now || new Date().toISOString();
+  const trackedTypes = new Set<PaymentInstrumentType>(
+    params.includeCard ? ['check', 'bill_of_exchange', 'card'] : ['check', 'bill_of_exchange']
+  );
+
+  const desired: PosSaleInstrumentInput[] = (params.explicitInstruments || []).filter(
+    (inst) => trackedTypes.has(inst.instrumentType) && Number(inst.amount) > 0
+  );
+
+  if (params.paymentMethod === 'mixed' && Array.isArray(params.paymentBreakdown)) {
+    for (const sp of params.paymentBreakdown) {
+      if (trackedTypes.has(sp.method as PaymentInstrumentType) && Number(sp.amount) > 0) {
+        if (!desired.some((d) => d.instrumentType === sp.method)) {
+          desired.push({
+            instrumentType: sp.method as PaymentInstrumentType,
+            holderName:
+              params.direction === 'outgoing'
+                ? params.supplierName || 'Fournisseur'
+                : params.customerName || 'Client',
+            customerPhone:
+              params.direction === 'outgoing' ? params.supplierPhone || '' : params.customerPhone || '',
+            bankName: '',
+            instrumentNumber: '',
+            amount: Math.round(Number(sp.amount) * 100) / 100,
+            blNumber: params.blNumber || params.invoiceNumber || '',
+            receiptDate: params.defaultDate,
+            dueDate: params.defaultDate,
+            notes: params.notes || '',
+          });
+        }
+      }
+    }
+  } else if (trackedTypes.has(params.paymentMethod as PaymentInstrumentType) && params.totalAmountMad > 0) {
+    if (!desired.some((d) => d.instrumentType === params.paymentMethod)) {
+      desired.push({
+        instrumentType: params.paymentMethod as PaymentInstrumentType,
+        holderName:
+          params.direction === 'outgoing'
+            ? params.supplierName || 'Fournisseur'
+            : params.customerName || 'Client',
+        customerPhone:
+          params.direction === 'outgoing' ? params.supplierPhone || '' : params.customerPhone || '',
+        bankName: '',
+        instrumentNumber: '',
+        amount: Math.round(params.totalAmountMad * 100) / 100,
+        blNumber: params.blNumber || params.invoiceNumber || '',
+        receiptDate: params.defaultDate,
+        dueDate: params.defaultDate,
+        notes: params.notes || '',
+      });
+    }
+  }
+
+  const allExisting = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
+  const linkedExisting = allExisting.filter(
+    (r) =>
+      (r.sourceType === params.sourceType && r.sourceId === params.sourceId) ||
+      (Boolean(r.invoiceId) && r.invoiceId === params.sourceId)
+  );
+  const usedExistingIds = new Set<string>();
+  const partyName =
+    params.direction === 'outgoing'
+      ? params.supplierName || 'Fournisseur'
+      : params.customerName || 'Client';
+  const partyPhone =
+    params.direction === 'outgoing' ? params.supplierPhone || '' : params.customerPhone || '';
+
+  for (const inst of desired) {
+    const recDate = (inst.receiptDate || params.defaultDate || now.slice(0, 10)).trim();
+    const dueDate = (inst.dueDate || recDate).trim();
+    const holderName = (inst.holderName || partyName).trim();
+    const phone = (inst.customerPhone || partyPhone).trim();
+    const blNum = (inst.blNumber || params.blNumber || params.invoiceNumber || '').trim();
+    const invNum = (params.invoiceNumber || blNum).trim();
+    const invId = (params.invoiceId || params.sourceId).trim();
+    const notesVal = (inst.notes || params.notes || '').trim();
+    const amt = Math.round((Number(inst.amount) || 0) * 100) / 100;
+
+    const match = linkedExisting.find(
+      (r) => !usedExistingIds.has(r.id) && r.instrumentType === inst.instrumentType
+    );
+
+    if (match) {
+      usedExistingIds.add(match.id);
+      await putInStore(db, STORE_PAYMENT_INSTRUMENTS, {
+        ...match,
+        instrumentType: inst.instrumentType,
+        direction: params.direction,
+        partyRole: params.partyRole,
+        sourceType: params.sourceType,
+        sourceId: params.sourceId,
+        invoiceId: invId,
+        invoiceNumber: invNum,
+        blNumber: blNum,
+        customerId: params.customerId || '',
+        customerName: params.direction === 'incoming' ? params.customerName || holderName : '',
+        customerPhone: params.direction === 'incoming' ? phone : '',
+        supplierId: params.supplierId || '',
+        supplierName: params.direction === 'outgoing' ? params.supplierName || holderName : '',
+        supplierPhone: params.direction === 'outgoing' ? phone : '',
+        holderName,
+        bankName: inst.bankName.trim(),
+        instrumentNumber: inst.instrumentNumber.trim(),
+        amount: amt,
+        receiptDate: recDate,
+        dueDate,
+        notes: notesVal,
+        updatedAt: now,
+      });
+    } else {
+      const created: PaymentInstrument = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+        instrumentType: inst.instrumentType,
+        direction: params.direction,
+        partyRole: params.partyRole,
+        sourceType: params.sourceType,
+        sourceId: params.sourceId,
+        invoiceId: invId,
+        invoiceNumber: invNum,
+        blNumber: blNum,
+        customerId: params.customerId || '',
+        customerName: params.direction === 'incoming' ? params.customerName || holderName : '',
+        customerPhone: params.direction === 'incoming' ? phone : '',
+        supplierId: params.supplierId || '',
+        supplierName: params.direction === 'outgoing' ? params.supplierName || holderName : '',
+        supplierPhone: params.direction === 'outgoing' ? phone : '',
+        holderName,
+        bankName: inst.bankName.trim(),
+        instrumentNumber: inst.instrumentNumber.trim(),
+        amount: amt,
+        receiptDate: recDate,
+        dueDate,
+        status: 'pending',
+        notes: notesVal,
+        createdAt: now,
+        updatedAt: now,
+        ...getLocalAuditStamp(),
+      };
+      await putInStore(db, STORE_PAYMENT_INSTRUMENTS, created);
+    }
+  }
+
+  for (const old of linkedExisting) {
+    if (!usedExistingIds.has(old.id)) {
+      await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, old.id);
+      await appendLocalTombstone(db, 'paymentInstruments', old.id);
+    }
+  }
 }
 
 export async function localAddPurchase(
@@ -2636,16 +2871,38 @@ export async function localAddPurchase(
   const unitPrice = Math.max(0, Number(payload.unitPrice) || 0);
   const totalPrice = Math.round(qty * unitPrice * 100) / 100;
   const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
+  const cleanBreakdown: PosPaymentSplit[] =
+    paymentMethod === 'mixed' && Array.isArray(payload.paymentBreakdown)
+      ? payload.paymentBreakdown
+          .filter((b) => b && b.method && Number(b.amount) > 0)
+          .map((b) => ({
+            method: b.method,
+            amount: Math.round(Number(b.amount) * 100) / 100,
+          }))
+      : [];
   const sanitizedCard = paymentMethod === 'card' ? sanitizeCardDetails(payload.cardDetails) : undefined;
   if (paymentMethod === 'card' && !isCardPaymentComplete(sanitizedCard)) {
     throw new Error('CARD_PAYMENT_REQUIRED');
   }
+  const creditFromMixed =
+    paymentMethod === 'mixed'
+      ? Math.round(
+          cleanBreakdown
+            .filter((b) => b.method === 'credit')
+            .reduce((s, b) => s + b.amount, 0) * 100
+        ) / 100
+      : 0;
   const creditAmount =
     paymentMethod === 'credit'
       ? totalPrice
-      : Math.min(totalPrice, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100));
+      : paymentMethod === 'mixed'
+        ? Math.min(totalPrice, Math.max(creditFromMixed, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100)))
+        : Math.min(totalPrice, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100));
+  const cleanInsts = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  const purchaseDate = payload.purchaseDate || now.slice(0, 10);
+  const purchaseId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
   const purchase: CustomerPurchase = {
-    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+    id: purchaseId,
     customerId,
     productId: payload.productId || '',
     productCode: payload.productCode.trim(),
@@ -2654,8 +2911,10 @@ export async function localAddPurchase(
     unitPrice,
     totalPrice,
     creditAmount,
-    purchaseDate: payload.purchaseDate || now.slice(0, 10),
+    purchaseDate,
     paymentMethod,
+    ...(cleanBreakdown.length > 0 ? { paymentBreakdown: cleanBreakdown } : {}),
+    ...(cleanInsts.length > 0 ? { paymentInstruments: cleanInsts } : {}),
     ...(sanitizedCard ? { cardDetails: sanitizedCard } : {}),
     notes: payload.notes.trim(),
     createdAt: now,
@@ -2666,6 +2925,24 @@ export async function localAddPurchase(
     purchases: [purchase, ...(existing.purchases || [])],
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'customer_purchase',
+    sourceId: purchaseId,
+    direction: 'incoming',
+    partyRole: 'client',
+    invoiceNumber: payload.productCode.trim() || payload.productName.trim(),
+    customerId: existing.id,
+    customerName: existing.name,
+    customerPhone: existing.phone || '',
+    defaultDate: purchaseDate,
+    notes: payload.notes.trim() || payload.productName.trim(),
+    paymentMethod,
+    paymentBreakdown: cleanBreakdown,
+    totalAmountMad: totalPrice,
+    explicitInstruments: cleanInsts,
+    includeCard: false,
+    now,
+  });
   return updated;
 }
 
@@ -2682,6 +2959,15 @@ export async function localUpdatePurchase(
   const unitPrice = Math.max(0, Number(payload.unitPrice) || 0);
   const totalPrice = Math.round(qty * unitPrice * 100) / 100;
   const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
+  const cleanBreakdown: PosPaymentSplit[] =
+    paymentMethod === 'mixed' && Array.isArray(payload.paymentBreakdown)
+      ? payload.paymentBreakdown
+          .filter((b) => b && b.method && Number(b.amount) > 0)
+          .map((b) => ({
+            method: b.method,
+            amount: Math.round(Number(b.amount) * 100) / 100,
+          }))
+      : [];
   const existingPurchase = (existing.purchases || []).find((p) => p.id === purchaseId);
   const sanitizedCard =
     paymentMethod === 'card'
@@ -2690,10 +2976,22 @@ export async function localUpdatePurchase(
   if (paymentMethod === 'card' && !isCardPaymentComplete(sanitizedCard)) {
     throw new Error('CARD_PAYMENT_REQUIRED');
   }
+  const creditFromMixed =
+    paymentMethod === 'mixed'
+      ? Math.round(
+          cleanBreakdown
+            .filter((b) => b.method === 'credit')
+            .reduce((s, b) => s + b.amount, 0) * 100
+        ) / 100
+      : 0;
   const creditAmount =
     paymentMethod === 'credit'
       ? totalPrice
-      : Math.min(totalPrice, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100));
+      : paymentMethod === 'mixed'
+        ? Math.min(totalPrice, Math.max(creditFromMixed, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100)))
+        : Math.min(totalPrice, Math.max(0, Math.round((Number(payload.creditAmount) || 0) * 100) / 100));
+  const cleanInsts = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  const purchaseDate = payload.purchaseDate || existingPurchase?.purchaseDate || now.slice(0, 10);
   const purchases = (existing.purchases || []).map((p) =>
     p.id === purchaseId
       ? {
@@ -2705,8 +3003,10 @@ export async function localUpdatePurchase(
           unitPrice,
           totalPrice,
           creditAmount,
-          purchaseDate: payload.purchaseDate || p.purchaseDate,
+          purchaseDate,
           paymentMethod,
+          ...(cleanBreakdown.length > 0 ? { paymentBreakdown: cleanBreakdown } : { paymentBreakdown: undefined }),
+          ...(cleanInsts.length > 0 ? { paymentInstruments: cleanInsts } : { paymentInstruments: undefined }),
           cardDetails: sanitizedCard,
           notes: payload.notes.trim(),
         }
@@ -2718,6 +3018,24 @@ export async function localUpdatePurchase(
     purchases,
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'customer_purchase',
+    sourceId: purchaseId,
+    direction: 'incoming',
+    partyRole: 'client',
+    invoiceNumber: payload.productCode.trim() || payload.productName.trim(),
+    customerId: existing.id,
+    customerName: existing.name,
+    customerPhone: existing.phone || '',
+    defaultDate: purchaseDate,
+    notes: payload.notes.trim() || payload.productName.trim(),
+    paymentMethod,
+    paymentBreakdown: cleanBreakdown,
+    totalAmountMad: totalPrice,
+    explicitInstruments: cleanInsts,
+    includeCard: false,
+    now,
+  });
   return updated;
 }
 
@@ -2735,6 +3053,7 @@ export async function localDeletePurchase(
     gallery: existing.gallery || [],
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await deleteLocalLinkedPaymentInstruments(db, 'customer_purchase', purchaseId);
   await appendLocalTombstone(db, 'customer_purchases', purchaseId);
   return updated;
 }
@@ -2749,15 +3068,22 @@ export async function localAddCustomerCreditTransaction(
   const now = new Date().toISOString();
   const amount = Math.round((Number(payload.amount) || 0) * 100) / 100;
   if (!(amount > 0)) throw new Error('Valid amount is required');
+  const txId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  const txDate = (payload.txDate || '').trim() || now.slice(0, 10);
+  const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
+  const cleanInsts = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  const refStr = (payload.reference || '').trim();
+  const notesStr = (payload.notes || '').trim();
   const tx: CustomerCreditTransaction = {
-    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+    id: txId,
     customerId,
     txType: payload.txType === 'repayment' ? 'repayment' : 'loan',
     amount,
-    txDate: (payload.txDate || '').trim() || now.slice(0, 10),
-    paymentMethod: (payload.paymentMethod || 'cash') as PurchasePaymentMethod,
-    reference: (payload.reference || '').trim(),
-    notes: (payload.notes || '').trim(),
+    txDate,
+    paymentMethod,
+    ...(cleanInsts.length > 0 ? { paymentInstruments: cleanInsts } : {}),
+    reference: refStr,
+    notes: notesStr,
     createdAt: now,
   };
   const updated: Customer = {
@@ -2766,6 +3092,24 @@ export async function localAddCustomerCreditTransaction(
     creditTransactions: [tx, ...(existing.creditTransactions || [])],
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'customer_credit_tx',
+    sourceId: txId,
+    direction: 'incoming',
+    partyRole: 'client',
+    invoiceNumber: refStr || `${tx.txType === 'repayment' ? 'Remboursement' : 'Crédit'} ${existing.code}`,
+    blNumber: refStr,
+    customerId: existing.id,
+    customerName: existing.name,
+    customerPhone: existing.phone || '',
+    defaultDate: txDate,
+    notes: notesStr || refStr,
+    paymentMethod,
+    totalAmountMad: amount,
+    explicitInstruments: cleanInsts,
+    includeCard: false,
+    now,
+  });
   return updated;
 }
 
@@ -2782,6 +3126,7 @@ export async function localDeleteCustomerCreditTransaction(
     creditTransactions: (existing.creditTransactions || []).filter((tx) => tx.id !== txId),
   };
   await putInStore(db, STORE_CUSTOMERS, updated);
+  await deleteLocalLinkedPaymentInstruments(db, 'customer_credit_tx', txId);
   await appendLocalTombstone(db, 'customer_credit_transactions', txId);
   return updated;
 }
@@ -3438,57 +3783,27 @@ export async function localCreatePosSale(payload: PosSalePayload): Promise<{
   };
   await putInStore(db, STORE_INVOICES, invoice);
 
-  const trackedTypes = new Set<PaymentInstrumentType>(['check', 'bill_of_exchange', 'card']);
-  const explicitInstruments = Array.isArray(payload.paymentInstruments)
-    ? payload.paymentInstruments.filter(
-        (inst) => trackedTypes.has(inst.instrumentType) && Number(inst.amount) > 0
-      )
-    : [];
-  const toPersist = [...explicitInstruments];
-  for (const split of cleanBreakdown) {
-    if (trackedTypes.has(split.method as PaymentInstrumentType)) {
-      const exists = toPersist.some((i) => i.instrumentType === split.method);
-      if (!exists) {
-        toPersist.push({
-          instrumentType: split.method as PaymentInstrumentType,
-          holderName: customerName || 'Client de passage',
-          customerPhone,
-          bankName: '',
-          instrumentNumber: '',
-          amount: split.amount,
-          blNumber: blNumber || invoiceNumber,
-          receiptDate: invoice.saleDate,
-          dueDate: invoice.saleDate,
-          notes: invoice.notes,
-        });
-      }
-    }
-  }
-  for (const inst of toPersist) {
-    const recDate = (inst.receiptDate || invoice.saleDate).trim() || now.slice(0, 10);
-    const dueDate = (inst.dueDate || recDate).trim() || recDate;
-    const instrument: PaymentInstrument = {
-      id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
-      instrumentType: inst.instrumentType,
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.invoiceNumber,
-      blNumber: (inst.blNumber || blNumber || invoiceNumber).trim(),
-      customerId,
-      customerName: customerName || (inst.holderName || '').trim(),
-      customerPhone: (inst.customerPhone || customerPhone || '').trim(),
-      holderName: (inst.holderName || customerName || '').trim(),
-      bankName: (inst.bankName || '').trim(),
-      instrumentNumber: (inst.instrumentNumber || '').trim(),
-      amount: Math.round((Number(inst.amount) || 0) * 100) / 100,
-      receiptDate: recDate,
-      dueDate,
-      status: 'pending',
-      notes: (inst.notes || invoice.notes || '').trim(),
-      createdAt: now,
-      updatedAt: now,
-    };
-    await putInStore(db, STORE_PAYMENT_INSTRUMENTS, instrument);
-  }
+  const explicitInstruments = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'pos_invoice',
+    sourceId: invoice.id,
+    direction: 'incoming',
+    partyRole: 'client',
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    blNumber: blNumber || invoiceNumber,
+    customerId,
+    customerName: customerName || 'Client de passage',
+    customerPhone,
+    defaultDate: invoice.saleDate,
+    notes: invoice.notes,
+    paymentMethod: payMethod,
+    paymentBreakdown: cleanBreakdown,
+    totalAmountMad: grandTotalPrice,
+    explicitInstruments,
+    includeCard: true,
+    now,
+  });
 
   const nextProducts = allProducts.map((p) => updatedProductsMap.get(p.id) || p);
   const primaryUpdated = updatedProductsMap.get(primaryProduct.id) || primaryProduct;
@@ -3590,59 +3905,7 @@ export async function localDeletePosSale(invoiceId: string): Promise<void> {
       });
     }
   }
-  const allInst = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
-  for (const inst of allInst) {
-    if (inst.invoiceId === invoiceId) {
-      await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, inst.id);
-      await appendLocalTombstone(db, 'paymentInstruments', inst.id);
-    }
-  }
-}
-
-function computeLocalPortfolioSummary(instruments: PaymentInstrument[]): PaymentPortfolioSummary {
-  const today = new Date().toISOString().slice(0, 10);
-  const in7 = new Date();
-  in7.setDate(in7.getDate() + 7);
-  const in7Iso = in7.toISOString().slice(0, 10);
-  let pendingCount = 0;
-  let pendingAmountMad = 0;
-  let dueSoonCount = 0;
-  let dueSoonAmountMad = 0;
-  let collectedCount = 0;
-  let collectedAmountMad = 0;
-  let bouncedCount = 0;
-  let bouncedAmountMad = 0;
-
-  for (const inst of instruments) {
-    const amt = Number(inst.amount) || 0;
-    if (inst.status === 'pending' || inst.status === 'deposited') {
-      pendingCount += 1;
-      pendingAmountMad += amt;
-      const due = (inst.dueDate || inst.receiptDate || today).slice(0, 10);
-      if (due <= in7Iso) {
-        dueSoonCount += 1;
-        dueSoonAmountMad += amt;
-      }
-    } else if (inst.status === 'collected') {
-      collectedCount += 1;
-      collectedAmountMad += amt;
-    } else if (inst.status === 'bounced') {
-      bouncedCount += 1;
-      bouncedAmountMad += amt;
-    }
-  }
-
-  return {
-    totalCount: instruments.length,
-    pendingCount,
-    pendingAmountMad: Math.round(pendingAmountMad * 100) / 100,
-    dueSoonCount,
-    dueSoonAmountMad: Math.round(dueSoonAmountMad * 100) / 100,
-    collectedCount,
-    collectedAmountMad: Math.round(collectedAmountMad * 100) / 100,
-    bouncedCount,
-    bouncedAmountMad: Math.round(bouncedAmountMad * 100) / 100,
-  };
+  await deleteLocalLinkedPaymentInstruments(db, 'pos_invoice', invoiceId);
 }
 
 export async function localListPaymentInstruments(): Promise<{
@@ -3651,13 +3914,14 @@ export async function localListPaymentInstruments(): Promise<{
 }> {
   const db = await openDb();
   await ensureSeeded(db);
-  const instruments = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
+  const rawInstruments = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
+  const instruments = rawInstruments.map(normalizePaymentInstrument);
   instruments.sort(
     (a, b) =>
       (a.dueDate || '').localeCompare(b.dueDate || '') ||
       (b.receiptDate || '').localeCompare(a.receiptDate || '')
   );
-  return { instruments, summary: computeLocalPortfolioSummary(instruments) };
+  return { instruments, summary: computeSharedPortfolioSummary(instruments) };
 }
 
 export async function localCreatePaymentInstrument(
@@ -3667,15 +3931,37 @@ export async function localCreatePaymentInstrument(
   const now = new Date().toISOString();
   const recDate = (payload.receiptDate || '').trim() || now.slice(0, 10);
   const dueDate = (payload.dueDate || '').trim() || recDate;
-  const instrument: PaymentInstrument = {
+  const direction = inferInstrumentDirection({
+    direction: payload.direction,
+    partyRole: payload.partyRole,
+    sourceType: payload.sourceType,
+    supplierId: payload.supplierId,
+    supplierName: payload.supplierName,
+    notes: payload.notes,
+  });
+  const partyRole = inferInstrumentPartyRole(direction, payload.partyRole);
+  const instrument: PaymentInstrument = normalizePaymentInstrument({
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
     instrumentType: payload.instrumentType,
+    direction,
+    partyRole,
+    sourceType: payload.sourceType || 'manual',
+    sourceId: (payload.sourceId || '').trim(),
     invoiceId: (payload.invoiceId || '').trim(),
     invoiceNumber: (payload.invoiceNumber || '').trim(),
     blNumber: (payload.blNumber || '').trim(),
     customerId: (payload.customerId || '').trim(),
-    customerName: (payload.customerName || payload.holderName || '').trim(),
-    customerPhone: (payload.customerPhone || '').trim(),
+    customerName:
+      direction === 'incoming'
+        ? (payload.customerName || payload.holderName || '').trim()
+        : (payload.customerName || '').trim(),
+    customerPhone: (payload.customerPhone || (direction === 'outgoing' ? payload.supplierPhone : '') || '').trim(),
+    supplierId: (payload.supplierId || '').trim(),
+    supplierName:
+      direction === 'outgoing'
+        ? (payload.supplierName || payload.holderName || '').trim()
+        : (payload.supplierName || '').trim(),
+    supplierPhone: (payload.supplierPhone || (direction === 'outgoing' ? payload.customerPhone : '') || '').trim(),
     holderName: (payload.holderName || '').trim(),
     bankName: (payload.bankName || '').trim(),
     instrumentNumber: (payload.instrumentNumber || '').trim(),
@@ -3687,10 +3973,12 @@ export async function localCreatePaymentInstrument(
     createdAt: now,
     updatedAt: now,
     ...getLocalAuditStamp(),
-  };
+  });
   await putInStore(db, STORE_PAYMENT_INSTRUMENTS, instrument);
-  const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
-  return { instrument, summary: computeLocalPortfolioSummary(all) };
+  const all = (await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS)).map(
+    normalizePaymentInstrument
+  );
+  return { instrument, summary: computeSharedPortfolioSummary(all) };
 }
 
 export async function localUpdatePaymentInstrument(
@@ -3700,12 +3988,31 @@ export async function localUpdatePaymentInstrument(
   const db = await openWritableDb();
   const existing = await getFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS, id);
   if (!existing) throw new Error('Payment instrument not found');
-  const updated: PaymentInstrument = {
+  const nextSupplierId = payload.supplierId !== undefined ? payload.supplierId.trim() : existing.supplierId || '';
+  const nextSupplierName = payload.supplierName !== undefined ? payload.supplierName.trim() : existing.supplierName || '';
+  const nextSupplierPhone = payload.supplierPhone !== undefined ? payload.supplierPhone.trim() : existing.supplierPhone || '';
+  const nextNotes = payload.notes !== undefined ? payload.notes.trim() : existing.notes;
+  const direction = inferInstrumentDirection({
+    direction: payload.direction ?? existing.direction,
+    partyRole: payload.partyRole ?? existing.partyRole,
+    sourceType: payload.sourceType ?? existing.sourceType,
+    supplierId: nextSupplierId,
+    supplierName: nextSupplierName,
+    notes: nextNotes,
+  });
+  const partyRole = inferInstrumentPartyRole(direction, payload.partyRole ?? existing.partyRole);
+  const updated: PaymentInstrument = normalizePaymentInstrument({
     ...existing,
     instrumentType: payload.instrumentType ?? existing.instrumentType,
+    direction,
+    partyRole,
     blNumber: payload.blNumber !== undefined ? payload.blNumber.trim() : existing.blNumber,
+    customerId: payload.customerId !== undefined ? payload.customerId.trim() : existing.customerId,
     customerName: payload.customerName !== undefined ? payload.customerName.trim() : existing.customerName,
     customerPhone: payload.customerPhone !== undefined ? payload.customerPhone.trim() : existing.customerPhone,
+    supplierId: nextSupplierId,
+    supplierName: nextSupplierName,
+    supplierPhone: nextSupplierPhone,
     holderName: payload.holderName !== undefined ? payload.holderName.trim() : existing.holderName,
     bankName: payload.bankName !== undefined ? payload.bankName.trim() : existing.bankName,
     instrumentNumber:
@@ -3717,12 +4024,14 @@ export async function localUpdatePaymentInstrument(
     receiptDate: payload.receiptDate !== undefined ? payload.receiptDate.trim() : existing.receiptDate,
     dueDate: payload.dueDate !== undefined ? payload.dueDate.trim() : existing.dueDate,
     status: payload.status ?? existing.status,
-    notes: payload.notes !== undefined ? payload.notes.trim() : existing.notes,
+    notes: nextNotes,
     updatedAt: new Date().toISOString(),
-  };
+  });
   await putInStore(db, STORE_PAYMENT_INSTRUMENTS, updated);
-  const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
-  return { instrument: updated, summary: computeLocalPortfolioSummary(all) };
+  const all = (await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS)).map(
+    normalizePaymentInstrument
+  );
+  return { instrument: updated, summary: computeSharedPortfolioSummary(all) };
 }
 
 export async function localDeletePaymentInstrument(
@@ -3731,8 +4040,10 @@ export async function localDeletePaymentInstrument(
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, id);
   await appendLocalTombstone(db, 'paymentInstruments', id);
-  const all = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
-  return { summary: computeLocalPortfolioSummary(all) };
+  const all = (await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS)).map(
+    normalizePaymentInstrument
+  );
+  return { summary: computeSharedPortfolioSummary(all) };
 }
 
 // Local Warehouses CRUD
@@ -3947,6 +4258,13 @@ export async function localUpdateSupplier(id: string, payload: SupplierPayload):
 
 export async function localDeleteSupplier(id: string): Promise<void> {
   const db = await openWritableDb();
+  const existing = await getFromStore<Supplier>(db, STORE_SUPPLIERS, id);
+  if (existing) {
+    for (const sp of existing.purchases || []) {
+      await deleteLocalLinkedPaymentInstruments(db, 'supplier_purchase', sp.id);
+      await appendLocalTombstone(db, 'supplier_purchases', sp.id);
+    }
+  }
   await deleteFromStore(db, STORE_SUPPLIERS, id);
   await appendLocalTombstone(db, 'suppliers', id);
 }
@@ -4027,6 +4345,7 @@ export async function localAddSupplierPurchase(
   const now = new Date().toISOString();
   const qty = Math.max(1, Math.floor(Number(payload.quantity) || 1));
   const unitCost = Math.max(0, Number(payload.unitCost) || 0);
+  const totalCost = Math.round(qty * unitCost * 100) / 100;
   const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
   const sanitizedBreakdown =
     paymentMethod === 'mixed'
@@ -4037,9 +4356,12 @@ export async function localAddSupplierPurchase(
     : sanitizeLocalSupplierTransferDetails(payload.paymentDetails);
   const sanitizedPaymentDetails =
     directDetails || sanitizedBreakdown?.find((sp) => sp.transferDetails)?.transferDetails;
+  const cleanInsts = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  const purchaseDate = payload.purchaseDate || now.slice(0, 10);
+  const purchaseId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 
   const purchase: SupplierPurchase = {
-    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+    id: purchaseId,
     supplierId,
     productId: payload.productId || '',
     productCode: payload.productCode.trim(),
@@ -4049,11 +4371,12 @@ export async function localAddSupplierPurchase(
     warehouseName: (payload.warehouseName || '').trim(),
     quantity: qty,
     unitCost,
-    totalCost: Math.round(qty * unitCost * 100) / 100,
-    purchaseDate: payload.purchaseDate || now.slice(0, 10),
+    totalCost,
+    purchaseDate,
     paymentMethod,
     ...(sanitizedBreakdown ? { paymentBreakdown: sanitizedBreakdown } : {}),
     ...(sanitizedPaymentDetails ? { paymentDetails: sanitizedPaymentDetails } : {}),
+    ...(cleanInsts.length > 0 ? { paymentInstruments: cleanInsts } : {}),
     notes: payload.notes.trim(),
     createdAt: now,
   };
@@ -4063,6 +4386,24 @@ export async function localAddSupplierPurchase(
     purchases: [purchase, ...(existing.purchases || [])],
   };
   await putInStore(db, STORE_SUPPLIERS, updated);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'supplier_purchase',
+    sourceId: purchaseId,
+    direction: 'outgoing',
+    partyRole: 'administration',
+    invoiceNumber: payload.productCode.trim() || payload.productName.trim(),
+    supplierId: existing.id,
+    supplierName: existing.name,
+    supplierPhone: existing.phone || '',
+    defaultDate: purchaseDate,
+    notes: payload.notes.trim() || `Achat fournisseur · ${payload.productName.trim()}`,
+    paymentMethod,
+    paymentBreakdown: sanitizedBreakdown,
+    totalAmountMad: totalCost,
+    explicitInstruments: cleanInsts,
+    includeCard: false,
+    now,
+  });
   return updated;
 }
 
@@ -4077,6 +4418,7 @@ export async function localUpdateSupplierPurchase(
   const now = new Date().toISOString();
   const qty = Math.max(1, Math.floor(Number(payload.quantity) || 1));
   const unitCost = Math.max(0, Number(payload.unitCost) || 0);
+  const totalCost = Math.round(qty * unitCost * 100) / 100;
   const paymentMethod = (payload.paymentMethod || 'cash') as PurchasePaymentMethod;
   const sanitizedBreakdown =
     paymentMethod === 'mixed'
@@ -4087,6 +4429,9 @@ export async function localUpdateSupplierPurchase(
     : sanitizeLocalSupplierTransferDetails(payload.paymentDetails);
   const sanitizedPaymentDetails =
     directDetails || sanitizedBreakdown?.find((sp) => sp.transferDetails)?.transferDetails;
+  const cleanInsts = sanitizeLocalInstrumentInputs(payload.paymentInstruments);
+  const existingPurchase = (existing.purchases || []).find((p) => p.id === purchaseId);
+  const purchaseDate = payload.purchaseDate || existingPurchase?.purchaseDate || now.slice(0, 10);
 
   const purchases = (existing.purchases || []).map((p) => {
     if (p.id !== purchaseId) return p;
@@ -4100,8 +4445,8 @@ export async function localUpdateSupplierPurchase(
       warehouseName: (payload.warehouseName || '').trim(),
       quantity: qty,
       unitCost,
-      totalCost: Math.round(qty * unitCost * 100) / 100,
-      purchaseDate: payload.purchaseDate || p.purchaseDate,
+      totalCost,
+      purchaseDate,
       paymentMethod,
       notes: payload.notes.trim(),
     };
@@ -4115,6 +4460,11 @@ export async function localUpdateSupplierPurchase(
     } else {
       delete nextPurchase.paymentDetails;
     }
+    if (cleanInsts.length > 0) {
+      nextPurchase.paymentInstruments = cleanInsts;
+    } else {
+      delete nextPurchase.paymentInstruments;
+    }
     return nextPurchase;
   });
   const updated: Supplier = {
@@ -4123,6 +4473,24 @@ export async function localUpdateSupplierPurchase(
     purchases,
   };
   await putInStore(db, STORE_SUPPLIERS, updated);
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'supplier_purchase',
+    sourceId: purchaseId,
+    direction: 'outgoing',
+    partyRole: 'administration',
+    invoiceNumber: payload.productCode.trim() || payload.productName.trim(),
+    supplierId: existing.id,
+    supplierName: existing.name,
+    supplierPhone: existing.phone || '',
+    defaultDate: purchaseDate,
+    notes: payload.notes.trim() || `Achat fournisseur · ${payload.productName.trim()}`,
+    paymentMethod,
+    paymentBreakdown: sanitizedBreakdown,
+    totalAmountMad: totalCost,
+    explicitInstruments: cleanInsts,
+    includeCard: false,
+    now,
+  });
   return updated;
 }
 
@@ -4140,6 +4508,7 @@ export async function localDeleteSupplierPurchase(
     gallery: existing.gallery || [],
   };
   await putInStore(db, STORE_SUPPLIERS, updated);
+  await deleteLocalLinkedPaymentInstruments(db, 'supplier_purchase', purchaseId);
   await appendLocalTombstone(db, 'supplier_purchases', purchaseId);
   return updated;
 }
@@ -4861,27 +5230,44 @@ export async function localCreatePurchaseOrder(
 
   if (purchaseOrder.paymentMethod === 'check' || purchaseOrder.paymentMethod === 'bill_of_exchange') {
     const inst = payload.paymentInstrument;
-    const instrument: PaymentInstrument = {
-      id: crypto.randomUUID ? crypto.randomUUID() : `pi-${Date.now()}`,
-      instrumentType: purchaseOrder.paymentMethod,
+    const matchedSup = purchaseOrder.supplierId
+      ? await getFromStore<Supplier>(db, STORE_SUPPLIERS, purchaseOrder.supplierId)
+      : undefined;
+    const supplierPhone = matchedSup?.phone || '';
+    await syncLocalLinkedPaymentInstruments(db, {
+      sourceType: 'purchase_order',
+      sourceId: purchaseOrder.id,
+      direction: 'outgoing',
+      partyRole: 'administration',
       invoiceId: purchaseOrder.id,
       invoiceNumber: purchaseOrder.bcNumber,
       blNumber: purchaseOrder.bcNumber,
-      customerId: '',
-      customerName: purchaseOrder.supplierName || 'Fournisseur',
-      customerPhone: '',
-      holderName: inst?.holderName?.trim() || purchaseOrder.supplierName || 'Fournisseur',
-      bankName: inst?.bankName?.trim() || '',
-      instrumentNumber: inst?.instrumentNumber?.trim() || '',
-      amount: Number(inst?.amount) || purchaseOrder.totalTtc,
-      receiptDate: inst?.receiptDate?.trim() || orderDate,
-      dueDate: inst?.dueDate?.trim() || inst?.receiptDate?.trim() || orderDate,
-      status: 'pending',
+      supplierId: purchaseOrder.supplierId,
+      supplierName: purchaseOrder.supplierName || 'Fournisseur',
+      supplierPhone,
+      defaultDate: orderDate,
       notes: `BC fournisseur ${purchaseOrder.bcNumber}`,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await putInStore(db, STORE_PAYMENT_INSTRUMENTS, instrument);
+      paymentMethod: purchaseOrder.paymentMethod,
+      totalAmountMad: purchaseOrder.totalTtc,
+      explicitInstruments: [
+        {
+          instrumentType: purchaseOrder.paymentMethod,
+          direction: 'outgoing',
+          partyRole: 'administration',
+          holderName: inst?.holderName?.trim() || purchaseOrder.supplierName || 'Fournisseur',
+          customerPhone: supplierPhone,
+          bankName: inst?.bankName?.trim() || '',
+          instrumentNumber: inst?.instrumentNumber?.trim() || '',
+          amount: Number(inst?.amount) || purchaseOrder.totalTtc,
+          blNumber: purchaseOrder.bcNumber,
+          receiptDate: inst?.receiptDate?.trim() || orderDate,
+          dueDate: inst?.dueDate?.trim() || inst?.receiptDate?.trim() || orderDate,
+          notes: `BC fournisseur ${purchaseOrder.bcNumber}`,
+        },
+      ],
+      includeCard: false,
+      now,
+    });
   }
   return { purchaseOrder };
 }
@@ -4890,13 +5276,7 @@ export async function localDeletePurchaseOrder(id: string): Promise<void> {
   const db = await openWritableDb();
   await deleteFromStore(db, STORE_PURCHASE_ORDERS, id);
   await appendLocalTombstone(db, 'purchaseOrders', id);
-  const allInst = await getAllFromStore<PaymentInstrument>(db, STORE_PAYMENT_INSTRUMENTS);
-  for (const inst of allInst) {
-    if (inst.invoiceId === id) {
-      await deleteFromStore(db, STORE_PAYMENT_INSTRUMENTS, inst.id);
-      await appendLocalTombstone(db, 'paymentInstruments', inst.id);
-    }
-  }
+  await deleteLocalLinkedPaymentInstruments(db, 'purchase_order', id);
 }
 
 export async function localListEntrySlips(): Promise<{ entrySlips: EntrySlip[] }> {
@@ -5198,6 +5578,8 @@ export async function localConvertCreditSlipsToInvoice(payload: {
   startDate?: string;
   endDate?: string;
   paymentMethod?: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentInstruments?: PosSaleInstrumentInput[];
   saleDate?: string;
   notes?: string;
 }): Promise<{ invoice: PosInvoice; creditSlips: CreditSlip[] }> {
@@ -5246,11 +5628,24 @@ export async function localConvertCreditSlipsToInvoice(payload: {
   const totalQuantity = invoiceItems.reduce((s, i) => s + i.quantity, 0);
   const grandTotal = Math.round(invoiceItems.reduce((s, i) => s + i.totalPrice, 0) * 100) / 100;
   const totalCost = invoiceItems.reduce((s, i) => s + i.purchasePrice * i.quantity, 0);
+  const payMethod = payload.paymentMethod || 'credit';
+  const cleanBreakdown: PosPaymentSplit[] =
+    payMethod === 'mixed' && Array.isArray(payload.paymentBreakdown) && payload.paymentBreakdown.length > 0
+      ? payload.paymentBreakdown
+          .filter((b) => b && b.method && Number(b.amount) > 0)
+          .map((b) => ({ method: b.method, amount: Math.round(Number(b.amount) * 100) / 100 }))
+      : [
+          {
+            method: payMethod !== 'mixed' ? payMethod : 'credit',
+            amount: grandTotal,
+          },
+        ];
+  const slipNumbers = eligible.map((s) => s.bcrtNumber).join(', ');
   const invoice: PosInvoice = {
     id: crypto.randomUUID ? crypto.randomUUID() : `inv-${Date.now()}`,
     invoiceNumber,
     documentType: 'facture',
-    blNumber: eligible.map((s) => s.bcrtNumber).join(', '),
+    blNumber: slipNumbers,
     productId: invoiceItems[0].productId,
     productCode: invoiceItems.map((i) => i.productCode).join(', '),
     productName: invoiceItems.length === 1 ? invoiceItems[0].productName : `${invoiceItems[0].productName} (+${invoiceItems.length - 1})`,
@@ -5266,19 +5661,11 @@ export async function localConvertCreditSlipsToInvoice(payload: {
     unitPrice: totalQuantity > 0 ? Math.round((grandTotal / totalQuantity) * 100) / 100 : 0,
     totalPrice: grandTotal,
     purchasePrice: totalQuantity > 0 ? Math.round((totalCost / totalQuantity) * 100) / 100 : 0,
-    paymentMethod: payload.paymentMethod || 'credit',
-    paymentBreakdown: [
-      {
-        method:
-          payload.paymentMethod && payload.paymentMethod !== 'mixed'
-            ? payload.paymentMethod
-            : 'credit',
-        amount: grandTotal,
-      },
-    ],
+    paymentMethod: payMethod,
+    paymentBreakdown: cleanBreakdown,
     convertedCreditSlipIds: eligible.map((s) => s.id),
     saleDate,
-    notes: payload.notes || `Regroupement crédit: ${eligible.map((s) => s.bcrtNumber).join(', ')}`,
+    notes: payload.notes || `Regroupement crédit: ${slipNumbers}`,
     printCount: 0,
     createdAt: now,
     ...getLocalAuditStamp(),
@@ -5292,6 +5679,28 @@ export async function localConvertCreditSlipsToInvoice(payload: {
       convertedInvoiceNumber: invoiceNumber,
     });
   }
+
+  await syncLocalLinkedPaymentInstruments(db, {
+    sourceType: 'pos_invoice',
+    sourceId: invoice.id,
+    direction: 'incoming',
+    partyRole: 'client',
+    invoiceId: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    blNumber: slipNumbers,
+    customerId: customer.id,
+    customerName: customer.name,
+    customerPhone: customer.phone || '',
+    defaultDate: saleDate,
+    notes: invoice.notes,
+    paymentMethod: payMethod,
+    paymentBreakdown: cleanBreakdown,
+    totalAmountMad: grandTotal,
+    explicitInstruments: sanitizeLocalInstrumentInputs(payload.paymentInstruments),
+    includeCard: true,
+    now,
+  });
+
   const updatedSlips = await getAllFromStore<CreditSlip>(db, STORE_CREDIT_SLIPS);
   return { invoice, creditSlips: updatedSlips };
 }

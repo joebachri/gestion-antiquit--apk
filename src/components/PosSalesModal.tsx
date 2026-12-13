@@ -152,6 +152,9 @@ interface PosSalesModalProps {
     startDate?: string;
     endDate?: string;
     creditSlipIds?: string[];
+    paymentMethod?: PurchasePaymentMethod;
+    paymentBreakdown?: PosPaymentSplit[];
+    paymentInstruments?: PosSaleInstrumentInput[];
   }) => Promise<PosInvoice>;
   onCreateSalesQuote?: (payload: SalesQuotePayload) => Promise<SalesQuote>;
   onDeleteSalesQuote?: (id: string) => Promise<void>;
@@ -1269,6 +1272,23 @@ export function PosSalesModal({
       setCustomerName(created.name);
       setCustomerPhone(created.phone);
       setCustomerAddress(created.address || created.city || '');
+      setInstrumentDrafts((prev) => ({
+        check: {
+          ...prev.check,
+          holderName: prev.check.holderName || created.name,
+          customerPhone: prev.check.customerPhone || created.phone,
+        },
+        bill_of_exchange: {
+          ...prev.bill_of_exchange,
+          holderName: prev.bill_of_exchange.holderName || created.name,
+          customerPhone: prev.bill_of_exchange.customerPhone || created.phone,
+        },
+        card: {
+          ...prev.card,
+          holderName: prev.card.holderName || created.name,
+          customerPhone: prev.card.customerPhone || created.phone,
+        },
+      }));
       setNewCustName('');
       setNewCustPhone('');
       setNewCustCity('');
@@ -1406,11 +1426,15 @@ export function PosSalesModal({
     const paymentInstrumentsPayload: PosSaleInstrumentInput[] = [];
     for (const item of activeInstrumentTypes) {
       const d = instrumentDrafts[item.type];
+      const effectivePhone = (d.customerPhone || customerPhone).trim();
+      const effectiveReceiptDate = (d.receiptDate || saleDate).trim();
       if (item.type === 'check' || item.type === 'bill_of_exchange') {
         if (
           !d.bankName.trim() ||
           !d.instrumentNumber.trim() ||
           !d.holderName.trim() ||
+          !effectivePhone ||
+          !effectiveReceiptDate ||
           !d.dueDate.trim()
         ) {
           setErrorMsg(
@@ -1427,11 +1451,13 @@ export function PosSalesModal({
         }
       }
 
-      const recDate = d.receiptDate.trim() || saleDate || new Date().toISOString().slice(0, 10);
+      const recDate = effectiveReceiptDate || new Date().toISOString().slice(0, 10);
       paymentInstrumentsPayload.push({
         instrumentType: item.type,
+        direction: 'incoming',
+        partyRole: 'client',
         holderName: d.holderName.trim(),
-        customerPhone: (d.customerPhone || customerPhone).trim(),
+        customerPhone: effectivePhone,
         bankName: d.bankName.trim(),
         instrumentNumber: d.instrumentNumber.trim(),
         amount: Math.round(convertToMad(item.amountDisplay, currency) * 100) / 100,
@@ -1508,6 +1534,10 @@ export function PosSalesModal({
         setPriceEditMode(false);
         onPortfolioChanged?.();
 
+        const hasCheckOrBill = paymentInstrumentsPayload.some(
+          (pi) => pi.instrumentType === 'check' || pi.instrumentType === 'bill_of_exchange'
+        );
+
         if (
           alertCustomer &&
           alertStatsAfterSale &&
@@ -1517,6 +1547,8 @@ export function PosSalesModal({
             formatCreditLimitAlertMessage(alertCustomer, alertStatsAfterSale, currency, lang),
             'warning'
           );
+        } else if (hasCheckOrBill) {
+          onNotify?.(t.portfolioAutoSavedToast, 'success');
         }
 
         // Open drawer + auto print BL ticket
@@ -3501,6 +3533,23 @@ export function PosSalesModal({
                           setCustomerName(c.name);
                           setCustomerPhone(c.phone);
                           setCustomerAddress(c.address || c.city || '');
+                          setInstrumentDrafts((prev) => ({
+                            check: {
+                              ...prev.check,
+                              holderName: prev.check.holderName || c.name,
+                              customerPhone: prev.check.customerPhone || c.phone,
+                            },
+                            bill_of_exchange: {
+                              ...prev.bill_of_exchange,
+                              holderName: prev.bill_of_exchange.holderName || c.name,
+                              customerPhone: prev.bill_of_exchange.customerPhone || c.phone,
+                            },
+                            card: {
+                              ...prev.card,
+                              holderName: prev.card.holderName || c.name,
+                              customerPhone: prev.card.customerPhone || c.phone,
+                            },
+                          }));
                           setCustomerModalOpen(false);
                           if (cStats.status === 'approaching' || cStats.status === 'exceeded') {
                             onNotify?.(
@@ -3939,11 +3988,14 @@ export function PosSalesModal({
                     key={instType}
                     className="space-y-2.5 rounded-2xl border border-[#115E3B]/30 bg-[#ECF7F1]/70 p-3.5 dark:border-[#10B981]/30 dark:bg-[#132B20]/60"
                   >
-                    <div className="flex items-center justify-between gap-2 border-b border-[#DCE7E0] pb-2 dark:border-[#1E3A2D]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE7E0] pb-2 dark:border-[#1E3A2D]">
                       <div className="flex items-center gap-2">
                         <Wallet className="h-4 w-4 text-[#115E3B] dark:text-[#34D399]" />
                         <span className="text-xs font-extrabold text-[#0B1F16] dark:text-[#F2F9F5]">
                           {heading} — {t.posInstrumentSectionTitle}
+                        </span>
+                        <span className="inline-flex items-center rounded-md border border-[#10B981]/35 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#065F46] dark:border-[#10B981]/30 dark:bg-[#091611] dark:text-[#34D399]">
+                          {t.portfolioDirectionIncoming}
                         </span>
                       </div>
                       <span className="tabular-nums text-xs font-extrabold text-[#115E3B] dark:text-[#34D399]">
@@ -3996,10 +4048,11 @@ export function PosSalesModal({
 
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                          {t.portfolioCustomerPhoneLabel}
+                          {isCard ? t.portfolioCustomerPhoneLabel : `${t.portfolioCustomerPhoneLabel} *`}
                         </label>
                         <input
                           type="tel"
+                          required={!isCard}
                           value={draft.customerPhone}
                           onChange={(e) => updateField('customerPhone', e.target.value)}
                           placeholder={customerPhone.trim() || t.customerPhonePlaceholder}
@@ -4034,10 +4087,11 @@ export function PosSalesModal({
 
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                          {t.portfolioReceiptDateLabel}
+                          {isCard ? t.portfolioReceiptDateLabel : `${t.portfolioReceiptDateLabel} *`}
                         </label>
                         <input
                           type="date"
+                          required={!isCard}
                           value={draft.receiptDate}
                           onChange={(e) => updateField('receiptDate', e.target.value)}
                           className={inputClass}

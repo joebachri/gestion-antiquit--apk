@@ -30,6 +30,7 @@ import type {
   Customer,
   Language,
   PosInvoice,
+  PosPaymentSplit,
   PosSalePayload,
   Product,
   ProductDigitalFile,
@@ -55,8 +56,17 @@ import {
 import { copyTextWithFallback, saveOrShareBlob } from '../utils/download';
 import { getCustomerWhatsAppUrl } from '../utils/phone';
 import { localizeProduct, localizeProductHistoryEvent } from '../utils/productTranslation';
+import {
+  createEmptyInstrumentDraftMap,
+  extractPortfolioInstrumentRequests,
+  getLocalDateIso,
+  validatePortfolioInstrumentsInput,
+  type PortfolioInstrumentDraft,
+  type PortfolioInstrumentDraftMap,
+} from '../utils/portfolio';
 import { CardPaymentModal } from './CardPaymentModal';
 import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
+import { PortfolioInstrumentFields } from './PortfolioInstrumentFields';
 
 interface ProductDigitalFileModalProps {
   digitalFile: ProductDigitalFile | null;
@@ -113,7 +123,12 @@ export function ProductDigitalFileModal({
   const [sellCustomerId, setSellCustomerId] = useState('');
   const [sellCustomerQuery, setSellCustomerQuery] = useState('');
   const [sellCustomerName, setSellCustomerName] = useState('');
+  const [sellCustomerPhone, setSellCustomerPhone] = useState('');
   const [sellPayment, setSellPayment] = useState<PurchasePaymentMethod>('cash');
+  const [sellSplitAmounts, setSellSplitAmounts] = useState<Record<string, string>>({});
+  const [sellInstrumentDrafts, setSellInstrumentDrafts] = useState<PortfolioInstrumentDraftMap>(() =>
+    createEmptyInstrumentDraftMap(getLocalDateIso())
+  );
   const [sellCardDetails, setSellCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [sellNotes, setSellNotes] = useState('');
@@ -138,7 +153,10 @@ export function ProductDigitalFileModal({
       setSellCustomerId('');
       setSellCustomerQuery('');
       setSellCustomerName('');
+      setSellCustomerPhone('');
       setSellPayment('cash');
+      setSellSplitAmounts({});
+      setSellInstrumentDrafts(createEmptyInstrumentDraftMap(getLocalDateIso()));
       setSellNotes('');
     }
   }, [digitalFile?.product.id, currency]);
@@ -201,15 +219,100 @@ export function ProductDigitalFileModal({
       ? convertToMad(Number(sellPriceDisplay) || 0, currency)
       : product.sellingPrice;
   const quickSellAmountMad = quickSellQtyNum * quickSellUnitPriceMad;
+  const quickSellAmountDisplay = Math.round(convertFromMad(quickSellAmountMad, currency) * 100) / 100;
+  const DIGITAL_SPLIT_METHODS: Array<Exclude<PurchasePaymentMethod, 'mixed'>> = [
+    'cash',
+    'transfer',
+    'card',
+    'check',
+    'bill_of_exchange',
+    'wafacash',
+    'cashplus',
+    'chaabicash',
+    'baridcash',
+    'damancash',
+    'other',
+  ];
+  const splitSumDisplay =
+    Math.round(
+      DIGITAL_SPLIT_METHODS.reduce(
+        (s, m) => s + Math.max(0, Number(sellSplitAmounts[m]) || 0),
+        0
+      ) * 100
+    ) / 100;
+  const splitRemainingDisplay =
+    Math.round((quickSellAmountDisplay - splitSumDisplay) * 100) / 100;
+  const matchedCustomerObj = customers.find((c) => c.id === sellCustomerId) || null;
+  const effectiveCustomerPhone = (sellCustomerPhone || matchedCustomerObj?.phone || '').trim();
+  const effectiveCustomerName = (sellCustomerName || matchedCustomerObj?.name || '').trim();
+  const liveSellBreakdown: PosPaymentSplit[] | undefined =
+    sellPayment === 'mixed'
+      ? DIGITAL_SPLIT_METHODS.map((m) => ({
+          method: m,
+          amount: convertToMad(Math.max(0, Number(sellSplitAmounts[m]) || 0), currency),
+        })).filter((sp) => sp.amount > 0)
+      : undefined;
+  const sellPortfolioReq = extractPortfolioInstrumentRequests({
+    paymentMethod: sellPayment,
+    totalAmountMad: quickSellAmountMad,
+    paymentBreakdown: liveSellBreakdown,
+    drafts: sellInstrumentDrafts,
+    direction: 'incoming',
+    defaultHolder: effectiveCustomerName,
+    defaultPhone: effectiveCustomerPhone,
+    defaultDate: getLocalDateIso(),
+    defaultNotes: sellNotes.trim(),
+  });
 
   const handleQuickSellSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCardDetails = sellCardDetails ? sanitizeCardDetails(sellCardDetails) : undefined;
-    if (sellPayment === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
+    let finalMethod: PurchasePaymentMethod = sellPayment;
+    let breakdown: PosPaymentSplit[] | undefined;
+
+    if (sellPayment === 'mixed') {
+      const entries = DIGITAL_SPLIT_METHODS.map((m) => ({
+        method: m,
+        amountDisplay: Math.max(0, Number(sellSplitAmounts[m]) || 0),
+      })).filter((x) => x.amountDisplay > 0);
+      if (entries.length === 0 || Math.abs(splitRemainingDisplay) > 0.05) {
+        setSaleError(t.posSplitMismatch);
+        return;
+      }
+      if (entries.length === 1) {
+        finalMethod = entries[0].method;
+      } else {
+        finalMethod = 'mixed';
+        breakdown = entries.map((x) => ({
+          method: x.method,
+          amount: Math.round(convertToMad(x.amountDisplay, currency) * 100) / 100,
+          cardDetails: x.method === 'card' ? cleanCardDetails : undefined,
+        }));
+      }
+    }
+
+    const cardAmountDisplay =
+      finalMethod === 'card'
+        ? quickSellAmountDisplay
+        : finalMethod === 'mixed'
+        ? Math.max(0, Number(sellSplitAmounts.card) || 0)
+        : 0;
+    if (cardAmountDisplay > 0 && !isCardPaymentComplete(cleanCardDetails)) {
       setSaleError(t.cardRequiredWarning);
       setCardModalOpen(true);
       return;
     }
+
+    const instCheck = validatePortfolioInstrumentsInput(sellPortfolioReq.instruments);
+    if (!instCheck.ok) {
+      setSaleError(
+        `${t.portfolioValidationRequired} ${
+          instCheck.missingType === 'check' ? t.portfolioTypeCheck : t.portfolioTypeBillOfExchange
+        }`
+      );
+      return;
+    }
+
     setSubmittingSale(true);
     setSaleError('');
     try {
@@ -218,14 +321,23 @@ export function ProductDigitalFileModal({
         quantity: quickSellQtyNum,
         unitPrice: quickSellUnitPriceMad,
         customerId: sellCustomerId || undefined,
-        customerName: sellCustomerName.trim(),
-        paymentMethod: sellPayment,
-        cardDetails: sellPayment === 'card' ? cleanCardDetails : undefined,
+        customerName: effectiveCustomerName,
+        customerPhone: effectiveCustomerPhone,
+        paymentMethod: finalMethod,
+        paymentBreakdown: breakdown,
+        paymentInstruments:
+          sellPortfolioReq.instruments.length > 0 ? sellPortfolioReq.instruments : undefined,
+        cardDetails: cardAmountDisplay > 0 ? cleanCardDetails : undefined,
         notes: sellNotes.trim(),
         source: 'pos_manual',
       });
       if (created) {
+        if (sellPortfolioReq.instruments.length > 0) {
+          onNotify?.(t.portfolioAutoSavedToast);
+        }
         setShowQuickSell(false);
+        setSellSplitAmounts({});
+        setSellInstrumentDrafts(createEmptyInstrumentDraftMap(getLocalDateIso()));
         setSellCardDetails(undefined);
         setCardModalOpen(false);
       }
@@ -938,6 +1050,7 @@ export function ProductDigitalFileModal({
                             <option value="chaabicash">{t.paymentChaabicash}</option>
                             <option value="baridcash">{t.paymentBaridcash}</option>
                             <option value="damancash">{t.paymentDamancash}</option>
+                            <option value="mixed">{t.posPaymentMixed}</option>
                             <option value="other">{t.paymentOther}</option>
                           </select>
                         </div>
@@ -959,6 +1072,20 @@ export function ProductDigitalFileModal({
                                 if (exact) {
                                   setSellCustomerId(exact.id);
                                   setSellCustomerName(exact.name);
+                                  setSellCustomerPhone(exact.phone);
+                                  setSellInstrumentDrafts((prev) => ({
+                                    ...prev,
+                                    check: {
+                                      ...prev.check,
+                                      holderName: prev.check.holderName || exact.name,
+                                      customerPhone: prev.check.customerPhone || exact.phone,
+                                    },
+                                    bill_of_exchange: {
+                                      ...prev.bill_of_exchange,
+                                      holderName: prev.bill_of_exchange.holderName || exact.name,
+                                      customerPhone: prev.bill_of_exchange.customerPhone || exact.phone,
+                                    },
+                                  }));
                                 }
                               }}
                               onKeyDown={(e) => {
@@ -972,7 +1099,23 @@ export function ProductDigitalFileModal({
                               onChange={(e) => {
                                 setSellCustomerId(e.target.value);
                                 const c = customers.find((x) => x.id === e.target.value);
-                                if (c) setSellCustomerName(c.name);
+                                if (c) {
+                                  setSellCustomerName(c.name);
+                                  setSellCustomerPhone(c.phone);
+                                  setSellInstrumentDrafts((prev) => ({
+                                    ...prev,
+                                    check: {
+                                      ...prev.check,
+                                      holderName: prev.check.holderName || c.name,
+                                      customerPhone: prev.check.customerPhone || c.phone,
+                                    },
+                                    bill_of_exchange: {
+                                      ...prev.bill_of_exchange,
+                                      holderName: prev.bill_of_exchange.holderName || c.name,
+                                      customerPhone: prev.bill_of_exchange.customerPhone || c.phone,
+                                    },
+                                  }));
+                                }
                               }}
                               className={inputClass}
                             >
@@ -997,7 +1140,8 @@ export function ProductDigitalFileModal({
                         </div>
                       </div>
 
-                      {sellPayment === 'card' && (
+                      {(sellPayment === 'card' ||
+                        (sellPayment === 'mixed' && Number(sellSplitAmounts.card) > 0)) && (
                         <CardPaymentSummaryBanner
                           cardDetails={sellCardDetails}
                           lang={lang}
@@ -1005,13 +1149,81 @@ export function ProductDigitalFileModal({
                         />
                       )}
 
+                      {sellPayment === 'mixed' && (
+                        <div className="space-y-2 rounded-xl border border-[#DCE7E0] bg-white p-3 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {DIGITAL_SPLIT_METHODS.map((m) => (
+                              <div key={m} className="flex items-center gap-2">
+                                <label className="w-28 shrink-0 truncate text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                                  {paymentLabel(m)}
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={sellSplitAmounts[m] ?? ''}
+                                  onChange={(e) =>
+                                    setSellSplitAmounts((prev) => ({
+                                      ...prev,
+                                      [m]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="0.00"
+                                  className="tabular-nums min-h-[36px] w-full rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 text-end text-xs font-bold text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between border-t border-[#DCE7E0] pt-1.5 text-xs font-bold dark:border-[#1E3A2D]">
+                            <span className="text-[#335947] dark:text-[#9EC0AE]">
+                              {t.posSplitRemaining}
+                            </span>
+                            <span
+                              className={`tabular-nums ${
+                                Math.abs(splitRemainingDisplay) <= 0.05
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }`}
+                            >
+                              {formatNumber(splitRemainingDisplay, lang)} {currency}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
                       {!sellCustomerId && (
-                        <input
-                          type="text"
-                          value={sellCustomerName}
-                          onChange={(e) => setSellCustomerName(e.target.value)}
-                          placeholder={t.posCustomerNamePlaceholder}
-                          className={inputClass}
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            value={sellCustomerName}
+                            onChange={(e) => setSellCustomerName(e.target.value)}
+                            placeholder={t.posCustomerNamePlaceholder}
+                            className={inputClass}
+                          />
+                          <input
+                            type="tel"
+                            dir="ltr"
+                            value={sellCustomerPhone}
+                            onChange={(e) => setSellCustomerPhone(e.target.value)}
+                            placeholder={t.customerPhonePlaceholder}
+                            className={inputClass}
+                          />
+                        </div>
+                      )}
+
+                      {sellPortfolioReq.activeTypes.length > 0 && (
+                        <PortfolioInstrumentFields
+                          lang={lang}
+                          currency={currency}
+                          direction="incoming"
+                          activeTypes={sellPortfolioReq.activeTypes}
+                          drafts={sellInstrumentDrafts}
+                          onChangeDraft={(type, field: keyof PortfolioInstrumentDraft, value) =>
+                            setSellInstrumentDrafts((prev) => ({
+                              ...prev,
+                              [type]: { ...prev[type], [field]: value },
+                            }))
+                          }
                         />
                       )}
 

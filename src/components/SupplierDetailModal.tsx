@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   Language,
+  PaymentInstrumentType,
   PaymentTransferDetails,
   PosPaymentSplit,
   Product,
@@ -31,6 +32,15 @@ import type {
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
 import { getCustomerWhatsAppUrl, getPhoneTelHref } from '../utils/phone';
+import {
+  createEmptyInstrumentDraftMap,
+  extractPortfolioInstrumentRequests,
+  getLocalDateIso,
+  hydrateInstrumentDraftMap,
+  validatePortfolioInstrumentsInput,
+  type PortfolioInstrumentDraft,
+  type PortfolioInstrumentDraftMap,
+} from '../utils/portfolio';
 import {
   formatSocialDisplayLabel,
   getCustomerFacebookUrl,
@@ -46,6 +56,7 @@ import {
   PaymentTransferSummaryBanner,
   type TransferOrAgencyMethod,
 } from './PaymentTransferDetailsModal';
+import { PortfolioInstrumentFields } from './PortfolioInstrumentFields';
 import { getSupplierCategoryLabel } from './SupplierFormModal';
 import { SupplierGallerySection } from './SupplierGallerySection';
 
@@ -72,6 +83,8 @@ interface SupplierDetailModalProps {
 
 const COMBINABLE_METHODS: Array<Exclude<PurchasePaymentMethod, 'mixed'>> = [
   'cash',
+  'check',
+  'bill_of_exchange',
   'wafacash',
   'cashplus',
   'chaabicash',
@@ -123,10 +136,13 @@ export function SupplierDetailModal({
   const [warehouseId, setWarehouseId] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [unitCost, setUnitCost] = useState('');
-  const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [purchaseDate, setPurchaseDate] = useState(() => getLocalDateIso());
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>('cash');
   const [splitAmounts, setSplitAmounts] = useState<SplitAmountsState>(() =>
     createEmptySplitAmounts()
+  );
+  const [instrumentDrafts, setInstrumentDrafts] = useState<PortfolioInstrumentDraftMap>(() =>
+    createEmptyInstrumentDraftMap()
   );
   const [transferDetailsByMethod, setTransferDetailsByMethod] = useState<TransferDetailsMap>({});
   const [transferModalTarget, setTransferModalTarget] = useState<{
@@ -140,7 +156,8 @@ export function SupplierDetailModal({
 
   const defaultWh = warehouses.find((w) => w.isDefault) || warehouses[0];
 
-  const resetPurchaseForm = () => {
+  const resetPurchaseForm = (targetSupplier = supplier) => {
+    const today = getLocalDateIso();
     setEditingPurchase(null);
     setSelectedProductId('');
     setProductCode('');
@@ -149,9 +166,16 @@ export function SupplierDetailModal({
     setWarehouseId(defaultWh?.id || '');
     setQuantity('1');
     setUnitCost('');
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(today);
     setPaymentMethod('cash');
     setSplitAmounts(createEmptySplitAmounts());
+    setInstrumentDrafts(
+      createEmptyInstrumentDraftMap(
+        today,
+        targetSupplier?.name || '',
+        targetSupplier?.phone || ''
+      )
+    );
     setTransferDetailsByMethod({});
     setTransferModalTarget(null);
     setNotes('');
@@ -166,7 +190,7 @@ export function SupplierDetailModal({
       return;
     }
     setPendingDeletePurchaseId(null);
-    resetPurchaseForm();
+    resetPurchaseForm(supplier);
     const shouldOpenPurchase = Boolean(initialAddPurchase);
     setFormOpen(shouldOpenPurchase);
     setActiveSection(shouldOpenPurchase ? 'purchases' : initialTab);
@@ -199,7 +223,8 @@ export function SupplierDetailModal({
     setWarehouseId(purchase.warehouseId || defaultWh?.id || '');
     setQuantity(String(purchase.quantity || 1));
     setUnitCost(String(convertFromMad(purchase.unitCost, currency)));
-    setPurchaseDate(purchase.purchaseDate || new Date().toISOString().slice(0, 10));
+    const fallbackDate = purchase.purchaseDate || getLocalDateIso();
+    setPurchaseDate(fallbackDate);
     const nextMethod = (purchase.paymentMethod || 'cash') as PurchasePaymentMethod;
     setPaymentMethod(nextMethod);
 
@@ -237,11 +262,33 @@ export function SupplierDetailModal({
     }
 
     setSplitAmounts(nextSplits);
+    setInstrumentDrafts(
+      hydrateInstrumentDraftMap(
+        purchase.paymentInstruments,
+        fallbackDate,
+        supplier.name,
+        supplier.phone || ''
+      )
+    );
     setTransferDetailsByMethod(nextTransferMap);
     setTransferModalTarget(null);
     setNotes(purchase.notes || '');
     setError('');
     setFormOpen(true);
+  };
+
+  const handleChangeInstrumentDraft = (
+    type: PaymentInstrumentType,
+    field: keyof PortfolioInstrumentDraft,
+    value: string
+  ) => {
+    setInstrumentDrafts((prev) => ({
+      ...prev,
+      [type]: {
+        ...prev[type],
+        [field]: value,
+      },
+    }));
   };
 
   const liveLineTotalDisplay =
@@ -258,6 +305,29 @@ export function SupplierDetailModal({
   ).length;
   const splitRemainingDisplay = Math.round((liveLineTotalDisplay - splitSumDisplay) * 100) / 100;
   const isSplitBalanced = Math.abs(splitRemainingDisplay) <= 0.05 && activeSplitCount >= 2;
+
+  const activeBreakdownForDrafts: PosPaymentSplit[] | undefined =
+    paymentMethod === 'mixed'
+      ? COMBINABLE_METHODS.map((m) => ({
+          method: m,
+          amount:
+            Math.round(convertToMad(Math.max(0, Number(splitAmounts[m]) || 0), currency) * 100) /
+            100,
+        })).filter((sp) => sp.amount > 0)
+      : undefined;
+
+  const { activeTypes: activePortfolioTypes, instruments: extractedPortfolioInstruments } =
+    extractPortfolioInstrumentRequests({
+      paymentMethod,
+      totalAmountMad: convertToMad(liveLineTotalDisplay, currency),
+      paymentBreakdown: activeBreakdownForDrafts,
+      drafts: instrumentDrafts,
+      direction: 'outgoing',
+      defaultHolder: supplier.name,
+      defaultPhone: supplier.phone || '',
+      defaultDate: purchaseDate || getLocalDateIso(),
+      defaultNotes: notes.trim(),
+    });
 
   const openTransferModal = (method: TransferOrAgencyMethod, amountDisplay: number) => {
     setTransferModalTarget({ method, amountDisplay });
@@ -358,6 +428,12 @@ export function SupplierDetailModal({
       payloadPaymentDetails = normalizeTransferDetails(details, paymentMethod);
     }
 
+    const instValidation = validatePortfolioInstrumentsInput(extractedPortfolioInstruments);
+    if (!instValidation.ok) {
+      setError(t.portfolioValidationRequired);
+      return;
+    }
+
     setSaving(true);
     setError('');
     try {
@@ -372,10 +448,12 @@ export function SupplierDetailModal({
           warehouseName: matchedWh?.name || '',
           quantity: qtyNum,
           unitCost: madUnitCost,
-          purchaseDate: purchaseDate || new Date().toISOString().slice(0, 10),
+          purchaseDate: purchaseDate || getLocalDateIso(),
           paymentMethod,
           paymentBreakdown: payloadBreakdown,
           paymentDetails: payloadPaymentDetails,
+          paymentInstruments:
+            extractedPortfolioInstruments.length > 0 ? extractedPortfolioInstruments : undefined,
           notes: notes.trim(),
         },
         editingPurchase?.id
@@ -928,6 +1006,18 @@ export function SupplierDetailModal({
                       </div>
                     )}
 
+                    {activePortfolioTypes.length > 0 && (
+                      <PortfolioInstrumentFields
+                        lang={lang}
+                        currency={currency}
+                        direction="outgoing"
+                        activeTypes={activePortfolioTypes}
+                        drafts={instrumentDrafts}
+                        onChangeDraft={handleChangeInstrumentDraft}
+                        showNotes
+                      />
+                    )}
+
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                       <div className="sm:col-span-2">
                         <label className="mb-1 block text-xs font-semibold text-[#0B1F16] dark:text-[#F2F9F5]">
@@ -1082,6 +1172,26 @@ export function SupplierDetailModal({
                                     </div>
                                   );
                                 })()}
+
+                              {p.paymentInstruments && p.paymentInstruments.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                  {p.paymentInstruments.map((inst, idx) => (
+                                    <span
+                                      key={`${p.id}-inst-${idx}`}
+                                      className="font-mono-code inline-flex items-center gap-1 rounded-lg border border-amber-300/70 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200"
+                                    >
+                                      <span>
+                                        {inst.instrumentType === 'bill_of_exchange'
+                                          ? t.portfolioTypeBillOfExchange
+                                          : t.portfolioTypeCheck}
+                                      </span>
+                                      {inst.instrumentNumber && <span>#{inst.instrumentNumber}</span>}
+                                      {inst.bankName && <span>· {inst.bankName}</span>}
+                                      {inst.dueDate && <span>· {inst.dueDate}</span>}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
 
                               {p.notes && (
                                 <p className="mt-1 text-xs text-[#335947] dark:text-[#9EC0AE]">

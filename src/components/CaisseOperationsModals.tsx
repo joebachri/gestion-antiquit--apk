@@ -21,7 +21,10 @@ import type {
   Customer,
   Language,
   PosInvoice,
+  PosPaymentSplit,
+  PosSaleInstrumentInput,
   Product,
+  PurchasePaymentMethod,
   ReturnSlip,
   ReturnSlipPayload,
   ReturnSlipType,
@@ -34,6 +37,15 @@ import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
 import { generateMonthlyDocNumber } from '../utils/docNumbers';
 import { createFullPermissions } from '../utils/permissions';
+import {
+  createEmptyInstrumentDraftMap,
+  extractPortfolioInstrumentRequests,
+  getLocalDateIso,
+  validatePortfolioInstrumentsInput,
+  type PortfolioInstrumentDraft,
+  type PortfolioInstrumentDraftMap,
+} from '../utils/portfolio';
+import { PortfolioInstrumentFields } from './PortfolioInstrumentFields';
 import {
   expenseCategoryLabel,
   printCashVoucherDocument,
@@ -67,6 +79,9 @@ interface CaisseOperationsModalsProps {
     startDate?: string;
     endDate?: string;
     creditSlipIds?: string[];
+    paymentMethod?: PurchasePaymentMethod;
+    paymentBreakdown?: PosPaymentSplit[];
+    paymentInstruments?: PosSaleInstrumentInput[];
   }) => Promise<PosInvoice>;
   onCreateSalesQuote: (payload: SalesQuotePayload) => Promise<SalesQuote>;
   onDeleteSalesQuote: (id: string) => Promise<void>;
@@ -131,6 +146,10 @@ export function CaisseOperationsModals({
   const [convertCustId, setConvertCustId] = useState('');
   const [convertStartDate, setConvertStartDate] = useState('');
   const [convertEndDate, setConvertEndDate] = useState('');
+  const [convertPaymentMethod, setConvertPaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [convertInstrumentDrafts, setConvertInstrumentDrafts] = useState<PortfolioInstrumentDraftMap>(() =>
+    createEmptyInstrumentDraftMap(getLocalDateIso())
+  );
 
   // --- DEVIS State ---
   const [quoteDate, setQuoteDate] = useState(today);
@@ -360,8 +379,47 @@ export function CaisseOperationsModals({
     }
   };
 
+  const convertCustomerObj = useMemo(
+    () => customers.find((c) => c.id === convertCustId) || null,
+    [customers, convertCustId]
+  );
+
+  const convertTotalMad = useMemo(
+    () =>
+      matchingConvertSlips.reduce(
+        (s, b) => s + Math.max(0, b.totalAmount - (b.returnedAmount || 0)),
+        0
+      ),
+    [matchingConvertSlips]
+  );
+
+  const convertInstrumentReq = useMemo(
+    () =>
+      extractPortfolioInstrumentRequests({
+        paymentMethod: convertPaymentMethod,
+        totalAmountMad: convertTotalMad,
+        drafts: convertInstrumentDrafts,
+        direction: 'incoming',
+        defaultHolder: convertCustomerObj?.name || '',
+        defaultPhone: convertCustomerObj?.phone || '',
+        defaultDate: getLocalDateIso(),
+      }),
+    [convertPaymentMethod, convertTotalMad, convertInstrumentDrafts, convertCustomerObj]
+  );
+
   const handleConvertSelectedSlips = async () => {
     if (!convertCustId || matchingConvertSlips.length === 0) return;
+    const validation = validatePortfolioInstrumentsInput(convertInstrumentReq.instruments);
+    if (!validation.ok) {
+      setErrorMsg(
+        `${t.portfolioValidationRequired} ${
+          validation.missingType === 'check'
+            ? t.portfolioTypeCheck
+            : t.portfolioTypeBillOfExchange
+        }`
+      );
+      return;
+    }
     setSaving(true);
     setErrorMsg('');
     try {
@@ -370,8 +428,18 @@ export function CaisseOperationsModals({
         startDate: convertStartDate || undefined,
         endDate: convertEndDate || undefined,
         creditSlipIds: matchingConvertSlips.map((s) => s.id),
+        paymentMethod: convertPaymentMethod,
+        paymentInstruments:
+          convertInstrumentReq.instruments.length > 0
+            ? convertInstrumentReq.instruments
+            : undefined,
       });
       onNotify?.(`${t.posConvertedToInvoiceToast} ${fac.invoiceNumber}`, 'success');
+      if (convertInstrumentReq.instruments.length > 0) {
+        onNotify?.(t.portfolioAutoSavedToast, 'success');
+      }
+      setConvertPaymentMethod('cash');
+      setConvertInstrumentDrafts(createEmptyInstrumentDraftMap(getLocalDateIso()));
     } catch {
       setErrorMsg(t.errorSave);
     } finally {
@@ -782,8 +850,23 @@ export function CaisseOperationsModals({
                     </div>
                   ) : (
                     <div className="space-y-3 rounded-2xl border border-[#DCE7E0] bg-[#F7FAF8] p-4 dark:border-[#1E3A2D] dark:bg-[#091611]">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <select value={convertCustId} onChange={(e) => setConvertCustId(e.target.value)} className={inputClass}>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                        <select
+                          value={convertCustId}
+                          onChange={(e) => {
+                            const cid = e.target.value;
+                            setConvertCustId(cid);
+                            const found = customers.find((c) => c.id === cid);
+                            setConvertInstrumentDrafts(
+                              createEmptyInstrumentDraftMap(
+                                getLocalDateIso(),
+                                found?.name || '',
+                                found?.phone || ''
+                              )
+                            );
+                          }}
+                          className={inputClass}
+                        >
                           <option value="">{isAr ? '— اختر عميلاً —' : isEn ? '— Credit customer —' : isEs ? '— Cliente crédito —' : '— Client crédit —'}</option>
                           {creditAuthorizedCustomers.map((c) => (
                             <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
@@ -791,18 +874,50 @@ export function CaisseOperationsModals({
                         </select>
                         <input type="date" value={convertStartDate} onChange={(e) => setConvertStartDate(e.target.value)} className={`${inputClass} tabular-nums`} />
                         <input type="date" value={convertEndDate} onChange={(e) => setConvertEndDate(e.target.value)} className={`${inputClass} tabular-nums`} />
+                        <select
+                          value={convertPaymentMethod}
+                          onChange={(e) => {
+                            setConvertPaymentMethod(e.target.value as PurchasePaymentMethod);
+                            setErrorMsg('');
+                          }}
+                          className={inputClass}
+                        >
+                          <option value="cash">{t.paymentCash}</option>
+                          <option value="transfer">{t.paymentTransfer}</option>
+                          <option value="check">{t.paymentCheck}</option>
+                          <option value="bill_of_exchange">{t.paymentBillOfExchange}</option>
+                          <option value="card">{t.paymentCard}</option>
+                          <option value="credit">{t.paymentCredit}</option>
+                          <option value="other">{t.paymentOther}</option>
+                        </select>
                       </div>
+
+                      {convertInstrumentReq.activeTypes.length > 0 && (
+                        <PortfolioInstrumentFields
+                          lang={lang}
+                          currency={currency}
+                          direction="incoming"
+                          activeTypes={convertInstrumentReq.activeTypes}
+                          drafts={convertInstrumentDrafts}
+                          onChangeDraft={(type, field: keyof PortfolioInstrumentDraft, value) => {
+                            setConvertInstrumentDrafts((prev) => ({
+                              ...prev,
+                              [type]: {
+                                ...prev[type],
+                                [field]: value,
+                              },
+                            }));
+                          }}
+                        />
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
                         <span>
                           {isAr ? 'الأوصول الموجودة:' : isEn ? 'Slips found:' : isEs ? 'Albaranes encontrados:' : 'Bons trouvés:'}{' '}
                           <strong>{formatNumber(matchingConvertSlips.length, lang)}</strong> ·{' '}
                           {isAr ? 'الصافي للفوترة:' : isEn ? 'Net to invoice:' : isEs ? 'Neto a facturar:' : 'Net à facturer:'}{' '}
                           <strong className="text-[#115E3B] dark:text-[#34D399]">
-                            {formatCurrency(
-                              matchingConvertSlips.reduce((s, b) => s + Math.max(0, b.totalAmount - (b.returnedAmount || 0)), 0),
-                              currency,
-                              lang
-                            )}
+                            {formatCurrency(convertTotalMad, currency, lang)}
                           </strong>
                         </span>
                         <button

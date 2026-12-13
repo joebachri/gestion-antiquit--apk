@@ -474,8 +474,31 @@ export type PaymentInstrumentStatus =
   | 'bounced'
   | 'cancelled';
 
+export type PaymentInstrumentDirection = 'incoming' | 'outgoing';
+
+export type PaymentInstrumentPartyRole = 'client' | 'administration';
+
+export type PaymentInstrumentSourceType =
+  | 'pos_invoice'
+  | 'customer_purchase'
+  | 'customer_credit_tx'
+  | 'supplier_purchase'
+  | 'purchase_order'
+  | 'manual';
+
+export type PortfolioAlertSeverity = 'bounced' | 'overdue' | 'today' | 'due_soon';
+
+export interface PortfolioDueAlert {
+  id: string;
+  instrument: PaymentInstrument;
+  severity: PortfolioAlertSeverity;
+  daysDelta: number;
+}
+
 export interface PosSaleInstrumentInput {
   instrumentType: PaymentInstrumentType;
+  direction?: PaymentInstrumentDirection;
+  partyRole?: PaymentInstrumentPartyRole;
   holderName: string;
   customerPhone?: string;
   bankName: string;
@@ -490,12 +513,19 @@ export interface PosSaleInstrumentInput {
 export interface PaymentInstrument {
   id: string;
   instrumentType: PaymentInstrumentType;
+  direction?: PaymentInstrumentDirection;
+  partyRole?: PaymentInstrumentPartyRole;
+  sourceType?: PaymentInstrumentSourceType;
+  sourceId?: string;
   invoiceId: string;
   invoiceNumber: string;
   blNumber: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
+  supplierId?: string;
+  supplierName?: string;
+  supplierPhone?: string;
   holderName: string;
   bankName: string;
   instrumentNumber: string;
@@ -514,12 +544,19 @@ export interface PaymentInstrument {
 
 export interface PaymentInstrumentPayload {
   instrumentType: PaymentInstrumentType;
+  direction?: PaymentInstrumentDirection;
+  partyRole?: PaymentInstrumentPartyRole;
+  sourceType?: PaymentInstrumentSourceType;
+  sourceId?: string;
   invoiceId?: string;
   invoiceNumber?: string;
   blNumber?: string;
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
+  supplierId?: string;
+  supplierName?: string;
+  supplierPhone?: string;
   holderName: string;
   bankName: string;
   instrumentNumber: string;
@@ -540,6 +577,27 @@ export interface PaymentPortfolioSummary {
   collectedAmountMad: number;
   bouncedCount: number;
   bouncedAmountMad: number;
+  incomingPendingCount?: number;
+  incomingPendingAmountMad?: number;
+  outgoingPendingCount?: number;
+  outgoingPendingAmountMad?: number;
+  incomingDueSoonCount?: number;
+  incomingDueSoonAmountMad?: number;
+  outgoingDueSoonCount?: number;
+  outgoingDueSoonAmountMad?: number;
+  incomingCollectedCount?: number;
+  incomingCollectedAmountMad?: number;
+  outgoingCollectedCount?: number;
+  outgoingCollectedAmountMad?: number;
+  incomingBouncedCount?: number;
+  incomingBouncedAmountMad?: number;
+  outgoingBouncedCount?: number;
+  outgoingBouncedAmountMad?: number;
+  overdueCount?: number;
+  overdueAmountMad?: number;
+  todayCount?: number;
+  todayAmountMad?: number;
+  urgentCount?: number;
 }
 
 export type CustomerImageSource = 'facebook' | 'instagram' | 'website' | 'upload';
@@ -571,6 +629,7 @@ export interface CustomerCreditTransaction {
   amount: number;
   txDate: string;
   paymentMethod: PurchasePaymentMethod;
+  paymentInstruments?: PosSaleInstrumentInput[];
   reference: string;
   notes: string;
   createdAt: string;
@@ -581,6 +640,7 @@ export interface CustomerCreditTransactionPayload {
   amount: number;
   txDate?: string;
   paymentMethod?: PurchasePaymentMethod;
+  paymentInstruments?: PosSaleInstrumentInput[];
   reference?: string;
   notes?: string;
 }
@@ -597,6 +657,8 @@ export interface CustomerPurchase {
   creditAmount?: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentInstruments?: PosSaleInstrumentInput[];
   cardDetails?: CardTerminalDetails;
   notes: string;
   createdAt: string;
@@ -674,6 +736,8 @@ export interface CustomerPurchasePayload {
   creditAmount?: number;
   purchaseDate: string;
   paymentMethod: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentInstruments?: PosSaleInstrumentInput[];
   cardDetails?: CardTerminalDetails;
   notes: string;
 }
@@ -738,6 +802,7 @@ export interface SupplierPurchase {
   paymentMethod: PurchasePaymentMethod;
   paymentBreakdown?: PosPaymentSplit[];
   paymentDetails?: PaymentTransferDetails;
+  paymentInstruments?: PosSaleInstrumentInput[];
   notes: string;
   createdAt: string;
   createdByUserId?: string;
@@ -795,6 +860,7 @@ export interface SupplierPurchasePayload {
   paymentMethod: PurchasePaymentMethod;
   paymentBreakdown?: PosPaymentSplit[];
   paymentDetails?: PaymentTransferDetails;
+  paymentInstruments?: PosSaleInstrumentInput[];
   notes: string;
 }
 

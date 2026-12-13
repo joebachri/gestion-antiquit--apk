@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Banknote,
   Calculator,
@@ -15,8 +16,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { AppSectionKey, Language } from '../types';
-import { formatNumber, translations } from '../i18n';
+import type { AppSectionKey, Language, PortfolioDueAlert } from '../types';
+import { formatCurrency, formatNumber, translations } from '../i18n';
 
 interface LauncherHomeProps {
   lang: Language;
@@ -25,6 +26,9 @@ interface LauncherHomeProps {
   totalSuppliers: number;
   totalInvoices: number;
   portfolioPendingCount?: number;
+  portfolioUrgentCount?: number;
+  portfolioAlerts?: PortfolioDueAlert[];
+  currency?: string;
   totalPurchaseOrders?: number;
   totalShipments?: number;
   visibleSections?: Record<AppSectionKey, boolean>;
@@ -33,6 +37,8 @@ interface LauncherHomeProps {
   onOpenCaisse: () => void;
   onOpenInvoices: () => void;
   onOpenPortfolio: () => void;
+  onOpenUrgentPortfolio?: () => void;
+  onSelectPortfolioAlert?: (alert: PortfolioDueAlert) => void;
   onOpenShipments?: () => void;
   onOpenQrScanner: () => void;
   onOpenCustomers: () => void;
@@ -63,6 +69,9 @@ export function LauncherHome({
   totalSuppliers,
   totalInvoices,
   portfolioPendingCount = 0,
+  portfolioUrgentCount = 0,
+  portfolioAlerts = [],
+  currency = 'MAD',
   totalPurchaseOrders = 0,
   totalShipments = 0,
   visibleSections,
@@ -71,6 +80,8 @@ export function LauncherHome({
   onOpenCaisse,
   onOpenInvoices,
   onOpenPortfolio,
+  onOpenUrgentPortfolio,
+  onSelectPortfolioAlert,
   onOpenShipments,
   onOpenQrScanner,
   onOpenCustomers,
@@ -238,14 +249,96 @@ export function LauncherHome({
     ? items.filter((item) => item.alwaysVisible || visibleSections[item.sectionKey] !== false)
     : items;
 
+  const canViewPortfolio = !visibleSections || visibleSections.portfolio !== false;
+  const urgentBannerCount = portfolioUrgentCount || portfolioAlerts.length;
+
   return (
     <section
       aria-label={t.launcherSectionTitle}
       className="mx-auto flex min-h-[calc(100dvh-110px)] max-w-5xl flex-col justify-center py-4 sm:py-8"
     >
+      {canViewPortfolio && urgentBannerCount > 0 && (
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="mb-5 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs shadow-xs dark:border-amber-700/60 dark:bg-amber-950/35"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2 font-bold text-amber-950 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+              <span>{t.portfolioLauncherUrgentBanner}</span>
+              <span className="tabular-nums rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                {formatNumber(urgentBannerCount, lang)}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => (onOpenUrgentPortfolio ? onOpenUrgentPortfolio() : onOpenPortfolio())}
+              className="min-h-[34px] shrink-0 rounded-xl bg-amber-900 px-3.5 text-xs font-bold text-white hover:bg-amber-800 dark:bg-amber-500 dark:text-[#1C1202] dark:hover:bg-amber-400"
+            >
+              {t.portfolioAlertsOpenAll}
+            </button>
+          </div>
+
+          {portfolioAlerts.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {portfolioAlerts.slice(0, 3).map((alert) => {
+                const inst = alert.instrument;
+                const holder =
+                  inst.holderName ||
+                  (inst.direction === 'outgoing' ? inst.supplierName : inst.customerName) ||
+                  '—';
+                const sevText =
+                  alert.severity === 'bounced'
+                    ? t.portfolioAlertBounced
+                    : alert.severity === 'overdue'
+                    ? t.portfolioAlertOverdue
+                    : alert.severity === 'today'
+                    ? t.portfolioAlertToday
+                    : t.portfolioAlertDueSoon;
+                return (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={() =>
+                      onSelectPortfolioAlert
+                        ? onSelectPortfolioAlert(alert)
+                        : onOpenUrgentPortfolio
+                        ? onOpenUrgentPortfolio()
+                        : onOpenPortfolio()
+                    }
+                    className="inline-flex min-h-[32px] max-w-full items-center gap-1.5 rounded-xl border border-amber-300/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1F16] hover:border-amber-500 dark:border-amber-700/50 dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                  >
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                        alert.severity === 'bounced' || alert.severity === 'overdue'
+                          ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                          : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {sevText}
+                    </span>
+                    <span className="truncate">{holder}</span>
+                    {inst.instrumentNumber && (
+                      <span className="font-mono-code shrink-0 text-[#335947] dark:text-[#9EC0AE]">
+                        #{inst.instrumentNumber}
+                      </span>
+                    )}
+                    <span className="tabular-nums shrink-0 font-bold text-[#115E3B] dark:text-[#34D399]">
+                      {formatCurrency(inst.amount, currency, lang)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 sm:gap-x-6 sm:gap-y-8 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-4">
         {filteredItems.map((item) => {
           const Icon = item.icon;
+          const showUrgentBadge = item.id === 'portfolio' && portfolioUrgentCount > 0;
           return (
             <button
               key={item.id}
@@ -255,9 +348,14 @@ export function LauncherHome({
               className="group flex flex-col items-center rounded-2xl p-2 text-center transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#115E3B] disabled:opacity-60"
             >
               <span
-                className={`flex h-16 w-16 items-center justify-center rounded-[22px] border shadow-xs transition-all duration-150 group-hover:-translate-y-0.5 group-hover:shadow-md sm:h-[74px] sm:w-[74px] sm:rounded-[24px] ${item.toneClass}`}
+                className={`relative flex h-16 w-16 items-center justify-center rounded-[22px] border shadow-xs transition-all duration-150 group-hover:-translate-y-0.5 group-hover:shadow-md sm:h-[74px] sm:w-[74px] sm:rounded-[24px] ${item.toneClass}`}
               >
                 <Icon className="h-7 w-7 sm:h-8 sm:w-8" strokeWidth={2} />
+                {showUrgentBadge && (
+                  <span className="tabular-nums absolute -right-1.5 -top-1.5 flex h-6 min-w-[24px] items-center justify-center rounded-full border-2 border-[#F7FAF8] bg-red-600 px-1 text-[11px] font-bold text-white shadow-sm dark:border-[#08130E]">
+                    {portfolioUrgentCount > 99 ? '99+' : formatNumber(portfolioUrgentCount, lang)}
+                  </span>
+                )}
               </span>
 
               <span className="mt-2.5 line-clamp-2 max-w-[104px] text-xs font-semibold leading-snug text-[#0B1F16] sm:max-w-[128px] sm:text-sm dark:text-[#F2F9F5]">

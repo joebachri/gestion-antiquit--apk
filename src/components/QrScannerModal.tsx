@@ -26,6 +26,7 @@ import type {
   Customer,
   Language,
   PosInvoice,
+  PosPaymentSplit,
   PosSalePayload,
   Product,
   ProductDigitalFile,
@@ -49,8 +50,17 @@ import {
   playScanTone,
   useHardwareBarcodeScanner,
 } from '../utils/scanner';
+import {
+  createEmptyInstrumentDraftMap,
+  extractPortfolioInstrumentRequests,
+  getLocalDateIso,
+  validatePortfolioInstrumentsInput,
+  type PortfolioInstrumentDraft,
+  type PortfolioInstrumentDraftMap,
+} from '../utils/portfolio';
 import { CardPaymentModal } from './CardPaymentModal';
 import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
+import { PortfolioInstrumentFields } from './PortfolioInstrumentFields';
 
 export type QrScanMode = 'view' | 'sell' | 'pos_pick';
 
@@ -126,10 +136,11 @@ async function createMultiFormatBarcodeDetector(): Promise<BarcodeDetectorLike |
   }
 }
 
-const PAYMENT_METHODS: PurchasePaymentMethod[] = [
+const SPLIT_METHODS: Array<Exclude<PurchasePaymentMethod, 'mixed'>> = [
   'cash',
   'transfer',
   'check',
+  'bill_of_exchange',
   'card',
   'wafacash',
   'cashplus',
@@ -139,6 +150,8 @@ const PAYMENT_METHODS: PurchasePaymentMethod[] = [
   'credit',
   'other',
 ];
+
+const PAYMENT_METHODS: PurchasePaymentMethod[] = [...SPLIT_METHODS, 'mixed'];
 
 async function getCameraStreamWithFallback(): Promise<MediaStream> {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -295,12 +308,16 @@ export function QrScannerModal({
   const [saleQuantity, setSaleQuantity] = useState('1');
   const [saleUnitPrice, setSaleUnitPrice] = useState('');
   const [salePaymentMethod, setSalePaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [saleSplitAmounts, setSaleSplitAmounts] = useState<Record<string, string>>({});
   const [saleCardDetails, setSaleCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [saleCustomerId, setSaleCustomerId] = useState('');
   const [saleCustomerName, setSaleCustomerName] = useState('');
   const [saleCustomerPhone, setSaleCustomerPhone] = useState('');
   const [saleNotes, setSaleNotes] = useState('');
+  const [instrumentDrafts, setInstrumentDrafts] = useState<PortfolioInstrumentDraftMap>(() =>
+    createEmptyInstrumentDraftMap(getLocalDateIso())
+  );
   const [saleSubmitting, setSaleSubmitting] = useState(false);
 
   const [soldReceipt, setSoldReceipt] = useState<{
@@ -545,12 +562,20 @@ export function QrScannerModal({
     setNoticeMsg('');
     setManualInput('');
     setSalePaymentMethod('cash');
+    setSaleSplitAmounts({});
     setSaleCardDetails(undefined);
     setCardModalOpen(false);
     setSaleNotes('');
     setSaleCustomerId(lockedCustomer?.id || '');
     setSaleCustomerName(lockedCustomer?.name || '');
     setSaleCustomerPhone(lockedCustomer?.phone || '');
+    setInstrumentDrafts(
+      createEmptyInstrumentDraftMap(
+        getLocalDateIso(),
+        lockedCustomer?.name || '',
+        lockedCustomer?.phone || ''
+      )
+    );
     busyScanRef.current = false;
   }, [isOpen, initialMode, clientOnly, lockedCustomer, stopCamera]);
 
@@ -578,6 +603,7 @@ export function QrScannerModal({
     if (pm === 'baridcash') return t.paymentBaridcash;
     if (pm === 'damancash') return t.paymentDamancash;
     if (pm === 'credit') return t.paymentCredit;
+    if (pm === 'mixed') return t.posPaymentMixed;
     if (pm === 'other') return t.paymentOther;
     return t.paymentCash;
   };
@@ -589,6 +615,19 @@ export function QrScannerModal({
     if (found) {
       setSaleCustomerName(found.name);
       setSaleCustomerPhone(found.phone);
+      setInstrumentDrafts((prev) => ({
+        ...prev,
+        check: {
+          ...prev.check,
+          holderName: prev.check.holderName || found.name,
+          customerPhone: prev.check.customerPhone || found.phone,
+        },
+        bill_of_exchange: {
+          ...prev.bill_of_exchange,
+          holderName: prev.bill_of_exchange.holderName || found.name,
+          customerPhone: prev.bill_of_exchange.customerPhone || found.phone,
+        },
+      }));
     }
   };
 
@@ -621,11 +660,73 @@ export function QrScannerModal({
   const executeInvoiceItems = async (itemsToSell: QrCartItem[]) => {
     if (itemsToSell.length === 0 || saleSubmitting) return;
     const cleanCardDetails = saleCardDetails ? sanitizeCardDetails(saleCardDetails) : undefined;
-    if (salePaymentMethod === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
+    const totalDisplay =
+      Math.round(
+        itemsToSell.reduce((s, it) => s + it.quantity * it.unitPriceDisplay, 0) * 100
+      ) / 100;
+    const totalMad = convertToMad(totalDisplay, currency);
+
+    let finalMethod: PurchasePaymentMethod = salePaymentMethod;
+    let payloadBreakdown: PosPaymentSplit[] | undefined;
+
+    if (salePaymentMethod === 'mixed') {
+      const entries = SPLIT_METHODS.map((m) => ({
+        method: m,
+        amountDisplay: Math.max(0, Number(saleSplitAmounts[m]) || 0),
+      })).filter((x) => x.amountDisplay > 0);
+      const sumDisplay = Math.round(entries.reduce((s, x) => s + x.amountDisplay, 0) * 100) / 100;
+      if (entries.length === 0 || Math.abs(totalDisplay - sumDisplay) > 0.05) {
+        setErrorMsg(t.posSplitMismatch);
+        return;
+      }
+      if (entries.length === 1) {
+        finalMethod = entries[0].method;
+      } else {
+        finalMethod = 'mixed';
+        payloadBreakdown = entries.map((x) => ({
+          method: x.method,
+          amount: Math.round(convertToMad(x.amountDisplay, currency) * 100) / 100,
+          cardDetails: x.method === 'card' ? cleanCardDetails : undefined,
+        }));
+      }
+    }
+
+    const cardAmountDisplay =
+      finalMethod === 'card'
+        ? totalDisplay
+        : finalMethod === 'mixed'
+        ? Math.max(0, Number(saleSplitAmounts.card) || 0)
+        : 0;
+    if (cardAmountDisplay > 0 && !isCardPaymentComplete(cleanCardDetails)) {
       setErrorMsg(t.cardRequiredWarning);
       setCardModalOpen(true);
       return;
     }
+
+    const activeCustomer = lockedCustomer || customers.find((c) => c.id === saleCustomerId) || null;
+    const defaultHolder = (saleCustomerName || activeCustomer?.name || '').trim();
+    const defaultPhone = (saleCustomerPhone || activeCustomer?.phone || '').trim();
+    const instReq = extractPortfolioInstrumentRequests({
+      paymentMethod: finalMethod,
+      totalAmountMad: totalMad,
+      paymentBreakdown: payloadBreakdown,
+      drafts: instrumentDrafts,
+      direction: 'incoming',
+      defaultHolder,
+      defaultPhone,
+      defaultDate: getLocalDateIso(),
+      defaultNotes: saleNotes.trim(),
+    });
+    const instCheck = validatePortfolioInstrumentsInput(instReq.instruments);
+    if (!instCheck.ok) {
+      setErrorMsg(
+        `${t.portfolioValidationRequired} ${
+          instCheck.missingType === 'check' ? t.portfolioTypeCheck : t.portfolioTypeBillOfExchange
+        }`
+      );
+      return;
+    }
+
     setSaleSubmitting(true);
     setErrorMsg('');
     try {
@@ -642,16 +743,26 @@ export function QrScannerModal({
         customerId: saleCustomerId.trim(),
         customerName: saleCustomerName.trim(),
         customerPhone: saleCustomerPhone.trim(),
-        paymentMethod: salePaymentMethod,
-        cardDetails: salePaymentMethod === 'card' ? cleanCardDetails : undefined,
+        paymentMethod: finalMethod,
+        paymentBreakdown: payloadBreakdown,
+        paymentInstruments: instReq.instruments.length > 0 ? instReq.instruments : undefined,
+        cardDetails: cardAmountDisplay > 0 ? cleanCardDetails : undefined,
         notes: saleNotes.trim(),
         source: 'qr_scan',
       });
       setPendingSaleFile(null);
       setQrCart([]);
+      setSaleSplitAmounts({});
       setSaleCardDetails(undefined);
       setCardModalOpen(false);
       setNoticeMsg('');
+      setInstrumentDrafts(
+        createEmptyInstrumentDraftMap(
+          getLocalDateIso(),
+          lockedCustomer?.name || '',
+          lockedCustomer?.phone || ''
+        )
+      );
       setSoldReceipt(result);
     } catch (err) {
       if (err instanceof Error && err.message === 'OUT_OF_STOCK') {
@@ -738,11 +849,41 @@ export function QrScannerModal({
     (sum, item) => sum + item.quantity * item.unitPriceDisplay,
     0
   );
+  const combinedSaleTotalDisplay =
+    Math.round(
+      (qrCartTotalDisplay + (pendingSaleFile ? clampedSaleQty * Math.max(0, Number(saleUnitPrice) || 0) : 0)) *
+        100
+    ) / 100;
+  const combinedSaleTotalMad = convertToMad(combinedSaleTotalDisplay, currency);
+  const splitSumDisplay =
+    Math.round(
+      SPLIT_METHODS.reduce((s, m) => s + Math.max(0, Number(saleSplitAmounts[m]) || 0), 0) * 100
+    ) / 100;
+  const splitRemainingDisplay = Math.round((combinedSaleTotalDisplay - splitSumDisplay) * 100) / 100;
   const activeCustomerObj =
     lockedCustomer || customers.find((c) => c.id === saleCustomerId) || null;
+  const livePortfolioBreakdown: PosPaymentSplit[] | undefined =
+    salePaymentMethod === 'mixed'
+      ? SPLIT_METHODS.map((m) => ({
+          method: m,
+          amount: convertToMad(Math.max(0, Number(saleSplitAmounts[m]) || 0), currency),
+        })).filter((sp) => sp.amount > 0)
+      : undefined;
+  const activePortfolioReq = extractPortfolioInstrumentRequests({
+    paymentMethod: salePaymentMethod,
+    totalAmountMad: combinedSaleTotalMad,
+    paymentBreakdown: livePortfolioBreakdown,
+    drafts: instrumentDrafts,
+    direction: 'incoming',
+    defaultHolder: (saleCustomerName || activeCustomerObj?.name || '').trim(),
+    defaultPhone: (saleCustomerPhone || activeCustomerObj?.phone || '').trim(),
+    defaultDate: getLocalDateIso(),
+  });
   const pendingAdditionalCreditMad =
     salePaymentMethod === 'credit'
-      ? convertToMad(qrCartTotalDisplay, currency) + (pendingSaleFile ? liveSaleTotalMad : 0)
+      ? combinedSaleTotalMad
+      : salePaymentMethod === 'mixed'
+      ? convertToMad(Math.max(0, Number(saleSplitAmounts.credit) || 0), currency)
       : 0;
   const qrProjectedCreditStats = activeCustomerObj
     ? computeCustomerCreditStats(activeCustomerObj, pendingAdditionalCreditMad)
@@ -997,12 +1138,66 @@ export function QrScannerModal({
                 )}
               </div>
 
-              {salePaymentMethod === 'card' && (
+              {(salePaymentMethod === 'card' ||
+                (salePaymentMethod === 'mixed' && Number(saleSplitAmounts.card) > 0)) && (
                 <CardPaymentSummaryBanner
                   compact
                   cardDetails={saleCardDetails}
                   lang={lang}
                   onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
+
+              {salePaymentMethod === 'mixed' && (
+                <div className="space-y-2 rounded-xl border border-[#DCE7E0] bg-white p-2.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  <div className="grid grid-cols-2 gap-2">
+                    {SPLIT_METHODS.map((m) => (
+                      <div key={m} className="flex items-center gap-1.5">
+                        <label className="w-24 shrink-0 truncate text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                          {paymentLabel(m)}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={saleSplitAmounts[m] ?? ''}
+                          onChange={(e) =>
+                            setSaleSplitAmounts((prev) => ({ ...prev, [m]: e.target.value }))
+                          }
+                          placeholder="0.00"
+                          className="tabular-nums min-h-[34px] w-full rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2 text-end text-xs font-bold text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#DCE7E0] pt-1.5 text-[11px] font-bold dark:border-[#1E3A2D]">
+                    <span className="text-[#335947] dark:text-[#9EC0AE]">{t.posSplitRemaining}</span>
+                    <span
+                      className={`tabular-nums ${
+                        Math.abs(splitRemainingDisplay) <= 0.05
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatNumber(splitRemainingDisplay, lang)} {currency}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {activePortfolioReq.activeTypes.length > 0 && (
+                <PortfolioInstrumentFields
+                  lang={lang}
+                  currency={currency}
+                  direction="incoming"
+                  activeTypes={activePortfolioReq.activeTypes}
+                  drafts={instrumentDrafts}
+                  onChangeDraft={(type, field: keyof PortfolioInstrumentDraft, value) =>
+                    setInstrumentDrafts((prev) => ({
+                      ...prev,
+                      [type]: { ...prev[type], [field]: value },
+                    }))
+                  }
                 />
               )}
 
@@ -1271,11 +1466,65 @@ export function QrScannerModal({
                 </select>
               </div>
 
-              {salePaymentMethod === 'card' && (
+              {(salePaymentMethod === 'card' ||
+                (salePaymentMethod === 'mixed' && Number(saleSplitAmounts.card) > 0)) && (
                 <CardPaymentSummaryBanner
                   cardDetails={saleCardDetails}
                   lang={lang}
                   onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
+
+              {salePaymentMethod === 'mixed' && (
+                <div className="space-y-2 rounded-xl border border-[#DCE7E0] bg-white p-3 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {SPLIT_METHODS.map((m) => (
+                      <div key={m} className="flex items-center gap-2">
+                        <label className="w-28 shrink-0 truncate text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                          {paymentLabel(m)}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={saleSplitAmounts[m] ?? ''}
+                          onChange={(e) =>
+                            setSaleSplitAmounts((prev) => ({ ...prev, [m]: e.target.value }))
+                          }
+                          placeholder="0.00"
+                          className="tabular-nums min-h-[36px] w-full rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 text-end text-xs font-bold text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#DCE7E0] pt-1.5 text-xs font-bold dark:border-[#1E3A2D]">
+                    <span className="text-[#335947] dark:text-[#9EC0AE]">{t.posSplitRemaining}</span>
+                    <span
+                      className={`tabular-nums ${
+                        Math.abs(splitRemainingDisplay) <= 0.05
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatNumber(splitRemainingDisplay, lang)} {currency}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {activePortfolioReq.activeTypes.length > 0 && (
+                <PortfolioInstrumentFields
+                  lang={lang}
+                  currency={currency}
+                  direction="incoming"
+                  activeTypes={activePortfolioReq.activeTypes}
+                  drafts={instrumentDrafts}
+                  onChangeDraft={(type, field: keyof PortfolioInstrumentDraft, value) =>
+                    setInstrumentDrafts((prev) => ({
+                      ...prev,
+                      [type]: { ...prev[type], [field]: value },
+                    }))
+                  }
                 />
               )}
 

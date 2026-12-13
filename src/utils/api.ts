@@ -36,6 +36,8 @@ import type {
   PaymentInstrumentPayload,
   PaymentPortfolioSummary,
   PosInvoice,
+  PosPaymentSplit,
+  PosSaleInstrumentInput,
   PosSalePayload,
   PosSummary,
   Product,
@@ -1884,6 +1886,8 @@ export async function convertCreditSlipsToInvoiceApi(payload: {
   startDate?: string;
   endDate?: string;
   paymentMethod?: PurchasePaymentMethod;
+  paymentBreakdown?: PosPaymentSplit[];
+  paymentInstruments?: PosSaleInstrumentInput[];
   saleDate?: string;
   notes?: string;
 }): Promise<{ invoice: PosInvoice; creditSlips: CreditSlip[] }> {

@@ -33,7 +33,9 @@ import type {
   CustomerPurchase,
   CustomerPurchasePayload,
   Language,
+  PaymentInstrumentType,
   PosInvoice,
+  PosPaymentSplit,
   PosSalePayload,
   Product,
   PurchasePaymentMethod,
@@ -53,6 +55,15 @@ import {
 } from '../utils/creditWallet';
 import { getCustomerWhatsAppUrl, getPhoneTelHref } from '../utils/phone';
 import {
+  createEmptyInstrumentDraftMap,
+  extractPortfolioInstrumentRequests,
+  getLocalDateIso,
+  hydrateInstrumentDraftMap,
+  validatePortfolioInstrumentsInput,
+  type PortfolioInstrumentDraft,
+  type PortfolioInstrumentDraftMap,
+} from '../utils/portfolio';
+import {
   formatSocialDisplayLabel,
   getCustomerFacebookUrl,
   getCustomerInstagramUrl,
@@ -62,6 +73,7 @@ import { CardPaymentModal } from './CardPaymentModal';
 import { CardPaymentSummaryBanner } from './CardPaymentSummaryBanner';
 import { getCustomerCategoryLabel } from './CustomerFormModal';
 import { CustomerGallerySection } from './CustomerGallerySection';
+import { PortfolioInstrumentFields } from './PortfolioInstrumentFields';
 
 interface DraftPurchaseItem {
   productId: string;
@@ -101,10 +113,11 @@ interface CustomerDetailModalProps {
   onNotify?: (message: string, tone?: 'success' | 'warning') => void;
 }
 
-const PAYMENT_METHODS: PurchasePaymentMethod[] = [
+const SPLIT_METHODS: Array<Exclude<PurchasePaymentMethod, 'mixed'>> = [
   'cash',
   'transfer',
   'check',
+  'bill_of_exchange',
   'card',
   'wafacash',
   'cashplus',
@@ -114,6 +127,8 @@ const PAYMENT_METHODS: PurchasePaymentMethod[] = [
   'credit',
   'other',
 ];
+
+const PAYMENT_METHODS: PurchasePaymentMethod[] = [...SPLIT_METHODS, 'mixed'];
 
 export function getPaymentMethodLabel(method: PurchasePaymentMethod, lang: Language): string {
   const t = translations[lang];
@@ -166,6 +181,10 @@ export function CustomerDetailModal({
   const [unitPrice, setUnitPrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [purchaseSplitAmounts, setPurchaseSplitAmounts] = useState<Record<string, string>>({});
+  const [instrumentDrafts, setInstrumentDrafts] = useState<PortfolioInstrumentDraftMap>(() =>
+    createEmptyInstrumentDraftMap()
+  );
   const [cardDetails, setCardDetails] = useState<CardTerminalDetails | undefined>(undefined);
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [notes, setNotes] = useState('');
@@ -178,15 +197,18 @@ export function CustomerDetailModal({
   // Credit Wallet loan / repayment form state
   const [creditTxType, setCreditTxType] = useState<'loan' | 'repayment'>('loan');
   const [creditTxAmount, setCreditTxAmount] = useState('');
-  const [creditTxDate, setCreditTxDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [creditTxDate, setCreditTxDate] = useState(() => getLocalDateIso());
   const [creditTxPaymentMethod, setCreditTxPaymentMethod] = useState<PurchasePaymentMethod>('cash');
+  const [creditTxInstrumentDrafts, setCreditTxInstrumentDrafts] =
+    useState<PortfolioInstrumentDraftMap>(() => createEmptyInstrumentDraftMap());
   const [creditTxReference, setCreditTxReference] = useState('');
   const [creditTxNotes, setCreditTxNotes] = useState('');
   const [savingCreditTx, setSavingCreditTx] = useState(false);
   const [creditTxError, setCreditTxError] = useState('');
   const [pendingDeleteCreditTxId, setPendingDeleteCreditTxId] = useState<string | null>(null);
 
-  const resetPurchaseForm = () => {
+  const resetPurchaseForm = (targetCustomer = customer) => {
+    const today = getLocalDateIso();
     setEditingPurchase(null);
     setPurchaseMethod('manual');
     setSelectedProductId('');
@@ -194,8 +216,16 @@ export function CustomerDetailModal({
     setProductName('');
     setQuantity('1');
     setUnitPrice('');
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(today);
     setPaymentMethod('cash');
+    setPurchaseSplitAmounts({});
+    setInstrumentDrafts(
+      createEmptyInstrumentDraftMap(
+        today,
+        targetCustomer?.name || '',
+        targetCustomer?.phone || ''
+      )
+    );
     setCardDetails(undefined);
     setCardModalOpen(false);
     setNotes('');
@@ -211,14 +241,19 @@ export function CustomerDetailModal({
       setLastMultiInvoice(null);
       return;
     }
+    const today = getLocalDateIso();
     setPendingDeletePurchaseId(null);
     setPendingDeleteCreditTxId(null);
     setLastMultiInvoice(null);
     setCreditTxError('');
     setCreditTxAmount('');
+    setCreditTxPaymentMethod('cash');
+    setCreditTxInstrumentDrafts(
+      createEmptyInstrumentDraftMap(today, customer.name || '', customer.phone || '')
+    );
     setCreditTxReference('');
     setCreditTxNotes('');
-    resetPurchaseForm();
+    resetPurchaseForm(customer);
     const shouldOpenPurchase = Boolean(initialAddPurchase);
     setFormOpen(shouldOpenPurchase);
     setActiveSection(shouldOpenPurchase ? 'purchases' : initialTab);
@@ -232,6 +267,34 @@ export function CustomerDetailModal({
   const totalSpentMad = purchases.reduce((sum, p) => sum + (Number(p.totalPrice) || 0), 0);
   const creditStats = computeCustomerCreditStats(customer);
 
+  const handleChangePurchaseInstrumentDraft = (
+    type: PaymentInstrumentType,
+    field: keyof PortfolioInstrumentDraft,
+    value: string
+  ) => {
+    setInstrumentDrafts((prev) => ({
+      ...prev,
+      [type]: {
+        ...prev[type],
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleChangeCreditTxInstrumentDraft = (
+    type: PaymentInstrumentType,
+    field: keyof PortfolioInstrumentDraft,
+    value: string
+  ) => {
+    setCreditTxInstrumentDrafts((prev) => ({
+      ...prev,
+      [type]: {
+        ...prev[type],
+        [field]: value,
+      },
+    }));
+  };
+
   const handleSelectInventoryProduct = (prodId: string) => {
     setSelectedProductId(prodId);
     if (!prodId) return;
@@ -243,6 +306,7 @@ export function CustomerDetailModal({
   };
 
   const handleStartEditPurchase = (purchase: CustomerPurchase) => {
+    const fallbackDate = purchase.purchaseDate || getLocalDateIso();
     setEditingPurchase(purchase);
     setPurchaseMethod('manual');
     setSelectedProductId(purchase.productId || '');
@@ -250,8 +314,26 @@ export function CustomerDetailModal({
     setProductName(purchase.productName);
     setQuantity(String(purchase.quantity || 1));
     setUnitPrice(String(convertFromMad(purchase.unitPrice, currency)));
-    setPurchaseDate(purchase.purchaseDate || new Date().toISOString().slice(0, 10));
+    setPurchaseDate(fallbackDate);
     setPaymentMethod(purchase.paymentMethod || 'cash');
+    const nextSplits: Record<string, string> = {};
+    if (Array.isArray(purchase.paymentBreakdown)) {
+      for (const sp of purchase.paymentBreakdown) {
+        const amtDisplay = convertFromMad(Number(sp.amount) || 0, currency);
+        if (amtDisplay > 0) {
+          nextSplits[sp.method] = String(Math.round(amtDisplay * 100) / 100);
+        }
+      }
+    }
+    setPurchaseSplitAmounts(nextSplits);
+    setInstrumentDrafts(
+      hydrateInstrumentDraftMap(
+        purchase.paymentInstruments,
+        fallbackDate,
+        customer.name,
+        customer.phone || ''
+      )
+    );
     setCardDetails(purchase.cardDetails ? sanitizeCardDetails(purchase.cardDetails) : undefined);
     setCardModalOpen(false);
     setNotes(purchase.notes || '');
@@ -290,53 +372,16 @@ export function CustomerDetailModal({
 
   const handleSubmitPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
-    const effectiveDate = purchaseDate || new Date().toISOString().slice(0, 10);
+    const effectiveDate = purchaseDate || getLocalDateIso();
     const cleanCardDetails = cardDetails ? sanitizeCardDetails(cardDetails) : undefined;
 
-    if (paymentMethod === 'card' && !isCardPaymentComplete(cleanCardDetails)) {
-      setError(t.cardRequiredWarning);
-      setCardModalOpen(true);
+    if (editingPurchase && !productName.trim()) {
+      setError(t.purchaseValidationNameRequired);
       return;
     }
 
-    if (editingPurchase) {
-      if (!productName.trim()) {
-        setError(t.purchaseValidationNameRequired);
-        return;
-      }
-      const qtyNum = Math.max(1, Math.floor(Number(quantity) || 1));
-      const madUnitPrice = convertToMad(Math.max(0, Number(unitPrice) || 0), currency);
-      setSaving(true);
-      setError('');
-      try {
-        await onSavePurchase(
-          customer.id,
-          {
-            productId: selectedProductId,
-            productCode: productCode.trim(),
-            productName: productName.trim(),
-            quantity: qtyNum,
-            unitPrice: madUnitPrice,
-            purchaseDate: effectiveDate,
-            paymentMethod,
-            cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
-            notes: notes.trim(),
-          },
-          editingPurchase.id
-        );
-        resetPurchaseForm();
-        setFormOpen(false);
-      } catch {
-        setError(t.errorSave);
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
-
-    // Build combined items batch (queued items + optionally current input if filled)
-    const itemsToProcess: DraftPurchaseItem[] = [...draftItems];
-    if (productName.trim()) {
+    const itemsToProcess: DraftPurchaseItem[] = editingPurchase ? [] : [...draftItems];
+    if (!editingPurchase && productName.trim()) {
       itemsToProcess.push({
         productId: selectedProductId,
         productCode: productCode.trim(),
@@ -346,8 +391,107 @@ export function CustomerDetailModal({
       });
     }
 
-    if (itemsToProcess.length === 0) {
+    if (!editingPurchase && itemsToProcess.length === 0) {
       setError(t.purchaseValidationNameRequired);
+      return;
+    }
+
+    const editQtyNum = Math.max(1, Math.floor(Number(quantity) || 1));
+    const editUnitPriceDisplay = Math.max(0, Number(unitPrice) || 0);
+    const totalDisplay = editingPurchase
+      ? Math.round(editQtyNum * editUnitPriceDisplay * 100) / 100
+      : Math.round(
+          itemsToProcess.reduce((s, it) => s + it.quantity * it.unitPriceDisplay, 0) * 100
+        ) / 100;
+    const totalMad = convertToMad(totalDisplay, currency);
+
+    let payloadBreakdown: PosPaymentSplit[] | undefined;
+    let payloadCreditAmount: number | undefined;
+    let usesCard = paymentMethod === 'card';
+
+    if (paymentMethod === 'mixed') {
+      const entries = SPLIT_METHODS.map((m) => ({
+        method: m,
+        amountDisplay: Math.max(0, Number(purchaseSplitAmounts[m]) || 0),
+      })).filter((x) => x.amountDisplay > 0);
+      const sumDisplay = Math.round(entries.reduce((s, x) => s + x.amountDisplay, 0) * 100) / 100;
+      if (entries.length < 2) {
+        setError(t.paymentMixedMinTwoError);
+        return;
+      }
+      if (Math.abs(sumDisplay - totalDisplay) > 0.05) {
+        setError(t.posSplitMismatch);
+        return;
+      }
+      payloadBreakdown = entries.map((x) => ({
+        method: x.method,
+        amount: Math.round(convertToMad(x.amountDisplay, currency) * 100) / 100,
+      }));
+      const creditEntry = payloadBreakdown.find((sp) => sp.method === 'credit');
+      payloadCreditAmount = creditEntry ? creditEntry.amount : 0;
+      usesCard = entries.some((x) => x.method === 'card');
+    } else if (paymentMethod === 'credit') {
+      payloadCreditAmount = totalMad;
+    }
+
+    if (usesCard && !isCardPaymentComplete(cleanCardDetails)) {
+      setError(t.cardRequiredWarning);
+      setCardModalOpen(true);
+      return;
+    }
+
+    const { instruments: extractedInstruments } = extractPortfolioInstrumentRequests({
+      paymentMethod,
+      totalAmountMad: totalMad,
+      paymentBreakdown: payloadBreakdown,
+      drafts: instrumentDrafts,
+      direction: 'incoming',
+      defaultHolder: customer.name,
+      defaultPhone: customer.phone || '',
+      defaultDate: effectiveDate,
+      defaultNotes: notes.trim(),
+    });
+    const instValidation = validatePortfolioInstrumentsInput(extractedInstruments);
+    if (!instValidation.ok) {
+      setError(t.portfolioValidationRequired);
+      return;
+    }
+    const paymentInstrumentsPayload =
+      extractedInstruments.length > 0 ? extractedInstruments : undefined;
+
+    if (editingPurchase) {
+      const madUnitPrice = convertToMad(editUnitPriceDisplay, currency);
+      setSaving(true);
+      setError('');
+      try {
+        await onSavePurchase(
+          customer.id,
+          {
+            productId: selectedProductId,
+            productCode: productCode.trim(),
+            productName: productName.trim(),
+            quantity: editQtyNum,
+            unitPrice: madUnitPrice,
+            purchaseDate: effectiveDate,
+            paymentMethod,
+            paymentBreakdown: payloadBreakdown,
+            creditAmount: payloadCreditAmount,
+            cardDetails: usesCard ? cleanCardDetails : undefined,
+            paymentInstruments: paymentInstrumentsPayload,
+            notes: notes.trim(),
+          },
+          editingPurchase.id
+        );
+        if (paymentInstrumentsPayload && paymentInstrumentsPayload.length > 0) {
+          onNotify?.(t.portfolioAutoSavedToast, 'success');
+        }
+        resetPurchaseForm();
+        setFormOpen(false);
+      } catch {
+        setError(t.errorSave);
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
@@ -372,7 +516,9 @@ export function CustomerDetailModal({
           customerName: customer.name,
           customerPhone: customer.phone,
           paymentMethod,
-          cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
+          paymentBreakdown: manualItems.length === 0 ? payloadBreakdown : undefined,
+          cardDetails: usesCard ? cleanCardDetails : undefined,
+          paymentInstruments: paymentInstrumentsPayload,
           saleDate: effectiveDate,
           notes: notes.trim(),
           source: 'pos_manual',
@@ -382,7 +528,9 @@ export function CustomerDetailModal({
         }
       }
 
-      for (const customItem of manualItems) {
+      for (let idx = 0; idx < manualItems.length; idx += 1) {
+        const customItem = manualItems[idx];
+        const attachShared = inventoryItems.length === 0 && idx === 0;
         await onSavePurchase(customer.id, {
           productId: customItem.productId,
           productCode: customItem.productCode,
@@ -391,20 +539,30 @@ export function CustomerDetailModal({
           unitPrice: convertToMad(customItem.unitPriceDisplay, currency),
           purchaseDate: effectiveDate,
           paymentMethod,
-          cardDetails: paymentMethod === 'card' ? cleanCardDetails : undefined,
+          paymentBreakdown: attachShared ? payloadBreakdown : undefined,
+          creditAmount: attachShared ? payloadCreditAmount : undefined,
+          cardDetails: usesCard ? cleanCardDetails : undefined,
+          paymentInstruments: attachShared ? paymentInstrumentsPayload : undefined,
           notes: notes.trim(),
         });
       }
 
-      if (paymentMethod === 'credit') {
-        const addedCreditMad = itemsToProcess.reduce(
-          (sum, it) => sum + convertToMad(it.quantity * it.unitPriceDisplay, currency),
-          0
-        );
+      let warnedCredit = false;
+      const addedCreditMad =
+        paymentMethod === 'credit'
+          ? totalMad
+          : paymentMethod === 'mixed'
+          ? payloadCreditAmount || 0
+          : 0;
+      if (addedCreditMad > 0) {
         const projected = computeCustomerCreditStats(customer, addedCreditMad);
         if (projected.status === 'approaching' || projected.status === 'exceeded') {
+          warnedCredit = true;
           onNotify?.(formatCreditLimitAlertMessage(customer, projected, currency, lang), 'warning');
         }
+      }
+      if (!warnedCredit && paymentInstrumentsPayload && paymentInstrumentsPayload.length > 0) {
+        onNotify?.(t.portfolioAutoSavedToast, 'success');
       }
 
       resetPurchaseForm();
@@ -428,25 +586,51 @@ export function CustomerDetailModal({
       setCreditTxError(t.creditValidationAmountRequired);
       return;
     }
+    const effectiveTxDate = creditTxDate || getLocalDateIso();
     const amountMad = convertToMad(displayAmt, currency);
+    const { instruments: creditTxInstruments } = extractPortfolioInstrumentRequests({
+      paymentMethod: creditTxPaymentMethod,
+      totalAmountMad: amountMad,
+      drafts: creditTxInstrumentDrafts,
+      direction: 'incoming',
+      defaultHolder: customer.name,
+      defaultPhone: customer.phone || '',
+      defaultDate: effectiveTxDate,
+      defaultNotes: creditTxNotes.trim(),
+    });
+    const instValidation = validatePortfolioInstrumentsInput(creditTxInstruments);
+    if (!instValidation.ok) {
+      setCreditTxError(t.portfolioValidationRequired);
+      return;
+    }
     setSavingCreditTx(true);
     setCreditTxError('');
     try {
       await onSaveCreditTransaction(customer.id, {
         txType: creditTxType,
         amount: amountMad,
-        txDate: creditTxDate || new Date().toISOString().slice(0, 10),
+        txDate: effectiveTxDate,
         paymentMethod: creditTxPaymentMethod,
         reference: creditTxReference.trim(),
         notes: creditTxNotes.trim(),
+        paymentInstruments: creditTxInstruments.length > 0 ? creditTxInstruments : undefined,
       });
+      let warned = false;
       if (creditTxType === 'loan') {
         const projected = computeCustomerCreditStats(customer, amountMad);
         if (projected.status === 'approaching' || projected.status === 'exceeded') {
+          warned = true;
           onNotify?.(formatCreditLimitAlertMessage(customer, projected, currency, lang), 'warning');
         }
       }
+      if (!warned && creditTxInstruments.length > 0) {
+        onNotify?.(t.portfolioAutoSavedToast, 'success');
+      }
       setCreditTxAmount('');
+      setCreditTxPaymentMethod('cash');
+      setCreditTxInstrumentDrafts(
+        createEmptyInstrumentDraftMap(getLocalDateIso(), customer.name || '', customer.phone || '')
+      );
       setCreditTxReference('');
       setCreditTxNotes('');
     } catch {
@@ -463,10 +647,52 @@ export function CustomerDetailModal({
     (productName.trim() ? liveLineTotalDisplay : 0);
   const activePurchaseTotalDisplay = editingPurchase ? liveLineTotalDisplay : draftCartTotalDisplay;
   const activePurchaseTotalMad = convertToMad(activePurchaseTotalDisplay, currency);
+  const splitSumDisplay = SPLIT_METHODS.reduce(
+    (sum, m) => sum + Math.max(0, Number(purchaseSplitAmounts[m]) || 0),
+    0
+  );
+  const splitRemainingDisplay = Math.round((activePurchaseTotalDisplay - splitSumDisplay) * 100) / 100;
+  const activeMixedBreakdown: PosPaymentSplit[] | undefined =
+    paymentMethod === 'mixed'
+      ? SPLIT_METHODS.map((m) => ({
+          method: m,
+          amount: Math.round(convertToMad(Math.max(0, Number(purchaseSplitAmounts[m]) || 0), currency) * 100) / 100,
+        })).filter((sp) => sp.amount > 0)
+      : undefined;
+  const { activeTypes: activePurchaseInstrumentTypes } = extractPortfolioInstrumentRequests({
+    paymentMethod,
+    totalAmountMad: activePurchaseTotalMad,
+    paymentBreakdown: activeMixedBreakdown,
+    drafts: instrumentDrafts,
+    direction: 'incoming',
+    defaultHolder: customer.name,
+    defaultPhone: customer.phone || '',
+    defaultDate: purchaseDate || getLocalDateIso(),
+  });
+  const cardSplitDisplay =
+    paymentMethod === 'mixed'
+      ? Math.max(0, Number(purchaseSplitAmounts.card) || 0)
+      : activePurchaseTotalDisplay;
+  const cardSplitMad = convertToMad(cardSplitDisplay, currency);
+  const { activeTypes: activeCreditTxInstrumentTypes } = extractPortfolioInstrumentRequests({
+    paymentMethod: creditTxPaymentMethod,
+    totalAmountMad: convertToMad(Math.max(0, Number(creditTxAmount) || 0), currency),
+    drafts: creditTxInstrumentDrafts,
+    direction: 'incoming',
+    defaultHolder: customer.name,
+    defaultPhone: customer.phone || '',
+    defaultDate: creditTxDate || getLocalDateIso(),
+  });
   const existingEditCreditMad = editingPurchase ? getPurchaseCreditMad(editingPurchase) : 0;
+  const mixedCreditMad =
+    paymentMethod === 'mixed'
+      ? convertToMad(Math.max(0, Number(purchaseSplitAmounts.credit) || 0), currency)
+      : 0;
   const purchaseDeltaCreditMad =
     paymentMethod === 'credit'
       ? Math.max(0, activePurchaseTotalMad - existingEditCreditMad)
+      : paymentMethod === 'mixed'
+      ? Math.max(0, mixedCreditMad - existingEditCreditMad)
       : 0;
   const projectedPurchaseCreditStats = computeCustomerCreditStats(customer, purchaseDeltaCreditMad);
   const loanInputDisplay = Math.max(0, Number(creditTxAmount) || 0);
@@ -1128,6 +1354,7 @@ export function CustomerDetailModal({
                         {([
                           'cash',
                           'check',
+                          'bill_of_exchange',
                           'transfer',
                           'card',
                           'wafacash',
@@ -1144,6 +1371,17 @@ export function CustomerDetailModal({
                       </select>
                     </div>
                   </div>
+
+                  {activeCreditTxInstrumentTypes.length > 0 && (
+                    <PortfolioInstrumentFields
+                      lang={lang}
+                      currency={currency}
+                      direction="incoming"
+                      activeTypes={activeCreditTxInstrumentTypes}
+                      drafts={creditTxInstrumentDrafts}
+                      onChangeDraft={handleChangeCreditTxInstrumentDraft}
+                    />
+                  )}
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
@@ -1240,6 +1478,25 @@ export function CustomerDetailModal({
                                 <span>·</span>
                                 <span>{getPaymentMethodLabel(tx.paymentMethod, lang)}</span>
                               </div>
+                              {tx.paymentInstruments && tx.paymentInstruments.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-1.5">
+                                  {tx.paymentInstruments.map((inst, idx) => (
+                                    <span
+                                      key={`${tx.id}-inst-${idx}`}
+                                      className="font-mono-code inline-flex items-center gap-1 rounded-lg border border-[#115E3B]/25 bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#115E3B] dark:border-[#10B981]/30 dark:bg-[#132B20] dark:text-[#34D399]"
+                                    >
+                                      <span>
+                                        {inst.instrumentType === 'bill_of_exchange'
+                                          ? t.portfolioTypeBillOfExchange
+                                          : t.portfolioTypeCheck}
+                                      </span>
+                                      {inst.instrumentNumber && <span>#{inst.instrumentNumber}</span>}
+                                      {inst.bankName && <span>· {inst.bankName}</span>}
+                                      {inst.dueDate && <span>· {inst.dueDate}</span>}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               {tx.notes && (
                                 <p className="mt-1 text-xs text-[#335947] dark:text-[#9EC0AE]">
                                   {tx.notes}
@@ -1508,11 +1765,86 @@ export function CustomerDetailModal({
                 </div>
               </div>
 
-              {paymentMethod === 'card' && (
+              {(paymentMethod === 'card' ||
+                (paymentMethod === 'mixed' && Number(purchaseSplitAmounts.card || 0) > 0)) && (
                 <CardPaymentSummaryBanner
                   cardDetails={cardDetails}
                   lang={lang}
                   onOpenModal={() => setCardModalOpen(true)}
+                />
+              )}
+
+              {paymentMethod === 'mixed' && (
+                <div className="space-y-2.5 rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {SPLIT_METHODS.map((method) => {
+                      const amtVal = purchaseSplitAmounts[method] ?? '';
+                      const fillRemainder = () => {
+                        const curr = Math.max(0, Number(amtVal) || 0);
+                        const otherSum = splitSumDisplay - curr;
+                        const rem = Math.max(
+                          0,
+                          Math.round((activePurchaseTotalDisplay - otherSum) * 100) / 100
+                        );
+                        setPurchaseSplitAmounts((prev) => ({
+                          ...prev,
+                          [method]: rem > 0 ? String(rem) : '',
+                        }));
+                      };
+                      return (
+                        <div key={method} className="flex items-center gap-1.5">
+                          <span className="w-28 shrink-0 truncate text-[11px] font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                            {getPaymentMethodLabel(method, lang)}
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={amtVal}
+                            onChange={(e) =>
+                              setPurchaseSplitAmounts((prev) => ({
+                                ...prev,
+                                [method]: e.target.value,
+                              }))
+                            }
+                            placeholder="0.00"
+                            className="tabular-nums min-h-[38px] flex-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-2.5 text-end text-xs font-bold text-[#0B1F16] focus:border-[#115E3B] focus:outline-none dark:border-[#1E3A2D] dark:bg-[#0F2119] dark:text-[#F2F9F5]"
+                          />
+                          <button
+                            type="button"
+                            onClick={fillRemainder}
+                            className="min-h-[38px] shrink-0 rounded-xl border border-[#115E3B]/30 bg-[#ECF7F1] px-2 text-[10px] font-bold text-[#115E3B] dark:border-[#10B981]/30 dark:bg-[#132B20] dark:text-[#34D399]"
+                          >
+                            {t.paymentMixedFillRemainder}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#DCE7E0] pt-2 text-xs font-bold dark:border-[#1E3A2D]">
+                    <span className="text-[#335947] dark:text-[#9EC0AE]">{t.posSplitRemaining}</span>
+                    <span
+                      className={`tabular-nums ${
+                        Math.abs(splitRemainingDisplay) <= 0.05
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {formatNumber(splitRemainingDisplay, lang)} {currency}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {activePurchaseInstrumentTypes.length > 0 && (
+                <PortfolioInstrumentFields
+                  lang={lang}
+                  currency={currency}
+                  direction="incoming"
+                  activeTypes={activePurchaseInstrumentTypes}
+                  drafts={instrumentDrafts}
+                  onChangeDraft={handleChangePurchaseInstrumentDraft}
+                  showNotes
                 />
               )}
 
@@ -1594,7 +1926,8 @@ export function CustomerDetailModal({
                 </div>
               </div>
 
-                      {paymentMethod === 'credit' &&
+                      {(paymentMethod === 'credit' ||
+                        (paymentMethod === 'mixed' && Number(purchaseSplitAmounts.credit || 0) > 0)) &&
                       (projectedPurchaseCreditStats.status === 'approaching' ||
                         projectedPurchaseCreditStats.status === 'exceeded') ? (
                         <div
@@ -1715,6 +2048,44 @@ export function CustomerDetailModal({
                             <span>{getPaymentMethodLabel(p.paymentMethod, lang)}</span>
                           </div>
 
+                          {p.paymentBreakdown && p.paymentBreakdown.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {p.paymentBreakdown.map((sp, idx) => (
+                                <span
+                                  key={`${p.id}-split-${sp.method}-${idx}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#DCE7E0] bg-[#F7FAF8] px-2 py-0.5 text-[11px] font-medium text-[#0B1F16] dark:border-[#1E3A2D] dark:bg-[#102119] dark:text-[#F2F9F5]"
+                                >
+                                  <span className="font-bold text-[#115E3B] dark:text-[#34D399]">
+                                    {getPaymentMethodLabel(sp.method, lang)}:
+                                  </span>
+                                  <span className="tabular-nums font-semibold">
+                                    {formatCurrency(sp.amount, currency, lang)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {p.paymentInstruments && p.paymentInstruments.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {p.paymentInstruments.map((inst, idx) => (
+                                <span
+                                  key={`${p.id}-inst-${idx}`}
+                                  className="font-mono-code inline-flex items-center gap-1 rounded-lg border border-[#115E3B]/25 bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#115E3B] dark:border-[#10B981]/30 dark:bg-[#132B20] dark:text-[#34D399]"
+                                >
+                                  <span>
+                                    {inst.instrumentType === 'bill_of_exchange'
+                                      ? t.portfolioTypeBillOfExchange
+                                      : t.portfolioTypeCheck}
+                                  </span>
+                                  {inst.instrumentNumber && <span>#{inst.instrumentNumber}</span>}
+                                  {inst.bankName && <span>· {inst.bankName}</span>}
+                                  {inst.dueDate && <span>· {inst.dueDate}</span>}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
                           {p.cardDetails && (
                             <p className="font-mono-code mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#ECF7F1] px-2 py-0.5 text-[11px] font-semibold text-[#115E3B] dark:bg-[#132B20] dark:text-[#34D399]">
                               <CreditCard className="h-3 w-3 shrink-0" />
@@ -1795,7 +2166,7 @@ export function CustomerDetailModal({
         isOpen={cardModalOpen}
         lang={lang}
         displayCurrency={currency}
-        amountMad={activePurchaseTotalMad}
+        amountMad={cardSplitMad || activePurchaseTotalMad}
         shopSettings={shopSettings}
         initialDetails={cardDetails}
         onClose={() => setCardModalOpen(false)}

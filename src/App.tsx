@@ -57,8 +57,10 @@ import type {
   LicenseInfo,
   MetaAuthStatus,
   PaymentInstrument,
+  PaymentInstrumentDirection,
   PaymentInstrumentPayload,
   PaymentPortfolioSummary,
+  PortfolioDueAlert,
   PosInvoice,
   PosSalePayload,
   PosSummary,
@@ -177,6 +179,11 @@ import { downloadZipToDownloads, saveOrShareBlob } from './utils/download';
 import { normalizeBackupTime } from './utils/backup';
 import { isVideoMedia } from './utils/image';
 import { createFullPermissions, normalizeUserPermissions } from './utils/permissions';
+import {
+  computePortfolioAlerts,
+  getPortfolioAlertsReadIdsForToday,
+  markPortfolioAlertsReadForToday,
+} from './utils/portfolio';
 import { localizeProduct, localizeWarehouse } from './utils/productTranslation';
 import { extractQrParamFromLocation, extractSnapshotExtrasFromQrInput } from './utils/qr';
 import { buildReportSpec, executeReportOutput } from './utils/printReports';
@@ -205,7 +212,7 @@ import { QrScannerModal, type QrScanMode } from './components/QrScannerModal';
 import { ProductDigitalFileModal } from './components/ProductDigitalFileModal';
 import { QrCodeDisplayModal } from './components/QrCodeDisplayModal';
 import { PosSalesModal } from './components/PosSalesModal';
-import { PaymentPortfolioModal } from './components/PaymentPortfolioModal';
+import { PaymentPortfolioModal, type PortfolioStatusFilter } from './components/PaymentPortfolioModal';
 import { ImportProductsExcelModal } from './components/ImportProductsExcelModal';
 import { PurchasesModal } from './components/PurchasesModal';
 import { ExitSlipModal } from './components/ExitSlipModal';
@@ -446,6 +453,17 @@ export default function App() {
     bouncedAmountMad: 0,
   });
   const [portfolioModalOpen, setPortfolioModalOpen] = useState(false);
+  const [portfolioLoaded, setPortfolioLoaded] = useState(false);
+  const [portfolioReadIds, setPortfolioReadIds] = useState<Set<string>>(() =>
+    getPortfolioAlertsReadIdsForToday()
+  );
+  const [portfolioFocusId, setPortfolioFocusId] = useState<string | null>(null);
+  const [portfolioInitialStatusFilter, setPortfolioInitialStatusFilter] =
+    useState<PortfolioStatusFilter>('all');
+  const [portfolioInitialDirectionFilter, setPortfolioInitialDirectionFilter] = useState<
+    'all' | PaymentInstrumentDirection
+  >('all');
+  const startupPortfolioWarnedRef = useRef(false);
 
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [purchasesModalOpen, setPurchasesModalOpen] = useState(false);
@@ -562,6 +580,8 @@ export default function App() {
       setPortfolioSummary(data.summary);
     } catch {
       // keep existing portfolio
+    } finally {
+      setPortfolioLoaded(true);
     }
   }, []);
 
@@ -650,6 +670,84 @@ export default function App() {
     }
     return normalizeUserPermissions(authInfo.activeUser?.permissions, false);
   }, [authInfo]);
+
+  const portfolioAlerts = useMemo(
+    () => computePortfolioAlerts(paymentInstruments),
+    [paymentInstruments]
+  );
+  const unreadPortfolioAlerts = useMemo(
+    () => portfolioAlerts.filter((a) => !portfolioReadIds.has(a.id)),
+    [portfolioAlerts, portfolioReadIds]
+  );
+  const portfolioUrgentCount = portfolioAlerts.length;
+
+  const handleMarkAllPortfolioAlertsRead = useCallback(() => {
+    const next = markPortfolioAlertsReadForToday(portfolioAlerts.map((a) => a.id));
+    setPortfolioReadIds(new Set(next));
+  }, [portfolioAlerts]);
+
+  const handleSelectPortfolioAlert = useCallback((alert: PortfolioDueAlert) => {
+    const next = markPortfolioAlertsReadForToday([alert.id]);
+    setPortfolioReadIds(new Set(next));
+    setPortfolioFocusId(alert.instrument.id);
+    setPortfolioInitialStatusFilter('all');
+    setPortfolioInitialDirectionFilter('all');
+    setPortfolioModalOpen(true);
+  }, []);
+
+  const handleOpenPortfolioAll = useCallback(() => {
+    setPortfolioFocusId(null);
+    setPortfolioInitialStatusFilter('all');
+    setPortfolioInitialDirectionFilter('all');
+    setPortfolioModalOpen(true);
+  }, []);
+
+  const handleOpenUrgentPortfolio = useCallback(() => {
+    setPortfolioFocusId(null);
+    setPortfolioInitialStatusFilter('urgent');
+    setPortfolioInitialDirectionFilter('all');
+    setPortfolioModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !settingsLoaded ||
+      !portfolioLoaded ||
+      clientPortalMode ||
+      startupPortfolioWarnedRef.current
+    ) {
+      return;
+    }
+    if (authInfo?.multiUserActive && !authInfo.activeUser && !authInfo.adminUnlocked) {
+      return;
+    }
+    if (effectivePermissions.visibleSections.portfolio === false) {
+      return;
+    }
+    startupPortfolioWarnedRef.current = true;
+    if (unreadPortfolioAlerts.length > 0) {
+      showToast(
+        `${t.portfolioStartupWarningPrefix} ${formatNumber(
+          unreadPortfolioAlerts.length,
+          lang
+        )} ${t.portfolioStartupWarningSuffix}`,
+        'warning'
+      );
+    }
+  }, [
+    authInfo?.activeUser,
+    authInfo?.adminUnlocked,
+    authInfo?.multiUserActive,
+    clientPortalMode,
+    effectivePermissions.visibleSections.portfolio,
+    lang,
+    portfolioLoaded,
+    settingsLoaded,
+    showToast,
+    t.portfolioStartupWarningPrefix,
+    t.portfolioStartupWarningSuffix,
+    unreadPortfolioAlerts.length,
+  ]);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -1134,7 +1232,7 @@ export default function App() {
       setDetailSupplier(null);
     }
     showToast(t.supplierDeletedToast);
-    await fetchSuppliers(supplierSearch, supplierCategory);
+    await Promise.all([fetchSuppliers(supplierSearch, supplierCategory), fetchPortfolio()]);
   };
 
   const handleSaveSupplierPurchase = async (
@@ -1144,14 +1242,23 @@ export default function App() {
   ) => {
     const updated = await saveSupplierPurchaseApi(supplierId, payload, editingPurchaseId);
     setDetailSupplier(updated);
-    showToast(t.supplierPurchaseSavedToast);
-    await fetchSuppliers(supplierSearch, supplierCategory);
+    const hasPortfolioInstrument = Boolean(
+      payload.paymentInstruments?.some(
+        (inst) => inst.instrumentType === 'check' || inst.instrumentType === 'bill_of_exchange'
+      )
+    );
+    showToast(
+      hasPortfolioInstrument
+        ? `${t.supplierPurchaseSavedToast} · ${t.portfolioAutoSavedToast}`
+        : t.supplierPurchaseSavedToast
+    );
+    await Promise.all([fetchSuppliers(supplierSearch, supplierCategory), fetchPortfolio()]);
   };
 
   const handleDeleteSupplierPurchase = async (supplierId: string, purchaseId: string) => {
     const updated = await deleteSupplierPurchaseApi(supplierId, purchaseId);
     setDetailSupplier(updated);
-    await fetchSuppliers(supplierSearch, supplierCategory);
+    await Promise.all([fetchSuppliers(supplierSearch, supplierCategory), fetchPortfolio()]);
   };
 
   const handleSaveSupplierGalleryImages = async (
@@ -1706,7 +1813,7 @@ export default function App() {
     if (detailCustomer?.id === customerId) {
       setDetailCustomer(null);
     }
-    await fetchCustomers(customerSearch, customerCategory);
+    await Promise.all([fetchCustomers(customerSearch, customerCategory), fetchPortfolio()]);
   };
 
   const handleSavePurchase = async (
@@ -1732,13 +1839,13 @@ export default function App() {
     } else {
       showToast(t.purchaseSavedToast);
     }
-    await fetchCustomers(customerSearch, customerCategory);
+    await Promise.all([fetchCustomers(customerSearch, customerCategory), fetchPortfolio()]);
   };
 
   const handleDeletePurchase = async (customerId: string, purchaseId: string) => {
     const updatedCustomer = await deleteCustomerPurchaseApi(customerId, purchaseId);
     setDetailCustomer(updatedCustomer);
-    await fetchCustomers(customerSearch, customerCategory);
+    await Promise.all([fetchCustomers(customerSearch, customerCategory), fetchPortfolio()]);
   };
 
   const handleSaveCreditTransaction = async (
@@ -1759,14 +1866,14 @@ export default function App() {
     } else {
       showToast(t.creditTxSavedToast);
     }
-    await fetchCustomers(customerSearch, customerCategory);
+    await Promise.all([fetchCustomers(customerSearch, customerCategory), fetchPortfolio()]);
   };
 
   const handleDeleteCreditTransaction = async (customerId: string, txId: string) => {
     const updatedCustomer = await deleteCustomerCreditTransactionApi(customerId, txId);
     setDetailCustomer(updatedCustomer);
     showToast(t.creditTxDeletedToast);
-    await fetchCustomers(customerSearch, customerCategory);
+    await Promise.all([fetchCustomers(customerSearch, customerCategory), fetchPortfolio()]);
   };
 
   const handleSaveGalleryImages = async (customerId: string, items: CustomerGalleryPayload[]) => {
@@ -1981,7 +2088,16 @@ export default function App() {
       }
       const warned = notifyCreditLimitOnSale(payload, result.invoice.totalPrice);
       if (!warned) {
-        showToast(`${t.qrScannerSoldSuccess} ${result.invoice.invoiceNumber}`);
+        const hasPortfolioInstrument = Boolean(
+          payload.paymentInstruments?.some(
+            (inst) => inst.instrumentType === 'check' || inst.instrumentType === 'bill_of_exchange'
+          )
+        );
+        showToast(
+          hasPortfolioInstrument
+            ? `${t.qrScannerSoldSuccess} ${result.invoice.invoiceNumber} — ${t.portfolioAutoSavedToast}`
+            : `${t.qrScannerSoldSuccess} ${result.invoice.invoiceNumber}`
+        );
       }
       return {
         invoice: result.invoice,
@@ -1999,6 +2115,7 @@ export default function App() {
       digitalFileData?.product.id,
       notifyCreditLimitOnSale,
       showToast,
+      t.portfolioAutoSavedToast,
       t.qrScannerSoldSuccess,
     ]
   );
@@ -2582,6 +2699,9 @@ export default function App() {
         authInfo={authInfo}
         license={licenseStatus}
         syncActive={syncConfig.mode !== 'off' || Boolean(settings.syncEnabled)}
+        portfolioAlerts={portfolioAlerts}
+        unreadPortfolioAlertsCount={unreadPortfolioAlerts.length}
+        currency={settings.currency}
         onGoHome={() => setActiveTab('home')}
         onOpenLogoSettings={() => {
           setLogoInitialTab('general');
@@ -2591,6 +2711,21 @@ export default function App() {
         onOpenLicenseGate={() => setLicenseModalOpen(true)}
         onOpenSyncCenter={
           effectivePermissions.visibleSections.settings ? () => setSyncCenterOpen(true) : undefined
+        }
+        onSelectPortfolioAlert={
+          effectivePermissions.visibleSections.portfolio !== false
+            ? handleSelectPortfolioAlert
+            : undefined
+        }
+        onMarkAllPortfolioAlertsRead={
+          effectivePermissions.visibleSections.portfolio !== false
+            ? handleMarkAllPortfolioAlertsRead
+            : undefined
+        }
+        onOpenPortfolioAll={
+          effectivePermissions.visibleSections.portfolio !== false
+            ? handleOpenPortfolioAll
+            : undefined
         }
       />
 
@@ -2653,6 +2788,9 @@ export default function App() {
             totalSuppliers={supplierSummary.totalSuppliers}
             totalInvoices={posSummary.totalInvoices}
             portfolioPendingCount={portfolioSummary.pendingCount}
+            portfolioUrgentCount={portfolioUrgentCount}
+            portfolioAlerts={portfolioAlerts}
+            currency={settings.currency}
             totalPurchaseOrders={purchaseOrders.length}
             totalShipments={shipments.length}
             visibleSections={effectivePermissions.visibleSections}
@@ -2670,7 +2808,9 @@ export default function App() {
               setPosModalInitialView('invoices');
               setPosModalOpen(true);
             }}
-            onOpenPortfolio={() => setPortfolioModalOpen(true)}
+            onOpenPortfolio={handleOpenPortfolioAll}
+            onOpenUrgentPortfolio={handleOpenUrgentPortfolio}
+            onSelectPortfolioAlert={handleSelectPortfolioAlert}
             onOpenShipments={() => {
               setShippingInitialDraft(null);
               setShippingModalOpen(true);
@@ -4218,7 +4358,7 @@ export default function App() {
             category: filters.category,
           })
         }
-        onOpenPortfolio={() => setPortfolioModalOpen(true)}
+        onOpenPortfolio={handleOpenPortfolioAll}
         onOpenShippingFromInvoice={handleOpenShippingFromInvoice}
         onPortfolioChanged={() => void fetchPortfolio()}
         onNotify={showToast}
@@ -4244,8 +4384,15 @@ export default function App() {
         instruments={paymentInstruments}
         summary={portfolioSummary}
         customers={customers}
+        suppliers={suppliers}
+        focusedInstrumentId={portfolioFocusId}
+        initialStatusFilter={portfolioInitialStatusFilter}
+        initialDirectionFilter={portfolioInitialDirectionFilter}
         canDeleteRecords={effectivePermissions.canDeleteRecords}
-        onClose={() => setPortfolioModalOpen(false)}
+        onClose={() => {
+          setPortfolioModalOpen(false);
+          setPortfolioFocusId(null);
+        }}
         onCreateInstrument={handleCreatePortfolioInstrument}
         onUpdateInstrument={handleUpdatePortfolioInstrument}
         onDeleteInstrument={handleDeletePortfolioInstrument}

@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
   Calendar,
   CheckCircle2,
   CreditCard,
@@ -20,14 +22,29 @@ import type {
   Customer,
   Language,
   PaymentInstrument,
+  PaymentInstrumentDirection,
   PaymentInstrumentPayload,
+  PaymentInstrumentSourceType,
   PaymentInstrumentStatus,
   PaymentInstrumentType,
   PaymentPortfolioSummary,
+  Supplier,
 } from '../types';
 import { formatCurrency, formatNumber, translations } from '../i18n';
 import { convertFromMad, convertToMad } from '../utils/currency';
 import { saveOrShareBlob } from '../utils/download';
+import {
+  addDaysToIso,
+  getLocalDateIso,
+  isInstrumentUrgent,
+  normalizePaymentInstrument,
+} from '../utils/portfolio';
+
+export type PortfolioStatusFilter =
+  | 'all'
+  | 'urgent'
+  | 'pending_bank'
+  | PaymentInstrumentStatus;
 
 interface PaymentPortfolioModalProps {
   isOpen: boolean;
@@ -36,6 +53,10 @@ interface PaymentPortfolioModalProps {
   instruments: PaymentInstrument[];
   summary: PaymentPortfolioSummary;
   customers: Customer[];
+  suppliers: Supplier[];
+  focusedInstrumentId?: string | null;
+  initialStatusFilter?: PortfolioStatusFilter;
+  initialDirectionFilter?: 'all' | PaymentInstrumentDirection;
   onClose: () => void;
   onCreateInstrument: (payload: PaymentInstrumentPayload) => Promise<void>;
   onUpdateInstrument: (
@@ -52,9 +73,13 @@ type DateTarget = 'dueDate' | 'receiptDate';
 
 interface InstrumentFormState {
   instrumentType: PaymentInstrumentType;
+  direction: PaymentInstrumentDirection;
   customerId: string;
   customerName: string;
   customerPhone: string;
+  supplierId: string;
+  supplierName: string;
+  supplierPhone: string;
   holderName: string;
   bankName: string;
   instrumentNumber: string;
@@ -67,8 +92,6 @@ interface InstrumentFormState {
   notes: string;
 }
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-
 export function PaymentPortfolioModal({
   isOpen,
   lang,
@@ -76,6 +99,10 @@ export function PaymentPortfolioModal({
   instruments,
   summary,
   customers,
+  suppliers,
+  focusedInstrumentId,
+  initialStatusFilter,
+  initialDirectionFilter,
   onClose,
   onCreateInstrument,
   onUpdateInstrument,
@@ -85,29 +112,36 @@ export function PaymentPortfolioModal({
 }: PaymentPortfolioModalProps) {
   const t = translations[lang];
 
+  const [directionFilter, setDirectionFilter] = useState<'all' | PaymentInstrumentDirection>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | PaymentInstrumentType>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | PaymentInstrumentStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<PortfolioStatusFilter>('all');
   const [dateTarget, setDateTarget] = useState<DateTarget>('dueDate');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('due_asc');
   const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const itemRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingInstrument, setEditingInstrument] = useState<PaymentInstrument | null>(null);
   const [formState, setFormState] = useState<InstrumentFormState>({
     instrumentType: 'check',
+    direction: 'incoming',
     customerId: '',
     customerName: '',
     customerPhone: '',
+    supplierId: '',
+    supplierName: '',
+    supplierPhone: '',
     holderName: '',
     bankName: '',
     instrumentNumber: '',
     amountDisplay: '',
     blNumber: '',
     invoiceNumber: '',
-    receiptDate: todayIso(),
-    dueDate: todayIso(),
+    receiptDate: getLocalDateIso(),
+    dueDate: getLocalDateIso(),
     status: 'pending',
     notes: '',
   });
@@ -117,7 +151,45 @@ export function PaymentPortfolioModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const today = todayIso();
+  const today = getLocalDateIso();
+  const in7Days = addDaysToIso(today, 7);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+    }
+    if (initialDirectionFilter) {
+      setDirectionFilter(initialDirectionFilter);
+    }
+    if (focusedInstrumentId) {
+      setDirectionFilter('all');
+      setTypeFilter('all');
+      setStatusFilter('all');
+      setDateFrom('');
+      setDateTo('');
+      setSearchQuery('');
+      setHighlightedId(focusedInstrumentId);
+      const timer = window.setTimeout(() => {
+        const el = itemRefs.current[focusedInstrumentId];
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+      const clearTimer = window.setTimeout(() => {
+        setHighlightedId((prev) => (prev === focusedInstrumentId ? null : prev));
+      }, 4500);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(clearTimer);
+      };
+    }
+  }, [isOpen, focusedInstrumentId, initialStatusFilter, initialDirectionFilter]);
+
+  const normalizedInstruments = useMemo(
+    () => instruments.map(normalizePaymentInstrument),
+    [instruments]
+  );
 
   const typeLabel = (type: PaymentInstrumentType) => {
     if (type === 'check') return t.portfolioTypeCheck;
@@ -131,6 +203,15 @@ export function PaymentPortfolioModal({
     if (status === 'bounced') return t.portfolioStatusBounced;
     if (status === 'cancelled') return t.portfolioStatusCancelled;
     return t.portfolioStatusPending;
+  };
+
+  const sourceLabel = (sourceType?: PaymentInstrumentSourceType) => {
+    if (sourceType === 'pos_invoice') return t.portfolioSourcePos;
+    if (sourceType === 'customer_purchase') return t.portfolioSourceCustomerPurchase;
+    if (sourceType === 'customer_credit_tx') return t.portfolioSourceCustomerCredit;
+    if (sourceType === 'supplier_purchase') return t.portfolioSourceSupplierPurchase;
+    if (sourceType === 'purchase_order') return t.portfolioSourcePurchaseOrder;
+    return t.portfolioSourceManual;
   };
 
   const statusColorClass = (status: PaymentInstrumentStatus) => {
@@ -151,9 +232,16 @@ export function PaymentPortfolioModal({
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = instruments.filter((inst) => {
+    const list = normalizedInstruments.filter((inst) => {
+      if (directionFilter !== 'all' && inst.direction !== directionFilter) return false;
       if (typeFilter !== 'all' && inst.instrumentType !== typeFilter) return false;
-      if (statusFilter !== 'all' && inst.status !== statusFilter) return false;
+      if (statusFilter === 'urgent') {
+        if (!isInstrumentUrgent(inst, today)) return false;
+      } else if (statusFilter === 'pending_bank') {
+        if (inst.status !== 'pending' && inst.status !== 'deposited') return false;
+      } else if (statusFilter !== 'all' && inst.status !== statusFilter) {
+        return false;
+      }
 
       const targetVal = dateTarget === 'dueDate' ? inst.dueDate : inst.receiptDate;
       if (dateFrom && (!targetVal || targetVal < dateFrom)) return false;
@@ -166,6 +254,8 @@ export function PaymentPortfolioModal({
           inst.holderName,
           inst.customerName,
           inst.customerPhone,
+          inst.supplierName,
+          inst.supplierPhone,
           inst.blNumber,
           inst.invoiceNumber,
           inst.notes,
@@ -179,25 +269,42 @@ export function PaymentPortfolioModal({
       return true;
     });
 
-    const sorted = [...list].sort((a, b) => {
+    return [...list].sort((a, b) => {
       if (sortOrder === 'due_asc') {
-        return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') ||
-          b.createdAt.localeCompare(a.createdAt);
+        return (
+          (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') ||
+          b.createdAt.localeCompare(a.createdAt)
+        );
       }
       if (sortOrder === 'due_desc') {
-        return (b.dueDate || '').localeCompare(a.dueDate || '') ||
-          b.createdAt.localeCompare(a.createdAt);
+        return (
+          (b.dueDate || '').localeCompare(a.dueDate || '') ||
+          b.createdAt.localeCompare(a.createdAt)
+        );
       }
       if (sortOrder === 'receipt_desc') {
-        return (b.receiptDate || '').localeCompare(a.receiptDate || '') ||
-          b.createdAt.localeCompare(a.createdAt);
+        return (
+          (b.receiptDate || '').localeCompare(a.receiptDate || '') ||
+          b.createdAt.localeCompare(a.createdAt)
+        );
       }
-      return (a.receiptDate || '').localeCompare(b.receiptDate || '') ||
-        a.createdAt.localeCompare(b.createdAt);
+      return (
+        (a.receiptDate || '').localeCompare(b.receiptDate || '') ||
+        a.createdAt.localeCompare(b.createdAt)
+      );
     });
-
-    return sorted;
-  }, [instruments, typeFilter, statusFilter, dateTarget, dateFrom, dateTo, searchQuery, sortOrder]);
+  }, [
+    normalizedInstruments,
+    directionFilter,
+    typeFilter,
+    statusFilter,
+    dateTarget,
+    dateFrom,
+    dateTo,
+    searchQuery,
+    sortOrder,
+    today,
+  ]);
 
   const filteredTotalMad = useMemo(
     () =>
@@ -212,42 +319,53 @@ export function PaymentPortfolioModal({
   const openNewForm = () => {
     setEditingInstrument(null);
     setFormError('');
+    const defaultDir: PaymentInstrumentDirection =
+      directionFilter === 'outgoing' ? 'outgoing' : 'incoming';
     setFormState({
       instrumentType: typeFilter === 'all' ? 'check' : typeFilter,
+      direction: defaultDir,
       customerId: '',
       customerName: '',
       customerPhone: '',
+      supplierId: '',
+      supplierName: '',
+      supplierPhone: '',
       holderName: '',
       bankName: '',
       instrumentNumber: '',
       amountDisplay: '',
       blNumber: '',
       invoiceNumber: '',
-      receiptDate: todayIso(),
-      dueDate: todayIso(),
+      receiptDate: getLocalDateIso(),
+      dueDate: getLocalDateIso(),
       status: 'pending',
       notes: '',
     });
     setFormOpen(true);
   };
 
-  const openEditForm = (inst: PaymentInstrument) => {
+  const openEditForm = (rawInst: PaymentInstrument) => {
+    const inst = normalizePaymentInstrument(rawInst);
     setEditingInstrument(inst);
     setFormError('');
     const amtDisplay = convertFromMad(inst.amount || 0, currency);
     setFormState({
       instrumentType: inst.instrumentType,
+      direction: inst.direction || 'incoming',
       customerId: inst.customerId || '',
       customerName: inst.customerName || '',
       customerPhone: inst.customerPhone || '',
+      supplierId: inst.supplierId || '',
+      supplierName: inst.supplierName || '',
+      supplierPhone: inst.supplierPhone || '',
       holderName: inst.holderName || '',
       bankName: inst.bankName || '',
       instrumentNumber: inst.instrumentNumber || '',
       amountDisplay: amtDisplay ? String(Math.round(amtDisplay * 100) / 100) : '',
       blNumber: inst.blNumber || '',
       invoiceNumber: inst.invoiceNumber || '',
-      receiptDate: inst.receiptDate || todayIso(),
-      dueDate: inst.dueDate || inst.receiptDate || todayIso(),
+      receiptDate: inst.receiptDate || getLocalDateIso(),
+      dueDate: inst.dueDate || inst.receiptDate || getLocalDateIso(),
       status: inst.status,
       notes: inst.notes || '',
     });
@@ -269,6 +387,21 @@ export function PaymentPortfolioModal({
     }));
   };
 
+  const handleSelectSupplier = (supId: string) => {
+    const found = suppliers.find((s) => s.id === supId);
+    if (!found) {
+      setFormState((prev) => ({ ...prev, supplierId: '' }));
+      return;
+    }
+    setFormState((prev) => ({
+      ...prev,
+      supplierId: found.id,
+      supplierName: found.name,
+      supplierPhone: found.phone || prev.supplierPhone,
+      holderName: prev.holderName.trim() ? prev.holderName : found.name,
+    }));
+  };
+
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -277,6 +410,12 @@ export function PaymentPortfolioModal({
       setFormError(t.portfolioAmountLabel);
       return;
     }
+
+    const activePhone =
+      formState.direction === 'outgoing'
+        ? formState.supplierPhone.trim() || formState.customerPhone.trim()
+        : formState.customerPhone.trim();
+
     if (formState.instrumentType === 'card') {
       if (!formState.holderName.trim() || !formState.instrumentNumber.trim()) {
         setFormError(t.portfolioValidationCardRequired);
@@ -286,6 +425,8 @@ export function PaymentPortfolioModal({
       !formState.bankName.trim() ||
       !formState.instrumentNumber.trim() ||
       !formState.holderName.trim() ||
+      !activePhone ||
+      !formState.receiptDate.trim() ||
       !formState.dueDate.trim()
     ) {
       setFormError(`${t.portfolioValidationRequired} ${typeLabel(formState.instrumentType)}`);
@@ -293,19 +434,31 @@ export function PaymentPortfolioModal({
     }
 
     const amountMad = convertToMad(amt, currency);
+    const isOutgoing = formState.direction === 'outgoing';
     const payload: PaymentInstrumentPayload = {
       instrumentType: formState.instrumentType,
-      customerId: formState.customerId || '',
-      customerName: formState.customerName.trim() || formState.holderName.trim(),
-      customerPhone: formState.customerPhone.trim(),
+      direction: formState.direction,
+      partyRole: isOutgoing ? 'administration' : 'client',
+      sourceType: editingInstrument?.sourceType || 'manual',
+      sourceId: editingInstrument?.sourceId || '',
+      customerId: isOutgoing ? '' : formState.customerId || '',
+      customerName: isOutgoing
+        ? ''
+        : formState.customerName.trim() || formState.holderName.trim(),
+      customerPhone: isOutgoing ? '' : activePhone,
+      supplierId: isOutgoing ? formState.supplierId || '' : '',
+      supplierName: isOutgoing
+        ? formState.supplierName.trim() || formState.holderName.trim()
+        : '',
+      supplierPhone: isOutgoing ? activePhone : '',
       holderName: formState.holderName.trim(),
       bankName: formState.bankName.trim(),
       instrumentNumber: formState.instrumentNumber.trim(),
       amount: amountMad,
       blNumber: formState.blNumber.trim(),
       invoiceNumber: formState.invoiceNumber.trim() || formState.blNumber.trim(),
-      receiptDate: formState.receiptDate || todayIso(),
-      dueDate: formState.dueDate || formState.receiptDate || todayIso(),
+      receiptDate: formState.receiptDate || getLocalDateIso(),
+      dueDate: formState.dueDate || formState.receiptDate || getLocalDateIso(),
       status: formState.status,
       notes: formState.notes.trim(),
     };
@@ -346,25 +499,45 @@ export function PaymentPortfolioModal({
     if (exporting || filteredAndSorted.length === 0) return;
     setExporting(true);
     try {
-      const rows = filteredAndSorted.map((item) => ({
-        [t.adjustmentTypeLabel]: typeLabel(item.instrumentType),
-        [t.portfolioNumberLabel]: item.instrumentNumber,
-        [t.portfolioBankLabel]: item.bankName,
-        [t.portfolioHolderLabel]: item.holderName,
-        [t.portfolioCustomerPhoneLabel]: item.customerPhone || '',
-        [t.portfolioBlNumberLabel]: item.blNumber || item.invoiceNumber || '',
-        [t.portfolioReceiptDateLabel]: item.receiptDate,
-        [t.portfolioDueDateLabel]: item.dueDate,
-        [`${t.portfolioAmountLabel} (${currency})`]: Number(
-          (convertFromMad(item.amount || 0, currency) || 0).toFixed(2)
-        ),
-        [t.portfolioStatusLabel]: statusLabel(item.status),
-        [t.warehouseNotesLabel]: item.notes || '',
-      }));
+      const rows = filteredAndSorted.map((item) => {
+        const isOut = item.direction === 'outgoing';
+        const partyName = isOut
+          ? item.supplierName || item.holderName
+          : item.customerName || item.holderName;
+        const partyPhone = isOut
+          ? item.supplierPhone || item.customerPhone || ''
+          : item.customerPhone || '';
+        return {
+          [t.portfolioDirectionAll]: isOut
+            ? t.portfolioDirectionOutgoing
+            : t.portfolioDirectionIncoming,
+          [t.adjustmentTypeLabel]: typeLabel(item.instrumentType),
+          [t.portfolioNumberLabel]: item.instrumentNumber,
+          [t.portfolioBankLabel]: item.bankName,
+          [t.portfolioHolderLabel]: item.holderName,
+          [isOut ? t.portfolioPartySupplierLabel : t.portfolioPartyClientLabel]: partyName,
+          [t.portfolioCustomerPhoneLabel]: partyPhone,
+          [t.portfolioBlNumberLabel]: item.blNumber || item.invoiceNumber || '',
+          [t.portfolioReceiptDateLabel]: item.receiptDate,
+          [t.portfolioDueDateLabel]: item.dueDate,
+          [`${t.portfolioAmountLabel} (${currency})`]: Number(
+            (convertFromMad(item.amount || 0, currency) || 0).toFixed(2)
+          ),
+          [t.portfolioStatusLabel]: statusLabel(item.status),
+          [t.warehouseNotesLabel]: item.notes || '',
+        };
+      });
 
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
-      const sheetName = lang === 'en' ? 'Portfolio' : lang === 'es' ? 'Cartera' : lang === 'ar' ? 'المحفظة' : 'Portefeuille';
+      const sheetName =
+        lang === 'en'
+          ? 'Portfolio'
+          : lang === 'es'
+            ? 'Cartera'
+            : lang === 'ar'
+              ? 'المحفظة'
+              : 'Portefeuille';
       XLSX.utils.book_append_sheet(wb, ws, sheetName);
       const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
       const blob = new Blob([buf], {
@@ -372,12 +545,33 @@ export function PaymentPortfolioModal({
       });
       await saveOrShareBlob(
         blob,
-        `${lang === 'en' ? 'payment-portfolio' : lang === 'es' ? 'cartera-efectos' : 'portefeuille-effets'}-${todayIso()}.xlsx`,
+        `${
+          lang === 'en'
+            ? 'payment-portfolio'
+            : lang === 'es'
+              ? 'cartera-efectos'
+              : 'portefeuille-effets'
+        }-${getLocalDateIso()}.xlsx`,
         t.portfolioTitle
       );
     } finally {
       setExporting(false);
     }
+  };
+
+  const resetAllFilters = () => {
+    setDirectionFilter('all');
+    setTypeFilter('all');
+    setStatusFilter('all');
+    setDateTarget('dueDate');
+    setDateFrom('');
+    setDateTo('');
+    setSortOrder('due_asc');
+    setSearchQuery('');
+  };
+
+  const toggleKpiStatus = (target: PortfolioStatusFilter) => {
+    setStatusFilter((prev) => (prev === target ? 'all' : target));
   };
 
   const inputClass =
@@ -389,6 +583,13 @@ export function PaymentPortfolioModal({
       return <FileCheck2 className="h-4 w-4 text-[#92400E] dark:text-[#FBBF24]" />;
     }
     return <CreditCard className="h-4 w-4 text-[#115E3B] dark:text-[#34D399]" />;
+  };
+
+  const toggleDirectionInForm = (nextDir: PaymentInstrumentDirection) => {
+    setFormState((prev) => ({
+      ...prev,
+      direction: nextDir,
+    }));
   };
 
   return (
@@ -450,9 +651,17 @@ export function PaymentPortfolioModal({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto bg-[#F7FAF8] p-4 sm:p-6 dark:bg-[#08130E]">
-          {/* KPI Summary Cards */}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+          {/* Clickable KPI Summary Cards with Client vs Admin breakdown */}
+          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => toggleKpiStatus('pending_bank')}
+              className={`rounded-2xl border p-3.5 text-start transition-all ${
+                statusFilter === 'pending_bank'
+                  ? 'border-[#D97706] bg-[#FFFBEB] ring-2 ring-[#F59E0B]/30 dark:border-[#F59E0B] dark:bg-[#231908]'
+                  : 'border-[#DCE7E0] bg-white hover:border-[#D97706]/50 dark:border-[#1E3A2D] dark:bg-[#0F2119]'
+              }`}
+            >
               <p className="text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
                 {t.portfolioKpiPending}
               </p>
@@ -462,9 +671,25 @@ export function PaymentPortfolioModal({
               <p className="tabular-nums mt-0.5 text-[11px] text-[#6B8A79] dark:text-[#8FB39E]">
                 {formatNumber(summary.pendingCount, lang)} {t.posItemCountUnit}
               </p>
-            </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-[#DCE7E0]/70 pt-1.5 text-[10px] font-semibold dark:border-[#1E3A2D]">
+                <span className="text-[#065F46] dark:text-[#34D399]">
+                  ↓ {t.portfolioDirectionShortIn}: {formatCurrency(summary.incomingPendingAmountMad || 0, currency, lang)}
+                </span>
+                <span className="text-[#92400E] dark:text-[#FBBF24]">
+                  ↑ {t.portfolioDirectionShortOut}: {formatCurrency(summary.outgoingPendingAmountMad || 0, currency, lang)}
+                </span>
+              </div>
+            </button>
 
-            <div className="rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+            <button
+              type="button"
+              onClick={() => toggleKpiStatus('urgent')}
+              className={`rounded-2xl border p-3.5 text-start transition-all ${
+                statusFilter === 'urgent'
+                  ? 'border-[#0284C7] bg-[#F0F9FF] ring-2 ring-[#0284C7]/30 dark:border-[#38BDF8] dark:bg-[#0A2233]'
+                  : 'border-[#DCE7E0] bg-white hover:border-[#0284C7]/50 dark:border-[#1E3A2D] dark:bg-[#0F2119]'
+              }`}
+            >
               <p className="text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
                 {t.portfolioKpiDueSoon}
               </p>
@@ -474,9 +699,25 @@ export function PaymentPortfolioModal({
               <p className="tabular-nums mt-0.5 text-[11px] text-[#6B8A79] dark:text-[#8FB39E]">
                 {formatNumber(summary.dueSoonCount, lang)} {t.posItemCountUnit}
               </p>
-            </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-[#DCE7E0]/70 pt-1.5 text-[10px] font-semibold dark:border-[#1E3A2D]">
+                <span className="text-[#065F46] dark:text-[#34D399]">
+                  ↓ {t.portfolioDirectionShortIn}: {formatCurrency(summary.incomingDueSoonAmountMad || 0, currency, lang)}
+                </span>
+                <span className="text-[#92400E] dark:text-[#FBBF24]">
+                  ↑ {t.portfolioDirectionShortOut}: {formatCurrency(summary.outgoingDueSoonAmountMad || 0, currency, lang)}
+                </span>
+              </div>
+            </button>
 
-            <div className="rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+            <button
+              type="button"
+              onClick={() => toggleKpiStatus('collected')}
+              className={`rounded-2xl border p-3.5 text-start transition-all ${
+                statusFilter === 'collected'
+                  ? 'border-[#115E3B] bg-[#ECF7F1] ring-2 ring-[#10B981]/30 dark:border-[#10B981] dark:bg-[#0D2E22]'
+                  : 'border-[#DCE7E0] bg-white hover:border-[#115E3B]/50 dark:border-[#1E3A2D] dark:bg-[#0F2119]'
+              }`}
+            >
               <p className="text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
                 {t.portfolioKpiCollected}
               </p>
@@ -486,9 +727,25 @@ export function PaymentPortfolioModal({
               <p className="tabular-nums mt-0.5 text-[11px] text-[#6B8A79] dark:text-[#8FB39E]">
                 {formatNumber(summary.collectedCount, lang)} {t.posItemCountUnit}
               </p>
-            </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-[#DCE7E0]/70 pt-1.5 text-[10px] font-semibold dark:border-[#1E3A2D]">
+                <span className="text-[#065F46] dark:text-[#34D399]">
+                  ↓ {t.portfolioDirectionShortIn}: {formatCurrency(summary.incomingCollectedAmountMad || 0, currency, lang)}
+                </span>
+                <span className="text-[#92400E] dark:text-[#FBBF24]">
+                  ↑ {t.portfolioDirectionShortOut}: {formatCurrency(summary.outgoingCollectedAmountMad || 0, currency, lang)}
+                </span>
+              </div>
+            </button>
 
-            <div className="rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
+            <button
+              type="button"
+              onClick={() => toggleKpiStatus('bounced')}
+              className={`rounded-2xl border p-3.5 text-start transition-all ${
+                statusFilter === 'bounced'
+                  ? 'border-[#DC2626] bg-[#FEF2F2] ring-2 ring-[#DC2626]/30 dark:border-[#F87171] dark:bg-[#2F1114]'
+                  : 'border-[#DCE7E0] bg-white hover:border-[#DC2626]/50 dark:border-[#1E3A2D] dark:bg-[#0F2119]'
+              }`}
+            >
               <p className="text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
                 {t.portfolioKpiBounced}
               </p>
@@ -498,38 +755,75 @@ export function PaymentPortfolioModal({
               <p className="tabular-nums mt-0.5 text-[11px] text-[#6B8A79] dark:text-[#8FB39E]">
                 {formatNumber(summary.bouncedCount, lang)} {t.posItemCountUnit}
               </p>
-            </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-[#DCE7E0]/70 pt-1.5 text-[10px] font-semibold dark:border-[#1E3A2D]">
+                <span className="text-[#065F46] dark:text-[#34D399]">
+                  ↓ {t.portfolioDirectionShortIn}: {formatCurrency(summary.incomingBouncedAmountMad || 0, currency, lang)}
+                </span>
+                <span className="text-[#92400E] dark:text-[#FBBF24]">
+                  ↑ {t.portfolioDirectionShortOut}: {formatCurrency(summary.outgoingBouncedAmountMad || 0, currency, lang)}
+                </span>
+              </div>
+            </button>
           </div>
 
           {/* Filter & Organization Bar */}
           <div className="mb-4 space-y-3 rounded-2xl border border-[#DCE7E0] bg-white p-3.5 dark:border-[#1E3A2D] dark:bg-[#0F2119]">
-            {/* Type Tabs + Search */}
-            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-1 dark:border-[#1E3A2D] dark:bg-[#091611]">
-                {(
-                  [
-                    ['all', t.portfolioTypeAll],
-                    ['check', t.portfolioTypeCheck],
-                    ['bill_of_exchange', t.portfolioTypeBillOfExchange],
-                    ['card', t.portfolioTypeCard],
-                  ] as Array<['all' | PaymentInstrumentType, string]>
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setTypeFilter(key)}
-                    className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors whitespace-nowrap ${
-                      typeFilter === key
-                        ? 'bg-[#115E3B] text-white dark:bg-[#10B981] dark:text-[#052E1C]'
-                        : 'text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            {/* Flux Tabs + Type Tabs + Search */}
+            <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Direction / Flux filter */}
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-1 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  {(
+                    [
+                      ['all', t.portfolioDirectionAll],
+                      ['incoming', t.portfolioDirectionIncoming],
+                      ['outgoing', t.portfolioDirectionOutgoing],
+                    ] as Array<['all' | PaymentInstrumentDirection, string]>
+                  ).map(([dirKey, label]) => (
+                    <button
+                      key={dirKey}
+                      type="button"
+                      onClick={() => setDirectionFilter(dirKey)}
+                      className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        directionFilter === dirKey
+                          ? dirKey === 'outgoing'
+                            ? 'bg-[#B45309] text-white dark:bg-[#F59E0B] dark:text-[#1C1102]'
+                            : 'bg-[#115E3B] text-white dark:bg-[#10B981] dark:text-[#052E1C]'
+                          : 'text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Instrument Type Tabs */}
+                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] p-1 dark:border-[#1E3A2D] dark:bg-[#091611]">
+                  {(
+                    [
+                      ['all', t.portfolioTypeAll],
+                      ['check', t.portfolioTypeCheck],
+                      ['bill_of_exchange', t.portfolioTypeBillOfExchange],
+                      ['card', t.portfolioTypeCard],
+                    ] as Array<['all' | PaymentInstrumentType, string]>
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTypeFilter(key)}
+                      className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        typeFilter === key
+                          ? 'bg-[#115E3B] text-white dark:bg-[#10B981] dark:text-[#052E1C]'
+                          : 'text-[#335947] hover:bg-[#ECF7F1] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="relative flex-1 lg:max-w-sm">
+              <div className="relative flex-1 xl:max-w-sm">
                 <Search
                   className={`pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-[#335947] dark:text-[#9EC0AE] ${
                     lang === 'ar' ? 'right-3' : 'left-3'
@@ -553,12 +847,12 @@ export function PaymentPortfolioModal({
                 </label>
                 <select
                   value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as 'all' | PaymentInstrumentStatus)
-                  }
+                  onChange={(e) => setStatusFilter(e.target.value as PortfolioStatusFilter)}
                   className={inputClass}
                 >
                   <option value="all">{t.portfolioStatusAll}</option>
+                  <option value="urgent">{t.portfolioStatusUrgent}</option>
+                  <option value="pending_bank">{t.portfolioKpiPending}</option>
                   <option value="pending">{t.portfolioStatusPending}</option>
                   <option value="deposited">{t.portfolioStatusDeposited}</option>
                   <option value="collected">{t.portfolioStatusCollected}</option>
@@ -624,19 +918,11 @@ export function PaymentPortfolioModal({
               <div className="flex items-end">
                 <button
                   type="button"
-                  onClick={() => {
-                    setTypeFilter('all');
-                    setStatusFilter('all');
-                    setDateTarget('dueDate');
-                    setDateFrom('');
-                    setDateTo('');
-                    setSortOrder('due_asc');
-                    setSearchQuery('');
-                  }}
+                  onClick={resetAllFilters}
                   className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#DCE7E0] bg-[#F7FAF8] px-3 text-xs font-semibold text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE] dark:hover:bg-[#162E23]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t.purchasesFilterReset}</span>
+                  <span>{t.portfolioClearFilters}</span>
                 </button>
               </div>
             </div>
@@ -673,22 +959,58 @@ export function PaymentPortfolioModal({
             <div className="space-y-2.5">
               {filteredAndSorted.map((inst) => {
                 const isOpenStatus = inst.status === 'pending' || inst.status === 'deposited';
-                const isOverdue = isOpenStatus && Boolean(inst.dueDate) && inst.dueDate < today;
-                const isDueToday = isOpenStatus && Boolean(inst.dueDate) && inst.dueDate === today;
+                const due = (inst.dueDate || inst.receiptDate || '').slice(0, 10);
+                const isOverdue = isOpenStatus && Boolean(due) && due < today;
+                const isDueToday = isOpenStatus && Boolean(due) && due === today;
+                const isDueSoon = isOpenStatus && Boolean(due) && due > today && due <= in7Days;
+                const isOutgoing = inst.direction === 'outgoing';
+                const partyName = isOutgoing
+                  ? inst.supplierName || inst.holderName
+                  : inst.customerName || inst.holderName;
+                const partyPhone = isOutgoing
+                  ? inst.supplierPhone || inst.customerPhone
+                  : inst.customerPhone;
+                const isFocused = highlightedId === inst.id;
 
                 return (
                   <article
                     key={inst.id}
-                    className={`rounded-2xl border bg-white p-3.5 transition-colors sm:p-4 dark:bg-[#0F2119] ${
-                      isOverdue
-                        ? 'border-[#DC2626]/45 dark:border-[#F87171]/40'
-                        : 'border-[#DCE7E0] dark:border-[#1E3A2D]'
+                    ref={(el) => {
+                      itemRefs.current[inst.id] = el;
+                    }}
+                    className={`rounded-2xl border bg-white p-3.5 transition-all sm:p-4 dark:bg-[#0F2119] ${
+                      isFocused
+                        ? 'border-[#115E3B] ring-2 ring-[#10B981]/50 dark:border-[#10B981]'
+                        : inst.status === 'bounced' || isOverdue
+                          ? 'border-[#DC2626]/45 dark:border-[#F87171]/40'
+                          : isDueToday || isDueSoon
+                            ? 'border-[#D97706]/45 dark:border-[#F59E0B]/40'
+                            : 'border-[#DCE7E0] dark:border-[#1E3A2D]'
                     }`}
                   >
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                       {/* Left Info Block */}
                       <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                              isOutgoing
+                                ? 'border-[#D97706]/35 bg-[#FEF3C7] text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#2B1F0B] dark:text-[#FBBF24]'
+                                : 'border-[#10B981]/35 bg-[#ECF7F1] text-[#065F46] dark:border-[#10B981]/30 dark:bg-[#0D2E22] dark:text-[#34D399]'
+                            }`}
+                          >
+                            {isOutgoing ? (
+                              <ArrowUpRight className="h-3 w-3" />
+                            ) : (
+                              <ArrowDownLeft className="h-3 w-3" />
+                            )}
+                            <span>
+                              {isOutgoing
+                                ? t.portfolioDirectionOutgoing
+                                : t.portfolioDirectionIncoming}
+                            </span>
+                          </span>
+
                           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
                             {typeIcon(inst.instrumentType)}
                             <span>{typeLabel(inst.instrumentType)}</span>
@@ -709,14 +1031,21 @@ export function PaymentPortfolioModal({
                               · {inst.blNumber || inst.invoiceNumber}
                             </span>
                           )}
+
+                          <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569] dark:bg-[#132B20] dark:text-[#9EC0AE]">
+                            {sourceLabel(inst.sourceType)}
+                          </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#335947] dark:text-[#9EC0AE]">
                           <span>
                             <strong className="text-[#0B1F16] dark:text-[#F2F9F5]">
-                              {inst.holderName || inst.customerName}
+                              {inst.holderName || partyName}
                             </strong>
-                            {inst.customerPhone ? ` · ${inst.customerPhone}` : ''}
+                            {partyName && inst.holderName && partyName !== inst.holderName
+                              ? ` (${partyName})`
+                              : ''}
+                            {partyPhone ? ` · ${partyPhone}` : ''}
                           </span>
 
                           <span className="inline-flex items-center gap-1 tabular-nums">
@@ -730,12 +1059,14 @@ export function PaymentPortfolioModal({
                             className={`inline-flex items-center gap-1 font-semibold tabular-nums ${
                               isOverdue
                                 ? 'text-[#DC2626] dark:text-[#F87171]'
-                                : isDueToday
+                                : isDueToday || isDueSoon
                                   ? 'text-[#B45309] dark:text-[#FBBF24]'
                                   : 'text-[#0B1F16] dark:text-[#F2F9F5]'
                             }`}
                           >
-                            {isOverdue && <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+                            {(isOverdue || isDueToday || isDueSoon) && (
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            )}
                             <span>
                               {inst.instrumentType === 'card'
                                 ? t.portfolioCardSettlementDateLabel
@@ -744,6 +1075,7 @@ export function PaymentPortfolioModal({
                             </span>
                             {isOverdue && ` (${t.portfolioOverdueTag})`}
                             {isDueToday && ` (${t.portfolioTodayTag})`}
+                            {isDueSoon && ` (${t.portfolioDueSoonBadge})`}
                           </span>
                         </div>
 
@@ -755,7 +1087,9 @@ export function PaymentPortfolioModal({
                         {(inst.createdByUserName || inst.branchName) && (
                           <p className="text-[11px] text-[#335947] dark:text-[#9EC0AE]">
                             {[
-                              inst.createdByUserName ? `${t.operatorLabel}: ${inst.createdByUserName}` : '',
+                              inst.createdByUserName
+                                ? `${t.operatorLabel}: ${inst.createdByUserName}`
+                                : '',
                               inst.branchName ? `${t.branchMetaLabel}: ${inst.branchName}` : '',
                             ]
                               .filter(Boolean)
@@ -766,7 +1100,14 @@ export function PaymentPortfolioModal({
 
                       {/* Right Amount + Status + Actions */}
                       <div className="flex flex-wrap items-center justify-between gap-2.5 lg:justify-end">
-                        <span className="tabular-nums font-display text-base font-bold text-[#115E3B] sm:text-lg dark:text-[#34D399]">
+                        <span
+                          className={`tabular-nums font-display text-base font-bold sm:text-lg ${
+                            isOutgoing
+                              ? 'text-[#B45309] dark:text-[#FBBF24]'
+                              : 'text-[#115E3B] dark:text-[#34D399]'
+                          }`}
+                        >
+                          {isOutgoing ? '-' : ''}
                           {formatCurrency(inst.amount, currency, lang)}
                         </span>
 
@@ -856,6 +1197,34 @@ export function PaymentPortfolioModal({
             </div>
 
             <form onSubmit={(e) => void handleSubmitForm(e)} className="space-y-3.5">
+              {/* Direction Toggle: Client (Incoming) vs Administration (Outgoing) */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleDirectionInForm('incoming')}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                    formState.direction === 'incoming'
+                      ? 'border-[#115E3B] bg-[#115E3B] text-white dark:border-[#10B981] dark:bg-[#10B981] dark:text-[#052E1C]'
+                      : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]'
+                  }`}
+                >
+                  <ArrowDownLeft className="h-4 w-4" />
+                  <span>{t.portfolioDirectionIncoming}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleDirectionInForm('outgoing')}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                    formState.direction === 'outgoing'
+                      ? 'border-[#B45309] bg-[#B45309] text-white dark:border-[#F59E0B] dark:bg-[#F59E0B] dark:text-[#1C1102]'
+                      : 'border-[#DCE7E0] bg-[#F7FAF8] text-[#335947] hover:bg-[#ECF7F1] dark:border-[#1E3A2D] dark:bg-[#091611] dark:text-[#9EC0AE]'
+                  }`}
+                >
+                  <ArrowUpRight className="h-4 w-4" />
+                  <span>{t.portfolioDirectionOutgoing}</span>
+                </button>
+              </div>
+
               {/* Type Buttons */}
               <div className="grid grid-cols-3 gap-2">
                 {(
@@ -882,24 +1251,44 @@ export function PaymentPortfolioModal({
                 ))}
               </div>
 
-              {/* Customer Pick */}
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                  {t.posSelectCustomer}
-                </label>
-                <select
-                  value={formState.customerId}
-                  onChange={(e) => handleSelectCustomer(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">{t.posWalkInCustomer}</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.name} {c.phone ? `(${c.phone})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Customer or Supplier Selector */}
+              {formState.direction === 'incoming' ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                    {t.posSelectCustomer}
+                  </label>
+                  <select
+                    value={formState.customerId}
+                    onChange={(e) => handleSelectCustomer(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">{t.posWalkInCustomer}</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.name} {c.phone ? `(${c.phone})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                    {t.portfolioPartySupplierLabel}
+                  </label>
+                  <select
+                    value={formState.supplierId}
+                    onChange={(e) => handleSelectSupplier(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">{t.portfolioPartyOtherPlaceholder}</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.code} — {s.name} {s.phone ? `(${s.phone})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
@@ -907,6 +1296,9 @@ export function PaymentPortfolioModal({
                     {formState.instrumentType === 'card'
                       ? t.portfolioBankCardLabel
                       : t.portfolioBankLabel}
+                    {formState.instrumentType !== 'card' && (
+                      <span className="text-[#DC2626]"> *</span>
+                    )}
                   </label>
                   <input
                     type="text"
@@ -928,6 +1320,7 @@ export function PaymentPortfolioModal({
                     {formState.instrumentType === 'card'
                       ? t.portfolioCardNumberLabel
                       : t.portfolioNumberLabel}
+                    <span className="text-[#DC2626]"> *</span>
                   </label>
                   <input
                     type="text"
@@ -947,6 +1340,7 @@ export function PaymentPortfolioModal({
                     {formState.instrumentType === 'card'
                       ? t.portfolioCardHolderLabel
                       : t.portfolioHolderLabel}
+                    <span className="text-[#DC2626]"> *</span>
                   </label>
                   <input
                     type="text"
@@ -960,13 +1354,26 @@ export function PaymentPortfolioModal({
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {t.portfolioCustomerPhoneLabel}
+                    {formState.direction === 'outgoing'
+                      ? t.portfolioSupplierPhoneLabel
+                      : t.portfolioCustomerPhoneLabel}
+                    {formState.instrumentType !== 'card' && (
+                      <span className="text-[#DC2626]"> *</span>
+                    )}
                   </label>
                   <input
                     type="tel"
-                    value={formState.customerPhone}
+                    value={
+                      formState.direction === 'outgoing'
+                        ? formState.supplierPhone
+                        : formState.customerPhone
+                    }
                     onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, customerPhone: e.target.value }))
+                      setFormState((prev) =>
+                        prev.direction === 'outgoing'
+                          ? { ...prev, supplierPhone: e.target.value }
+                          : { ...prev, customerPhone: e.target.value }
+                      )
                     }
                     className={inputClass}
                   />
@@ -974,7 +1381,7 @@ export function PaymentPortfolioModal({
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                    {t.portfolioAmountLabel} ({currency})
+                    {t.portfolioAmountLabel} ({currency}) <span className="text-[#DC2626]">*</span>
                   </label>
                   <input
                     type="number"
@@ -998,7 +1405,7 @@ export function PaymentPortfolioModal({
                     onChange={(e) =>
                       setFormState((prev) => ({ ...prev, blNumber: e.target.value }))
                     }
-                    placeholder="BL-0001"
+                    placeholder="BL-0001 / BC-0001"
                     className={inputClass}
                   />
                 </div>
@@ -1006,6 +1413,9 @@ export function PaymentPortfolioModal({
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#335947] dark:text-[#9EC0AE]">
                     {t.portfolioReceiptDateLabel}
+                    {formState.instrumentType !== 'card' && (
+                      <span className="text-[#DC2626]"> *</span>
+                    )}
                   </label>
                   <input
                     type="date"
@@ -1022,6 +1432,9 @@ export function PaymentPortfolioModal({
                     {formState.instrumentType === 'card'
                       ? t.portfolioCardSettlementDateLabel
                       : t.portfolioDueDateLabel}
+                    {formState.instrumentType !== 'card' && (
+                      <span className="text-[#DC2626]"> *</span>
+                    )}
                   </label>
                   <input
                     type="date"

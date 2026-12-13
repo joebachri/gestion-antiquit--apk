@@ -108,10 +108,12 @@ export function PurchasesModal({
   const [otherAmount, setOtherAmount] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Optional portfolio instrument fields for check / bill_of_exchange / card
+  // Portfolio instrument fields for check / bill_of_exchange / card (outgoing administration)
   const [instBankName, setInstBankName] = useState('');
   const [instNumber, setInstNumber] = useState('');
   const [instHolder, setInstHolder] = useState('');
+  const [instPhone, setInstPhone] = useState('');
+  const [instReceiptDate, setInstReceiptDate] = useState(today);
   const [instDueDate, setInstDueDate] = useState(today);
 
   const [lines, setLines] = useState<DraftBcLine[]>([
@@ -221,6 +223,8 @@ export function PurchasesModal({
     setInstBankName('');
     setInstNumber('');
     setInstHolder('');
+    setInstPhone('');
+    setInstReceiptDate(today);
     setInstDueDate(today);
     setLines([
       {
@@ -353,27 +357,49 @@ export function PurchasesModal({
     }
 
     let paymentInstrument: PosSaleInstrumentInput | undefined;
-    if (paymentMethod === 'check' || paymentMethod === 'bill_of_exchange' || paymentMethod === 'card') {
-      if (!instNumber.trim() && !instBankName.trim()) {
-        setErrorMsg(
-          isAr
-            ? 'أدخل رقم الشيك/الكمبيالة أو البنك لتتبعه في المحفظة.'
-            : isEn
-            ? 'Enter the check/bill number or bank for portfolio tracking.'
-            : isEs
-            ? 'Introduzca el número de cheque/letra o banco para su seguimiento en cartera.'
-            : 'Renseignez le numéro ou la banque pour le suivi dans le portefeuille.'
-        );
+    if (paymentMethod === 'check' || paymentMethod === 'bill_of_exchange') {
+      const effectiveHolder = instHolder.trim() || cleanSup;
+      const effectiveReceipt = instReceiptDate.trim() || orderDate;
+      const effectiveDue = instDueDate.trim();
+      if (
+        !instBankName.trim() ||
+        !instNumber.trim() ||
+        !effectiveHolder ||
+        !instPhone.trim() ||
+        !effectiveReceipt ||
+        !effectiveDue
+      ) {
+        setErrorMsg(t.portfolioValidationRequired);
         return;
       }
       paymentInstrument = {
         instrumentType: paymentMethod,
+        direction: 'outgoing',
+        partyRole: 'administration',
+        bankName: instBankName.trim(),
+        instrumentNumber: instNumber.trim(),
+        holderName: effectiveHolder,
+        customerPhone: instPhone.trim(),
+        amount: convertToMad(totalTtcDisplay, currency),
+        dueDate: effectiveDue,
+        receiptDate: effectiveReceipt,
+      };
+    } else if (paymentMethod === 'card') {
+      if (!instNumber.trim() && !instBankName.trim()) {
+        setErrorMsg(t.portfolioValidationCardRequired);
+        return;
+      }
+      paymentInstrument = {
+        instrumentType: 'card',
+        direction: 'outgoing',
+        partyRole: 'administration',
         bankName: instBankName.trim(),
         instrumentNumber: instNumber.trim(),
         holderName: instHolder.trim() || cleanSup,
+        customerPhone: instPhone.trim(),
         amount: convertToMad(totalTtcDisplay, currency),
         dueDate: instDueDate || orderDate,
-        receiptDate: orderDate,
+        receiptDate: instReceiptDate || orderDate,
       };
     }
 
@@ -597,6 +623,7 @@ export function PurchasesModal({
                       if (sup) {
                         setSupplierName(sup.name);
                         setInstHolder(sup.name);
+                        setInstPhone(sup.phone || '');
                       }
                     }}
                     className={inputClass}
@@ -662,50 +689,89 @@ export function PurchasesModal({
               </div>
 
               {(paymentMethod === 'check' || paymentMethod === 'bill_of_exchange' || paymentMethod === 'card') && (
-                <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#115E3B]/25 bg-[#ECF7F1]/60 p-3 sm:grid-cols-4 dark:border-[#10B981]/30 dark:bg-[#132B20]/60">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                      {t.portfolioBankLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={instBankName}
-                      onChange={(e) => setInstBankName(e.target.value)}
-                      className={inputClass}
-                    />
+                <div className="space-y-2.5 rounded-xl border border-[#115E3B]/25 bg-[#ECF7F1]/60 p-3.5 dark:border-[#10B981]/30 dark:bg-[#132B20]/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0B1F16] dark:text-[#F2F9F5]">
+                      {t.posInstrumentSectionTitle}
+                    </span>
+                    <span className="inline-flex items-center rounded-lg border border-[#D97706]/35 bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-bold text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#2B1F0B] dark:text-[#FBBF24]">
+                      {t.portfolioDirectionOutgoing}
+                    </span>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                      {t.portfolioNumberLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={instNumber}
-                      onChange={(e) => setInstNumber(e.target.value)}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                      {t.portfolioHolderLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={instHolder}
-                      onChange={(e) => setInstHolder(e.target.value)}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
-                      {t.portfolioDueDateLabel}
-                    </label>
-                    <input
-                      type="date"
-                      value={instDueDate}
-                      onChange={(e) => setInstDueDate(e.target.value)}
-                      className={`${inputClass} tabular-nums`}
-                    />
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioBankLabel}
+                        {paymentMethod !== 'card' && <span className="text-red-600"> *</span>}
+                      </label>
+                      <input
+                        type="text"
+                        value={instBankName}
+                        onChange={(e) => setInstBankName(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioNumberLabel}
+                        <span className="text-red-600"> *</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={instNumber}
+                        onChange={(e) => setInstNumber(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioHolderLabel}
+                        <span className="text-red-600"> *</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={instHolder}
+                        onChange={(e) => setInstHolder(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioSupplierPhoneLabel}
+                        {paymentMethod !== 'card' && <span className="text-red-600"> *</span>}
+                      </label>
+                      <input
+                        type="tel"
+                        value={instPhone}
+                        onChange={(e) => setInstPhone(e.target.value)}
+                        placeholder="+212 6..."
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioReceiptDateLabel}
+                        {paymentMethod !== 'card' && <span className="text-red-600"> *</span>}
+                      </label>
+                      <input
+                        type="date"
+                        value={instReceiptDate}
+                        onChange={(e) => setInstReceiptDate(e.target.value)}
+                        className={`${inputClass} tabular-nums`}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-[#335947] dark:text-[#9EC0AE]">
+                        {t.portfolioDueDateLabel}
+                        {paymentMethod !== 'card' && <span className="text-red-600"> *</span>}
+                      </label>
+                      <input
+                        type="date"
+                        value={instDueDate}
+                        onChange={(e) => setInstDueDate(e.target.value)}
+                        className={`${inputClass} tabular-nums`}
+                      />
+                    </div>
                   </div>
                 </div>
               )}
